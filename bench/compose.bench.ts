@@ -89,6 +89,13 @@ const tiles720_512 = (() => {
 const readback640Plan = planReadback(640, 360, 'rgba8unorm');
 const padded640 = new Uint8Array(readback640Plan.byteLength);
 for (let i = 0; i < padded640.length; i++) padded640[i] = (i * 31) & 0xff;
+const readback720Plan = planReadback(1280, 720, 'rgba8unorm');
+const padded720 = new Uint8Array(readback720Plan.byteLength);
+for (let i = 0; i < padded720.length; i++) padded720[i] = (i * 31) & 0xff;
+// Reused pooled destinations mirror the production drain, which unpacks into
+// a buffer-pool ArrayBuffer every frame (no per-frame allocation).
+const pooledOut640 = new Uint8Array(640 * 360 * 4);
+const pooledOut720 = new Uint8Array(1280 * 720 * 4);
 
 // Pooled buffers — bench the hot reload path
 const pool = new RealEsrganBufferPool(2);
@@ -168,6 +175,12 @@ describe('readback — plan / unpack', () => {
   });
   bench('unpackReadback 640x360 rgba8', () => {
     unpackReadback(padded640, 640, 360, 'rgba8unorm');
+  });
+  bench('unpackReadback 640x360 rgba8 -> pooled out (drain path)', () => {
+    unpackReadback(padded640, 640, 360, 'rgba8unorm', pooledOut640);
+  });
+  bench('unpackReadback 1280x720 rgba8 -> pooled out (drain path)', () => {
+    unpackReadback(padded720, 1280, 720, 'rgba8unorm', pooledOut720);
   });
   bench('unpackReadbackToPlanarRgb 640x360 fused', () => {
     unpackReadbackToPlanarRgb(padded640, 640, 360, 'rgba8unorm');

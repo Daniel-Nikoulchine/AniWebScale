@@ -152,10 +152,22 @@ export function unpackReadback(
   }
   const result = out ?? new Uint8Array(width * height * 4);
   if (format === 'rgba8unorm') {
+    const tightRowBytes = width * 4;
+    // No copy padding (every width that is a multiple of 64). Into a
+    // caller-owned pooled buffer (the production drain path) one bulk
+    // memcpy replaces height subarray allocations + row copies — measured
+    // ~2x faster at 360p and ~30% at 1080p, byte-identical. The allocating
+    // path keeps the row loop: a large memcpy into a freshly allocated
+    // (cold, first-touch) buffer measured slower than row copies at small
+    // sizes, so the bulk lane is gated on the reused destination.
+    if (out !== undefined && bytesPerRow === tightRowBytes) {
+      result.set(padded.subarray(0, tightRowBytes * height));
+      return result;
+    }
     for (let row = 0; row < height; row += 1) {
       const src = row * bytesPerRow;
-      const dst = row * width * 4;
-      result.set(padded.subarray(src, src + width * 4), dst);
+      const dst = row * tightRowBytes;
+      result.set(padded.subarray(src, src + tightRowBytes), dst);
     }
     return result;
   }

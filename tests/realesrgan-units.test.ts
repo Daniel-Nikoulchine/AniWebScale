@@ -196,6 +196,20 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     expect(out).toEqual(pixels);
   });
 
+  it('bulk-copies into a reused buffer when rows have no padding', () => {
+    const width = 64, height = 3;
+    const plan = planReadback(width, height, 'rgba8unorm');
+    expect(plan.bytesPerRow).toBe(width * 4);
+    // A leading offset checks that the bulk copy reads from the view's own
+    // origin, not from the start of its backing ArrayBuffer.
+    const backing = new Uint8Array(4 + plan.byteLength);
+    const padded = backing.subarray(4);
+    for (let i = 0; i < padded.length; i += 1) padded[i] = i % 251;
+    const out = new Uint8Array(width * height * 4).fill(0xaa);
+    expect(unpackReadback(padded, width, height, 'rgba8unorm', out)).toBe(out);
+    expect(out).toEqual(padded.subarray(0, width * height * 4));
+  });
+
   it('rejects a wrongly sized out buffer', () => {
     const padded = new Uint8Array(planReadback(2, 2, 'rgba8unorm').byteLength);
     expect(() => unpackReadback(padded, 2, 2, 'rgba8unorm', new Uint8Array(15))).toThrow();

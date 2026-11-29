@@ -156,7 +156,7 @@ export function unpackReadback(
     // No copy padding (every width that is a multiple of 64). Into a
     // caller-owned pooled buffer (the production drain path) one bulk
     // memcpy replaces height subarray allocations + row copies — measured
-    // ~2x faster at 360p and ~30% at 1080p, byte-identical. The allocating
+    // 44% faster at 360p and 23% at 1080p, byte-identical. The allocating
     // path keeps the row loop: a large memcpy into a freshly allocated
     // (cold, first-touch) buffer measured slower than row copies at small
     // sizes, so the bulk lane is gated on the reused destination.

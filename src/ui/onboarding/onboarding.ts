@@ -15,14 +15,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   relocalize();
   themeManager.getTheme();
   const finish = document.getElementById('finish') as HTMLButtonElement;
-  // Prefill with the stored settings: onboarding reopens on update for
-  // existing users (site-access-model gate), and rendering bare 'A'/M/auto
-  // defaults would save over their customized mode on Finish.
   const stored = await getSettings().catch(() => null);
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
     stored?.mode ?? 'A',
-    // Erstlauf: kein RealESRGAN-Detailschalter, Default 480 greift.
     { includeRealEsrganCap: false },
   );
   const { mode, quality, backend } = controls;
@@ -79,8 +75,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       statsEnabled: DEFAULT_SETTINGS.statsEnabled,
       frameGenerationEnabled: frameGeneration.checked,
     };
-    // Onboarding has no active renderer to refuse the update, so every
-    // persisted outcome counts as complete.
     const result = await applySettings(update, {
       local: {
         hasCompletedOnboarding: true,

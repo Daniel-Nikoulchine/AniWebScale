@@ -5,12 +5,6 @@ import { sitePatternForUrl, injectSiteScripts } from '../../site-access';
 import { parseStatusResponse, siteAccessSyncMessage } from '../../shared/runtime-messages';
 import { initI18n, localizeDocument, message } from '../i18n';
 
-/**
- * The manual grant page. Opened as a fallback when the browser refuses a
- * permission prompt from the background (no user gesture), or when the
- * prompt cannot be shown. One button; the click supplies the user gesture
- * the permission request needs.
- */
 
 const params = new URLSearchParams(location.search);
 const origin = params.get('origin');
@@ -40,15 +34,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const response = await chrome.runtime.sendMessage(siteAccessSyncMessage());
       const parsed = parseStatusResponse(response);
       if (!parsed.ok) throw new Error(parsed.message ?? 'Site access could not be applied.');
-    } catch {
-      // The persistent registration still covers future navigations.
-    }
+    } catch { void 0; }
     if (tabId !== undefined) {
       try {
         await injectSiteScripts(tabId);
-      } catch {
-        // Registration covers the next load of the player frame.
-      }
+      } catch { void 0; }
     }
   }
 
@@ -56,7 +46,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.textContent = text;
     status.dataset.tone = success ? 'success' : 'error';
     if (success) {
-      // The tab was opened by the background, so window.close is permitted.
       setTimeout(() => window.close(), 1500);
     } else {
       grant.disabled = false;
@@ -81,9 +70,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.textContent = '';
     let granted: boolean;
     try {
-      // Must be called synchronously in the click handler: Firefox requires
-      // a live user gesture for permissions.request. Do NOT await anything
-      // before this call.
       granted = await chrome.permissions.request({ origins: [pattern] });
     } catch (error) {
       console.error('[AniWebScale] Grant page permission request failed.', error);

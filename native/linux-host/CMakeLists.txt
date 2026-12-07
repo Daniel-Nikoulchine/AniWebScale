@@ -8,7 +8,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Vulkan REQUIRED)
 find_package(Threads REQUIRED)
 
-# Reuse pinned ncnn from spike (fetch via native/spike/fetch-sources.py)
 set(NCNN_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../spike/third_party/ncnn")
 if(NOT EXISTS "${NCNN_SOURCE_DIR}/CMakeLists.txt")
   message(FATAL_ERROR "ncnn source not found at ${NCNN_SOURCE_DIR} — run python3 native/spike/fetch-sources.py first")
@@ -50,11 +49,6 @@ set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(SHADER_GEN_DIR "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${SHADER_GEN_DIR}")
 
-# Shared GLSL bodies pulled in with #include (glslang needs the
-# GL_GOOGLE_include_directive extension in the shader and -I<dir> here) and
-# parameterized per shader with -DCHANNEL_TYPE=<float16_t|float>. They are not
-# compiled standalone; every shader lists them as dependencies so editing a
-# body recompiles its users.
 set(SHADER_COMMON_BODIES
     "${SHADER_DIR}/realesrgan_spike_preproc_body.comp"
     "${SHADER_DIR}/realesrgan_spike_postproc_body.comp"
@@ -65,7 +59,6 @@ set(SHADER_HEADERS "")
 foreach(shader_name IN ITEMS realesrgan_spike_postproc realesrgan_spike_preproc realesrgan_spike_preproc_f32 realesrgan_spike_postproc_f32 realesrgan_spike_preproc_down2 srvgg_conv srvgg_tail srvgg_conv_tiled srvgg_traffic)
     set(spv "${SHADER_GEN_DIR}/${shader_name}.spv")
     set(hex_header "${SHADER_GEN_DIR}/${shader_name}.comp.hex.h")
-    # Precision-parameterized body shaders select their storage channel type.
     set(shader_defines "")
     if(shader_name STREQUAL "realesrgan_spike_preproc" OR shader_name STREQUAL "realesrgan_spike_postproc")
         set(shader_defines "-DCHANNEL_TYPE=float16_t")
@@ -89,7 +82,6 @@ foreach(shader_name IN ITEMS realesrgan_spike_postproc realesrgan_spike_preproc 
     list(APPEND SHADER_HEADERS "${hex_header}")
 endforeach()
 
-# json helper from Windows host (header-only + cpp, platform agnostic)
 set(JSON_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../src/common/json.cpp")
 set(JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 
@@ -113,9 +105,6 @@ target_link_libraries(aniwebscale-ncnn-host PRIVATE ncnn Vulkan::Vulkan Threads:
 target_compile_options(aniwebscale-ncnn-host PRIVATE -Wall -Wextra -Wno-unused-parameter -march=native -flto)
 target_link_options(aniwebscale-ncnn-host PRIVATE -flto)
 
-# Hygiene (2.9.): mimalloc nie gemessen. Opt-in per Default: linken, wenn die
-# Lib da ist (Arch: pacman -S mimalloc), sonst still weiter ohne. A/B per
-# -DANIWEBSCALE_USE_MIMALLOC=ON/OFF plus bench:ncnn:quick.
 option(ANIWEBSCALE_USE_MIMALLOC "Link the host against mimalloc when found" ON)
 if(ANIWEBSCALE_USE_MIMALLOC)
   find_library(MIMALLOC_LIB NAMES mimalloc)
@@ -127,9 +116,6 @@ if(ANIWEBSCALE_USE_MIMALLOC)
   endif()
 endif()
 
-# PGO für den Host (LTO ist schon an): zweiphasig.
-#   Phase 1: cmake -DANIWEBSCALE_PGO=GENERATE ... && cmake --build ... && <repräsentativen Clip fahren>
-#   Phase 2: cmake -DANIWEBSCALE_PGO=USE ... && cmake --build ...
 set(ANIWEBSCALE_PGO "OFF" CACHE STRING "PGO for the host: OFF, GENERATE or USE")
 set_property(CACHE ANIWEBSCALE_PGO PROPERTY STRINGS OFF GENERATE USE)
 if(ANIWEBSCALE_PGO STREQUAL "GENERATE")
@@ -153,7 +139,6 @@ target_link_libraries(aniwebscale-ncnn-benchmark PRIVATE ncnn Vulkan::Vulkan)
 target_compile_options(aniwebscale-ncnn-benchmark PRIVATE -Wall -Wextra -Wno-unused-parameter -march=native -flto)
 target_link_options(aniwebscale-ncnn-benchmark PRIVATE -flto)
 
-# Allow overriding model paths at build time
 set(DEFAULT_PARAM "${CMAKE_CURRENT_SOURCE_DIR}/../../models/realesrgan/ncnn/realesr-animevideov3-x4.param")
 set(DEFAULT_BIN "${CMAKE_CURRENT_SOURCE_DIR}/../../models/realesrgan/ncnn/realesr-animevideov3-x4.bin")
 target_compile_definitions(aniwebscale-ncnn-host PRIVATE
@@ -164,3 +149,13 @@ target_compile_definitions(aniwebscale-ncnn-benchmark PRIVATE
     "DEFAULT_PARAM_PATH=\"${DEFAULT_PARAM}\""
     "DEFAULT_BIN_PATH=\"${DEFAULT_BIN}\""
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(aniwebscale-http-transport-tests tests/http-transport-tests.cpp http-transport.cpp)
+    target_include_directories(aniwebscale-http-transport-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(aniwebscale-http-transport-tests PRIVATE Threads::Threads)
+    target_compile_options(aniwebscale-http-transport-tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME aniwebscale_http_transport COMMAND aniwebscale-http-transport-tests)
+    set_tests_properties(aniwebscale_http_transport PROPERTIES TIMEOUT 20)
+endif()

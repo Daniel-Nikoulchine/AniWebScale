@@ -29,15 +29,11 @@ if(NOT ANIME4K_NATIVE_PAYLOAD_VERSION EQUAL 1)
   )
 endif()
 string(JSON ANIME4K_NATIVE_PAYLOAD_COUNT LENGTH "${ANIME4K_NATIVE_PAYLOAD_JSON}" files)
-# An empty payload is valid (no loose files to ship alongside the binaries);
-# the surrounding loop and install rules degrade to no-ops.
 
 set(ANIME4K_NATIVE_PAYLOAD_SOURCES)
 set(ANIME4K_NATIVE_PAYLOAD_DESTINATIONS)
 math(EXPR ANIME4K_NATIVE_PAYLOAD_LAST "${ANIME4K_NATIVE_PAYLOAD_COUNT} - 1")
 foreach(payload_index RANGE 0 ${ANIME4K_NATIVE_PAYLOAD_LAST})
-  # An empty payload must skip the loop entirely: CMake still enters
-  # RANGE 0 -1 once (index 0), which has no JSON element to read.
   if(NOT ANIME4K_NATIVE_PAYLOAD_COUNT GREATER 0)
     break()
   endif()
@@ -186,9 +182,6 @@ foreach(model_source IN LISTS MODEL_HLSL)
   string(APPEND MODEL_MAP_ENTRIES "${MODEL_MAP_SEPARATOR}    \"${model_effect}.${model_pass}\": \"${model_cso_relative}\"")
   set(MODEL_MAP_SEPARATOR ",\n")
 endforeach()
-# file(GENERATE) preserves the timestamp when the content is unchanged. The
-# normal build script reconfigures CMake on every invocation, so file(WRITE)
-# here would otherwise make the model map look newer and repack all 321 CSOs.
 file(GENERATE
   OUTPUT "${MODEL_CSO_MAP}"
   CONTENT "{\n  \"schema_version\": 1,\n  \"passes\": {\n${MODEL_MAP_ENTRIES}\n  }\n}\n"
@@ -200,9 +193,6 @@ add_custom_command(
           --manifest "${CMAKE_CURRENT_SOURCE_DIR}/generated-models/manifest.json"
           --cso-map "${MODEL_CSO_MAP}"
           --output "${MODEL_PACKAGE_CPP}"
-  # write_if_changed deliberately preserves the large source file when its
-  # contents are identical. Advance the declared output timestamp separately
-  # so build tools do not rerun this 321-shader packing step forever.
   COMMAND "${CMAKE_COMMAND}" -E touch "${MODEL_PACKAGE_CPP}"
   DEPENDS
     ${MODEL_CSO_FILES}

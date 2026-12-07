@@ -42,6 +42,13 @@
 
         <div id="enhancement-toggles" class="toggle-list"></div>
 
+        <div class="perm-group">
+          <h3 data-i18n="siteProfiles">Website profiles</h3>
+          <p class="note" data-i18n="siteProfilesDescription">Saved image settings override the global defaults for that website.</p>
+          <div id="site-profiles" class="site-list"></div>
+          <button id="clear-site-profiles" class="outline" type="button" data-i18n="clearSiteProfiles">Use global defaults on all websites</button>
+        </div>
+
         <div class="note-card pink-note"><span aria-hidden="true">!</span><p><strong>Streaming video stays black?</strong>Native capture may work after turning browser hardware acceleration off and restarting. WebGPU requires hardware acceleration.</p></div>
         <p id="compatibility-hint" class="note warning ai-warning" hidden></p>
       </section>
@@ -85,6 +92,7 @@
             <div class="status-row"><span data-i18n="nativeHostStatusLabel">Native renderer</span><span id="native-host-status" class="status-badge checking">Checking...</span></div>
           </div>
           <div class="diagnostics-actions">
+            <label class="theme-field"><span data-i18n="diagnosticsTarget">Video tab to diagnose</span><select id="diagnostics-tab"></select></label>
             <button id="test-render" class="outline" type="button" data-i18n="testRender">Run test render</button>
             <button id="copy-diagnostics" class="outline" type="button" data-i18n="copyDiagnostics">Copy diagnostics</button>
             <button id="reset-settings" class="outline danger" type="button" data-i18n="resetToDefaults">Reset to defaults</button>

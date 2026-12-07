@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createNativeSessionClient } from '../src/core/native-session-client';
 
-/** A fake transport: the second adapter at the native-session seam. */
 function fakeTransport() {
   const sent: unknown[] = [];
   const respond = vi.fn(async (_message: unknown): Promise<unknown> => ({ ok: true }));
@@ -195,7 +194,6 @@ describe('native session client', () => {
     const first = client.requestFallback(input);
     await new Promise(resolve => setTimeout(resolve, 0));
     const second = client.requestFallback(input);
-    // The superseded first request must not resolve as a second live session.
     resolveFirst({ ok: true, sessionId: 'session-old', status: 'started' });
 
     await expect(first).resolves.toEqual({

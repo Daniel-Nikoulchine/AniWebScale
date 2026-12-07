@@ -1,17 +1,7 @@
-/**
- * Tensor plumbing for the RealESRGAN ONNX inference path.
- *
- * The ONNX model consumes planar NCHW RGB floats in [0,1] and returns planar
- * RGB floats at 4x resolution. Video frames arrive as packed RGBA bytes. This
- * module converts between the two layouts and composes overlapping inference
- * tiles back into a single full-size result, feathering tile borders so seams
- * are invisible.
- */
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry.js';
 import { ensureByteToF32, packedRgbaView } from './realesrgan-pixels.js';
 
 export interface PlanarRgb {
-  /** Channel-major floats in [0,1], length 3 * width * height. */
   data: Float32Array;
   channels: 3;
 }
@@ -48,13 +38,6 @@ export function rgbaToPlanarRgb(rgba: Uint8Array, width: number, height: number)
   return { data, channels: 3 };
 }
 
-/**
- * Single pack implementation behind `rgbPlanarToRgba` and
- * `rgbPlanarToPaddedRgba`: tightly packed rows are the
- * `bytesPerRow === width * 4` special case, so the branchless clamp +
- * truncate-pack rule exists once. `result` is caller-owned and exactly
- * `bytesPerRow * height` bytes.
- */
 function packPlanarRgba(
   planar: Float32Array,
   width: number,
@@ -66,12 +49,6 @@ function packPlanarRgba(
   const r = planar.subarray(0, pixels);
   const g = planar.subarray(pixels, 2 * pixels);
   const b = planar.subarray(2 * pixels, 3 * pixels);
-  // Branchless clamp + truncate-pack: bit-identical to
-  // Math.round(min(1, max(0, v)) * 255) for every float64 input (NaN and
-  // infinities included — NaN fails both comparisons and packs to 0). The
-  // u32 lane collapses four byte stores into one 32-bit store per pixel; the
-  // branch is hoisted out of the loop because a per-pixel check is slower
-  // than the stores it guards.
   const words = packedRgbaView(result, (bytesPerRow * height) / 4);
   if (words) {
     const rowWords = bytesPerRow / 4;
@@ -119,18 +96,6 @@ export function rgbPlanarToRgba(planar: Float32Array, width: number, height: num
   return packPlanarRgba(planar, width, height, width * 4, new Uint8Array(4 * width * height));
 }
 
-/**
- * Fused pack + row-pad: write planar RGB floats directly into an RGBA byte
- * array whose rows are padded to `bytesPerRow` (WebGPU's writeTexture
- * alignment). One pass instead of `rgbPlanarToRgba` followed by a separate
- * padding copy. When `bytesPerRow` equals the tight row size the result is
- * exactly `rgbPlanarToRgba`.
- *
- * A caller-owned `out` buffer of the wrong size is an error, never a silent
- * fresh allocation (the caller would keep releasing/reading its stale buffer):
- * tight rows need `4 * width * height` bytes, padded rows
- * `bytesPerRow * height`.
- */
 export function rgbPlanarToPaddedRgba(
   planar: Float32Array,
   width: number,
@@ -160,11 +125,6 @@ export interface ComposeOptions {
   overlap: number;
   singleTileMaxHeight: number;
   infer: TileInference;
-  /**
-   * Optional preallocated output buffers (pooled across frames). Sizes must
-   * match the 4x output: accumulator 3 * outWidth * outHeight floats,
-   * weightSum outWidth * outHeight floats. Both are fully overwritten.
-   */
   accumulator?: Float32Array;
   weightSum?: Float32Array;
 }
@@ -175,11 +135,6 @@ export interface ComposedResult {
   height: number;
 }
 
-/**
- * Extract a rectangular tile from a channel-major planar frame. Exported
- * because bench/tensor.bench.ts drives it directly (the worker has its own
- * generated equivalent).
- */
 export function extractTileRgb(
   inputRgb: Float32Array,
   sourceWidth: number,
@@ -203,20 +158,9 @@ export function extractTileRgb(
   return out;
 }
 
-/**
- * Per-axis feather ramp: clamp(distance from edge + 1) to the window.
- *
- * Feathering weight for a pixel inside an upscaled tile grows from the tile
- * edge toward its centre over `featherWindow` output pixels, so where two
- * tiles overlap the interior of each wins and the seam is blended. The weight
- * is separable: min(fx[col], fy[row]) over these ramps reproduces the old
- * per-pixel `min(min(dx, dy) + 1, window)` exactly (integer arithmetic), so
- * the blended result is bit-identical while the inner loop does one Math.min.
- */
 const featherRampCache = new Map<number, Float32Array>();
 
 export function featherRamp(length: number, featherWindow: number): Float32Array {
-  // Numeric key (no per-call string alloc): window is always < 4096.
   const key = length * 4096 + featherWindow;
   const hit = featherRampCache.get(key);
   if (hit) return hit;
@@ -224,13 +168,6 @@ export function featherRamp(length: number, featherWindow: number): Float32Array
   for (let i = 0; i < length; i += 1) {
     ramp[i] = Math.min(Math.min(i, length - 1 - i) + 1, featherWindow);
   }
-  // Geometries per pipeline are few (fixed inference dims + hysteretic
-  // crops); the cap only guards against pathological size churn. Shared
-  // read-only across frames/pipelines: callers must not mutate the
-  // returned array (compose only reads — verified at every call site).
-  // Deliberately NOT Object.freeze'd: freezing a TypedArray with elements
-  // throws a TypeError at runtime, so the guard itself would be the bug
-  // (proven by the compose suite when tried). The comment is the contract.
   if (featherRampCache.size >= 64) featherRampCache.clear();
   featherRampCache.set(key, ramp);
   return ramp;
@@ -241,7 +178,6 @@ export interface InferredTile {
   y: number;
   width: number;
   height: number;
-  /** Planar RGB floats of the 4x-4x-upscaled tile, channel-major, in [0,1]. */
   rgb: Float32Array;
 }
 
@@ -252,12 +188,6 @@ export interface TiledInferenceResult {
   outHeight: number;
 }
 
-/**
- * Plan the tiles, extract each source tile, and run inference, returning the
- * per-tile upscaled results without composing them. Split out from
- * `composeTileResults` so the caller can hand the tile results to either the
- * GPU composer or the CPU feathering pass without running inference twice.
- */
 export async function inferTiledResults(options: ComposeOptions): Promise<TiledInferenceResult> {
   const { inputRgb, width, height, infer } = options;
   const geometry = adaptiveRealEsrganTiling(width, height, {
@@ -266,18 +196,8 @@ export async function inferTiledResults(options: ComposeOptions): Promise<TiledI
     singleTileMaxHeight: options.singleTileMaxHeight,
   });
   const plan = planRealEsrganTiles(width, height, geometry);
-  // Canonical feather window: one formula for every compose engine (the
-  // worker and pixels.wasm already derive theirs through the geometry module).
   const featherWindow = featherWindowForOverlap(geometry.overlap);
   const tiles: InferredTile[] = [];
-  // Tile inference is intentionally SEQUENTIAL. Overlapping `run()` calls on
-  // one shared session are unsafe: onnxruntime-web's WebGPU EP keeps a global
-  // shape-pinned output buffer ("Shape mismatch attempting to re-use buffer"
-  // fires across sessions on the same device), and concurrent runs on the
-  // same session object corrupt its internal state. The worker path batches
-  // (ONE run for the whole frame) or loops sequentially for the same reason;
-  // the main-thread fallback serves few frames, so one run per tile in order
-  // is correct and fast enough.
   for (const tile of plan.tiles) {
     const tileRgb = extractTileRgb(inputRgb, width, height, tile.x, tile.y, tile.width, tile.height);
     const rgb = await infer(tileRgb, tile.width, tile.height);
@@ -286,11 +206,6 @@ export async function inferTiledResults(options: ComposeOptions): Promise<TiledI
   return { tiles, featherWindow, outWidth: width * 4, outHeight: height * 4 };
 }
 
-/**
- * True when the tiled result is exactly one full-cover tile — the case
- * `composeTileResults` handles without any accumulator/weight buffers. Callers
- * use it to skip acquiring those (large) pooled buffers at all.
- */
 export function isSingleFullCoverTile(tiled: TiledInferenceResult): boolean {
   if (tiled.tiles.length !== 1) return false;
   const tile = tiled.tiles[0]!;
@@ -299,11 +214,6 @@ export function isSingleFullCoverTile(tiled: TiledInferenceResult): boolean {
     && tile.rgb.length === 3 * tiled.outWidth * tiled.outHeight;
 }
 
-/**
- * Feather already-inferred tiles into a single full-size result. Reproduces
- * the exact accumulation of the old inline loop (separable ramps, integer
- * weights, weighted average) so the CPU path stays bit-identical.
- */
 export function composeTileResults(
   tiled: TiledInferenceResult,
   accumulator?: Float32Array,
@@ -312,13 +222,6 @@ export function composeTileResults(
   const outWidth = tiled.outWidth;
   const outHeight = tiled.outHeight;
   const outPixels = outWidth * outHeight;
-  // Single-tile fast lane: with one tile the separable feather weight cancels
-  // in the weighted average, so the composed result is the tile's own planar
-  // data. Skips the full-size accumulator fill, the per-pixel accumulation
-  // and the division pass — the dominant CPU cost of the main-thread fallback,
-  // which runs one tile by construction at the 480p cap (singleTileMaxHeight
-  // 512/576). Mirrors the worker's composeSingleTileToRgba8 lane; the tiny
-  // float rounding difference is the same one that lane already accepts.
   if (isSingleFullCoverTile(tiled)) {
     return { rgb: tiled.tiles[0]!.rgb, width: outWidth, height: outHeight };
   }
@@ -330,7 +233,6 @@ export function composeTileResults(
   if (weights.length !== outPixels) {
     throw new Error(`composeTileResults: weightSum must hold ${outPixels} floats, got ${weights.length}.`);
   }
-  // Pooled buffers carry stale data; both are fully overwritten below.
   acc.fill(0);
   weights.fill(0);
   const featherWindow = tiled.featherWindow;
@@ -345,9 +247,6 @@ export function composeTileResults(
     const baseX = tile.x * 4;
     const baseY = tile.y * 4;
 
-    // Separable feathering: min(fx[col], fy[row]) reproduces featherWeight
-    // exactly (integer arithmetic), so the blended result is bit-identical to
-    // the per-pixel version while the inner loop only does one Math.min.
     const fx = featherRamp(upW, featherWindow);
     const fy = featherRamp(upH, featherWindow);
 

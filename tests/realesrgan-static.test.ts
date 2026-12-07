@@ -1,8 +1,3 @@
-/**
- * Hebel 2.1 tests: static-shape build (protobuf dim-patch + structural
- * proof), shape-table sync, per-frame URL selection.
- * Hebel 2.3 tests: graph census gate (95 minimal nodes, no Split/Div).
- */
 import { copyFileSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,9 +51,7 @@ describe('static variant build', () => {
     const first = buildVariantTo(480, 640, dir, true);
     expect(first.skipped).toBe(false);
     expect(first.file).toBe('RealESR-AnimeVideo-v3_x4.static-480x640.onnx');
-    // Idempotent: second run skips (fresh stamp).
     expect(buildVariantTo(480, 640, dir, false).skipped).toBe(true);
-    // Force rebuilds and re-proves.
     expect(buildVariantTo(480, 640, dir, true).skipped).toBe(false);
     expect(statSync(join(dir, first.file)).size).toBeGreaterThan(1_000_000);
   }, 60_000);
@@ -78,7 +71,6 @@ describe('shape table sync (script <-> runtime)', () => {
   it('realEsrganStaticModelFileForShape hits and misses', () => {
     expect(realEsrganStaticModelFileForShape(853, 480)).toBe('RealESR-AnimeVideo-v3_x4.static-480x853.onnx');
     expect(realEsrganStaticModelFileForShape(640, 480)).toBe('RealESR-AnimeVideo-v3_x4.static-480x640.onnx');
-    // Odd/crop shapes fall back to the dynamic model.
     expect(realEsrganStaticModelFileForShape(852, 480)).toBeNull();
     expect(realEsrganStaticModelFileForShape(1920, 1080)).toBeNull();
   });
@@ -117,8 +109,6 @@ describe('Hebel 2.3 graph census gate', () => {
   });
 
   it('proves the committed proof on the real base model', () => {
-    // Full dim-only proof against a scratch variant (same assertions the
-    // build runs per variant); guards the proof itself against bit-rot.
     const dir = mkdtempSync(join(tmpdir(), 'srvgg-proof-'));
     copyFileSync(BASE_PATH, join(dir, 'RealESR-AnimeVideo-v3_x4.onnx'));
     const { file } = buildVariantTo(405, 720, dir, true);

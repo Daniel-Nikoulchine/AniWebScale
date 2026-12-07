@@ -44,9 +44,6 @@ describe('native input direct media commands', () => {
       selectVideo: vi.fn(() => video),
       onRestore: vi.fn(),
     };
-    // Runtime messages carry no user activation, so requestFullscreen would
-    // be rejected by the browser with NotAllowedError. The toggle must not
-    // pretend the enter direction works through this path.
     vi.stubGlobal('document', { fullscreenElement: null });
 
     const bridge = new NativeInputBridge(isolation as never);

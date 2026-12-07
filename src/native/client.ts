@@ -22,7 +22,6 @@ export class NativeHostUnavailableError extends Error {
   }
 }
 
-/** A request that did not receive its reply within the timeout. */
 export class NativeRequestTimeoutError extends Error {
   readonly code = 'native-request-timeout';
   readonly recoverable = true;
@@ -32,10 +31,6 @@ export class NativeRequestTimeoutError extends Error {
   }
 }
 
-/**
- * A native host rejection carrying its error taxonomy on the Error itself so
- * callers can branch on `code`/`recoverable` instead of parsing prose.
- */
 export class NativeRequestError extends Error {
   constructor(
     readonly code: string,
@@ -47,7 +42,6 @@ export class NativeRequestError extends Error {
   }
 }
 
-/** Promise-oriented wrapper around Chrome/Firefox Native Messaging ports. */
 export class NativeMessagingClient {
   private port: chrome.runtime.Port | null = null;
   private readonly pending = new Map<string, PendingRequest>();
@@ -123,9 +117,7 @@ export class NativeMessagingClient {
       port.onDisconnect.removeListener(this.handleDisconnect);
       try {
         port.disconnect();
-      } catch {
-        // The browser may already have disconnected a crashed native process.
-      }
+      } catch { void 0; }
     }
     this.rejectPending(new Error('Native messaging connection closed.'));
   }
@@ -174,7 +166,6 @@ export class NativeMessagingClient {
     this.emit(event);
   };
 
-  /** The single protected listener dispatch used by both handlers. */
   private emit(event: NativeEvent): void {
     for (const listener of this.listeners) {
       try {

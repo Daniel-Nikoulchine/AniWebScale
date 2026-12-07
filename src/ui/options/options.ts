@@ -3,6 +3,9 @@ import '../form-controls.css';
 import './options.css';
 import { applySettings } from '../../utils/apply-settings';
 import { getSettings, DEFAULT_SETTINGS } from '../../utils/settings';
+import { getSiteSettings, clearSiteProfiles } from '../../utils/site-settings';
+import { isSiteProfileKey } from '../../utils/settings-change';
+import { createSiteProfilesController } from './site-profiles';
 import {
   DEFAULT_THEME,
   DEFAULT_UI_LANGUAGE,
@@ -12,7 +15,7 @@ import {
   readVerboseLogging,
 } from '../../utils/local-settings';
 import { themeManager, type ThemeMode } from '../theme-manager';
-import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
+import { syncQuickProfile, renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { createSettingsController, syncRenderSettings, type SettingsController } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
@@ -21,8 +24,10 @@ import { localizeDocument, relocalize, message, initI18n, setUiLanguage, getUiLa
 import { createPermissionController } from './permissions';
 import { renderSystemStatus, runWebGpuTestRender, copyText, setBadge, type CapabilityStatus } from './diagnostics';
 import { buildDiagnosticsText } from './diagnostics-info';
+import { collectVideoDiagnostics } from './runtime-diagnostics';
+import { parseHttpOrigin } from '../../shared/native-session-messages';
+import type { NativeHostKind } from './diagnostics';
 
-// ── Status feedback ───────────────────────────────────────────────────────
 
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -33,7 +38,6 @@ function showStatus(text: string): void {
   statusTimer = setTimeout(() => { status.textContent = ''; }, 3000);
 }
 
-// ── Init ──────────────────────────────────────────────────────────────────
 
 async function initOptions(): Promise<void> {
   await initI18n();
@@ -66,8 +70,22 @@ async function initOptions(): Promise<void> {
   const copyDiagnostics = document.getElementById('copy-diagnostics') as HTMLButtonElement;
   let settingsController: SettingsController;
   let webgpuStatus: 'available' | 'unavailable' = 'unavailable';
-  let nativeStatus: CapabilityStatus = 'windows-only';
+  let nativeStatus: CapabilityStatus = 'unavailable';
+  let nativeKind: NativeHostKind = 'unavailable';
+  const diagnosticsTab = document.getElementById('diagnostics-tab') as HTMLSelectElement;
+  const diagnosticTabs = (await chrome.tabs.query({})).filter(tab => tab.id !== undefined && parseHttpOrigin(tab.url));
+  for (const tab of diagnosticTabs) {
+    const option = document.createElement('option');
+    option.value = String(tab.id);
+    option.textContent = parseHttpOrigin(tab.url);
+    diagnosticsTab.append(option);
+  }
+  if (!diagnosticTabs.length) {
+    diagnosticsTab.append(new Option(message('diagnosticsNoTabs', 'No accessible video tab'), ''));
+    diagnosticsTab.disabled = true;
+  }
   const permissionController = createPermissionController(showStatus);
+  const renderSiteProfiles = createSiteProfilesController(showStatus);
   const { renderWebsitePermissions, renderNativePermissions } = permissionController;
 
   const storedLocal = await chrome.storage.local.get(['theme', 'verboseLogging', 'uiLanguage']);
@@ -87,8 +105,6 @@ async function initOptions(): Promise<void> {
 
   uiLanguage.addEventListener('change', () => {
     void setUiLanguage(uiLanguage.value as UiLanguage).then(() => {
-      // The catalog changed in memory: re-apply it to the live DOM instead of
-      // rebuilding the page.
       refreshLocalizedContent();
     });
   });
@@ -113,7 +129,6 @@ async function initOptions(): Promise<void> {
   });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshThemeUi);
 
-  // ── Scrollspy in the section navigation ────────────────────────────────
 
   const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('#settings-nav a'));
   const sectionIds = ['enhancement', 'permissions', 'appearance', 'diagnostics'];
@@ -134,14 +149,17 @@ async function initOptions(): Promise<void> {
   window.addEventListener('scroll', updateNavActive, { passive: true });
   updateNavActive();
 
-  const updateModeUi = () => refreshModeUi({
+  const updateModeUi = () => {
+    syncQuickProfile(controls);
+    refreshModeUi({
     mode,
     quality,
     backend,
     realesrganCap,
     frameGeneration,
     compatibilityHint,
-  });
+    });
+  };
   settingsController = createSettingsController({
     controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
     additionalControls: [verboseLogging],
@@ -172,6 +190,7 @@ async function initOptions(): Promise<void> {
     updateModeUi();
     void renderWebsitePermissions();
     void renderNativePermissions();
+    void renderSiteProfiles();
   };
 
   theme.addEventListener('change', () => {
@@ -180,14 +199,10 @@ async function initOptions(): Promise<void> {
     showStatus(message('settingsSaved', 'Settings saved.'));
   });
 
-  // ── Live sync with other surfaces (popup, other tabs) ──────────────────
 
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    // Refresh hints whenever any render key changes, not only when a bound
-    // control moved: keys without a visible control (e.g. autoFullscreen)
-    // still affect the UI state.
     const renderChanged = containsRenderSettingChange(changes as Record<string, unknown>);
     if (syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { verboseLogging })) updateModeUi();
     else if (renderChanged) updateModeUi();
@@ -197,12 +212,12 @@ async function initOptions(): Promise<void> {
       themeManager.setTheme(changes.theme.newValue);
       refreshThemeUi();
     }
+    if (Object.keys(changes).some(isSiteProfileKey)) void renderSiteProfiles();
     if ('anime4kNativeConsentByOrigin' in changes) {
       void renderNativePermissions();
     }
   });
 
-  // Permission grants/revokes happen in the popup while this page may be open.
   chrome.permissions.onAdded.addListener((permissions) => {
     if (permissions.origins?.length) void renderWebsitePermissions();
   });
@@ -210,9 +225,7 @@ async function initOptions(): Promise<void> {
     if (permissions.origins?.length) void renderWebsitePermissions();
   });
 
-  // ── Reset to defaults ──────────────────────────────────────────────────
 
-  /** Re-read persisted state and drive every control from it. */
   async function refreshFromStorage(): Promise<void> {
     const [current, storedLocal] = await Promise.all([
       getSettings().catch(() => null),
@@ -250,14 +263,17 @@ async function initOptions(): Promise<void> {
     const result = await applySettings(DEFAULT_SETTINGS, { local: { verboseLogging: false } })
       .catch(() => 'failed' as const);
     if (result === 'failed') {
-      // Keep the controls in sync with storage instead of showing defaults
-      // the save never persisted.
       await refreshFromStorage();
       showStatus(message('settingsSaveFailed', 'Could not save settings.'));
       return;
     }
-    // The confirmation promises a full reset: theme and language are
-    // settings too, not just the render keys sent to applySettings.
+    try {
+      await clearSiteProfiles();
+    } catch {
+      showStatus(message('settingsSaveFailed', 'Could not save settings.'));
+      await refreshFromStorage();
+      return;
+    }
     themeManager.setTheme(DEFAULT_THEME);
     await setUiLanguage(DEFAULT_UI_LANGUAGE).catch(() => undefined);
     await refreshFromStorage();
@@ -266,7 +282,6 @@ async function initOptions(): Promise<void> {
     } else showStatus(message('settingsReset', 'Settings reset to defaults.'));
   });
 
-  // ── Test render + copy diagnostics ─────────────────────────────────────
 
   testRender.addEventListener('click', async () => {
     testRender.disabled = true;
@@ -285,6 +300,9 @@ async function initOptions(): Promise<void> {
   });
 
   copyDiagnostics.addEventListener('click', async () => {
+    const selectedTab = diagnosticTabs.find(tab => String(tab.id) === diagnosticsTab.value);
+    const videos = selectedTab?.id !== undefined ? await collectVideoDiagnostics(selectedTab.id) : [];
+    const currentSettings = await getSiteSettings(selectedTab?.url);
     const ok = await copyText(buildDiagnosticsText({
       version: version.textContent ?? chrome.runtime.getManifest().version,
       platform: navigator.platform || 'unknown',
@@ -292,13 +310,13 @@ async function initOptions(): Promise<void> {
       webgpu: webgpuStatus,
       native: nativeStatus,
       theme: theme.value,
+      nativeKind, settings: currentSettings, site: parseHttpOrigin(selectedTab?.url), videos,
     }));
     showStatus(ok
       ? message('diagnosticsCopied', 'Diagnostics copied to clipboard.')
       : message('diagnosticsCopyFailed', 'Could not copy diagnostics.'));
   });
 
-  // ── Ctrl+S shortcut ────────────────────────────────────────────────────
 
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -307,22 +325,20 @@ async function initOptions(): Promise<void> {
     }
   });
 
-  // ── Render permission lists + system status ────────────────────────────
 
   const capabilities = await Promise.all([
     renderWebsitePermissions(),
     renderNativePermissions(),
     renderSystemStatus(),
+    renderSiteProfiles(),
   ]);
   const systemStatus = capabilities[2];
   webgpuStatus = systemStatus.webgpu;
   nativeStatus = systemStatus.native;
+  nativeKind = systemStatus.nativeKind;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  // An unguarded rejection here (extension context invalidated after an
-  // update while the page is open) would kill the initializer silently and
-  // leave a half-rendered, dead options page.
   initOptions().catch(error => {
     console.error('[Anime4K] options init failed:', error);
     showStatus(`Init failed: ${error instanceof Error ? error.message : String(error)}`);

@@ -5,6 +5,7 @@ import {
   ANIME4K_FULLSCREEN_VIDEO_ATTR,
 } from '../constants';
 import { choosePlayerSurface, playerAncestorPath } from '../shared/player-surface';
+import { createTemporaryPlayerSurface } from '../shared/temporary-player-surface';
 import { fullscreenContext } from './fullscreen-context';
 import {
   applyTemporaryStyles,
@@ -15,15 +16,10 @@ import {
 const STYLE_ID = 'anime4k-fullscreen-layout-style';
 let activeManager: FullscreenLayoutManager | null = null;
 
-/**
- * The layout currently owning the single-layout slot. Owner accessor for
- * observability and tests; the single-layout guarantee is unchanged.
- */
 export function activeFullscreenLayout(): FullscreenLayoutManager | null {
   return activeManager;
 }
 
-/** Drop the singleton pointer (test isolation); does not touch the DOM. */
 export function resetActiveFullscreenLayout(): void {
   activeManager = null;
 }
@@ -32,10 +28,10 @@ interface LayoutState {
   root: HTMLElement;
   video: HTMLVideoElement;
   ancestors: HTMLElement[];
-  /** The fullscreen element this layout was installed for. */
   fullscreen: Element;
   rootStyles?: TemporaryInlineStyles;
   videoStyles?: TemporaryInlineStyles;
+  restoreSurface?: () => void;
 }
 
 export class FullscreenLayoutManager {
@@ -49,49 +45,32 @@ export class FullscreenLayoutManager {
     this.video = video;
   }
 
-  /**
-   * Install the fullscreen layout for the given fullscreen element. The
-   * element is a parameter (defaulting to the authoritative resolution) so
-   * the enter/exit transaction is drivable from tests and, later, from a
-   * fullscreen-context module that already resolved it.
-   */
   public enter(fullscreen: Element | null = fullscreenContext.element): void {
     if (!fullscreen) return;
-    // A fullscreen element change without an intervening stop (player moves
-    // fullscreen between containers) must re-target the layout instead of
-    // keeping styles pinned to the stale root.
     if (this.state && (this.state.fullscreen !== fullscreen || this.state.video !== this.video)) {
       this.exit();
     }
     if (this.state) return;
     activeManager?.exit();
 
-    // Use the browser's fullscreen element itself as the layout root instead
-    // of choosePlayerSurface()'s tight video wrapper. Player control bars
-    // (progress bar, pause button, volume …) are frequently SIBLINGS of that
-    // tight wrapper, not descendants. With the tight wrapper as root, the
-    // visibility:hidden rule below permanently hid them — even when the player
-    // tried to reveal them on mouse movement. The fullscreen element already
-    // fills the viewport in native fullscreen, so making it the root keeps every
-    // player control visible and interactive while the video CSS still fills it.
-    const root = fullscreen instanceof HTMLElement
+    let root = fullscreen instanceof HTMLElement
+        && fullscreen !== document.documentElement && fullscreen !== document.body
       ? fullscreen
       : choosePlayerSurface(this.video, fullscreen);
+    const surface = root === this.video && fullscreen !== this.video
+      ? createTemporaryPlayerSurface(this.video)
+      : null;
+    if (surface) root = surface.root;
     const ancestors = playerAncestorPath(root, fullscreen);
-    const state: LayoutState = { root, video: this.video, ancestors, fullscreen };
+    const state: LayoutState = { root, video: this.video, ancestors, fullscreen, restoreSurface: surface?.restore };
     this.state = state;
     activeManager = this;
     this.installStyle();
-    // documentElement always exists in a rendered page, but content scripts
-    // can run during early parsing; never crash the reconcile on null.
     document.documentElement?.setAttribute(ANIME4K_FULLSCREEN_DOCUMENT_ATTR, 'true');
     root.setAttribute(ANIME4K_FULLSCREEN_ROOT_ATTR, 'true');
     this.video.setAttribute(ANIME4K_FULLSCREEN_VIDEO_ATTR, 'true');
     ancestors.forEach(element => element.setAttribute(ANIME4K_FULLSCREEN_KEEP_ATTR, 'true'));
 
-    // Document CSS cannot cross a shadow boundary. Preserve exact inline
-    // styles and apply the same layout directly when the selected surface is
-    // inside an open shadow tree.
     if (root.getRootNode() instanceof ShadowRoot) {
       const properties: Record<string, string> = {
         position: 'fixed', top: '0', right: '0', bottom: '0', left: '0',
@@ -121,6 +100,7 @@ export class FullscreenLayoutManager {
     state.ancestors.forEach(element => element.removeAttribute(ANIME4K_FULLSCREEN_KEEP_ATTR));
     if (state.rootStyles) restoreTemporaryStyles(state.root, state.rootStyles);
     if (state.videoStyles) restoreTemporaryStyles(state.video, state.videoStyles);
+    state.restoreSurface?.();
     this.state = null;
     if (activeManager === this) {
       activeManager = null;

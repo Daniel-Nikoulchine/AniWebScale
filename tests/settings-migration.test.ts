@@ -156,8 +156,6 @@ describe('settings migration', () => {
     }
 
     it('purges the legacy realesrganPrecision setting on both surfaces', async () => {
-      // v12: precision became device/EP-auto, so the stored preference is
-      // dead weight and must be removed from sync and local.
       const { syncStore, localStore, removed } = installStorage(
         {}, { realesrganPrecision: 'fp16' },
       );

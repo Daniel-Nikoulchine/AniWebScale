@@ -20,7 +20,6 @@ TILE = 512
 PAD = 32
 FRAME_CAP = int(sys.argv[2]) if len(sys.argv) > 2 else 600
 
-# Decode as raw RGBA at native size via ffmpeg pipe.
 probe = subprocess.run(
     ["ffprobe", "-v", "error", "-select_streams", "v:0",
      "-show_entries", "stream=width,height", "-of", "csv=p=0", CLIP],

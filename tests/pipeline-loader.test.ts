@@ -1,8 +1,3 @@
-/**
- * pipeline-loader RealESRGAN degradation: stage failures (ORT import,
- * model assets, runner resolution) must resolve a degraded pipeline class
- * — prime + fallback chain — instead of rejecting and killing enhancement.
- */
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('onnxruntime-web', () => {

@@ -73,9 +73,9 @@ describe('VideoEnhancer native session events (real instance)', () => {
       body: { appendChild: vi.fn() },
     });
     vi.stubGlobal('ResizeObserver', class {
-      observe(): void { /* test stub */ }
-      disconnect(): void { /* test stub */ }
-      unobserve(): void { /* test stub */ }
+      observe(): void {  }
+      disconnect(): void {  }
+      unobserve(): void {  }
     });
     (VideoEnhancer as unknown as { activeEnhancer: unknown }).activeEnhancer = null;
   });
@@ -128,8 +128,6 @@ describe('VideoEnhancer native session events (real instance)', () => {
 
     expect(inner.backend.isNativeActive).toBe(false);
     expect(inner.nativeObserver.currentSessionId).toBeNull();
-    // The terminal event of the intentionally stopped session must not run
-    // the full teardown: no claim release, no host stop, active owner kept.
     expect(native.release).not.toHaveBeenCalled();
     expect(native.stop).not.toHaveBeenCalled();
     expect((VideoEnhancer as unknown as { activeEnhancer: unknown }).activeEnhancer).toBe(enhancer);

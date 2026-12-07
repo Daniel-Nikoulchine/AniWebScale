@@ -98,4 +98,4 @@ void debug_log(std::string_view component, std::string_view message) noexcept {
   }
 }
 
-}  // namespace anime4k::win32
+}

@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-/**
- * Compare same anime frame with vs without RealESRGAN.
- * - Same video time (3.0s), same viewport (1280x720)
- * - Source: overlay removed, video opacity 1, paused
- * - Realesrgan: configured, fullscreen, applied, paused at same time
- * Output: .tmp/e2e-proof/anime-compare-source.png and anime-compare-realesrgan.png
- * Run: node scripts/e2e-sandbox.mjs --type chromium -- node scripts/e2e-compare.mjs
- */
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
@@ -52,7 +44,7 @@ const server=createServer((req,res)=>{
     </script></body></html>`);
     return;
   }
-  if(url.pathname==='/__console' && req.method==='POST'){ let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ try{const v=JSON.parse(b); consoleLines.push(`[${v.level}] ${v.text}`); console.log('PAGE',`[${v.level}] ${v.text}`);}catch{ /* ignore */} res.writeHead(204); res.end();}); return; }
+  if(url.pathname==='/__console' && req.method==='POST'){ let b=''; req.on('data',c=>b+=c); req.on('end',()=>{ try{const v=JSON.parse(b); consoleLines.push(`[${v.level}] ${v.text}`); console.log('PAGE',`[${v.level}] ${v.text}`);}catch { void 0; } res.writeHead(204); res.end();}); return; }
   if(url.pathname==='/one_piece_clip.mp4'){ const s=statSync(clipPath); const base={'content-type':'video/mp4','accept-ranges':'bytes','cache-control':'no-store'}; const range=req.headers.range; if(!range){ res.writeHead(200,{...base,'content-length':s.size}); res.end(readFileSync(clipPath)); return;} const m=/^bytes=(\d*)-(\d*)$/.exec(range); const st=m?.[1]?Number(m[1]):0; const en=Math.min(m?.[2]?Number(m[2]):s.size-1,s.size-1); if(!m||st>en||st>=s.size){res.writeHead(416,{...base,'content-range':`bytes */${s.size}`}); res.end(); return;} const chunk=readFileSync(clipPath).subarray(st,en+1); res.writeHead(206,{...base,'content-length':chunk.length,'content-range':`bytes ${st}-${en}/${s.size}`}); res.end(chunk); return; }
   res.writeHead(404); res.end();
 });
@@ -80,13 +72,10 @@ try{
   console.log(`[compare] goto ${startUrl}`);
   await page.goto(startUrl,{waitUntil:'domcontentloaded',timeout:20000});
   await page.waitForTimeout(1500);
-  // wait for overlay host (proves extension injected) then we will hide it for source
   try{ await page.waitForSelector('[data-anime4k-overlay-host]',{state:'attached',timeout:8000}); console.log('[compare] overlay host attached'); }catch{ console.log('[compare] no overlay'); }
-  // ensure video ready
   await page.waitForFunction(()=>{ const v=document.querySelector('#clip'); return v && v.readyState>=2 && v.videoWidth>0;},{timeout:8000});
   console.log('[compare] video ready');
 
-  // seek to colorful frame 2.8s (from earlier sampling: 2.6 colorful)
   const seekTo=async(t, pause=true)=>{
     await page.evaluate(({tt, pause})=>{
       const v=document.querySelector('#clip');
@@ -95,7 +84,6 @@ try{
         const h=()=>{ v.removeEventListener('seeked',h); res(v.currentTime); };
         v.addEventListener('seeked',h);
         v.currentTime=tt;
-        // fallback if already there
         setTimeout(()=>{ v.removeEventListener('seeked',h); res(v.currentTime); },1000);
       });
     }, {tt:t, pause});
@@ -103,7 +91,6 @@ try{
   };
   console.log('[compare] seeking source to 2.8s');
   await seekTo(2.8, true);
-  // hide overlay/canvas and force video visible for source
   await page.evaluate(()=>{
     document.querySelectorAll('[data-anime4k-overlay-host]').forEach(h=>h.style.display='none');
     document.querySelectorAll('canvas').forEach(c=>{ if(c.width>0) c.style.display='none'; });
@@ -112,7 +99,6 @@ try{
   await page.waitForTimeout(300);
   const srcPixel=await page.evaluate(()=>{ const v=document.querySelector('#clip'); const c=document.createElement('canvas'); c.width=16;c.height=16; const g=c.getContext('2d'); g.drawImage(v,0,0,16,16); return Array.from(g.getImageData(8,8,1,1).data); });
   console.log('[compare] source pixel',srcPixel);
-  // save native source frame at 640x480 (no viewport upscale) for 1:1 vs 4x proof
   try{
     const srcNativeB64=await page.evaluate(()=>{
       const v=document.querySelector('#clip');
@@ -131,12 +117,11 @@ try{
   const srcShot=path.join(outDir,'anime-compare-source.png');
   await page.screenshot({path:srcShot, fullPage:false});
   console.log(`[compare] source saved ${srcShot} (${statSync(srcShot).size} bytes)`);
-  try{ const el=path.join(outDir,'anime-compare-source-element.png'); await page.locator('#clip').screenshot({path:el}); console.log(`[compare] source element ${el} (${statSync(el).size})`);}catch{ /* ignore */}
+  try{ const el=path.join(outDir,'anime-compare-source-element.png'); await page.locator('#clip').screenshot({path:el}); console.log(`[compare] source element ${el} (${statSync(el).size})`);}catch { void 0; }
   const srcVideoCt = await page.evaluate(()=>document.querySelector('#clip')?.currentTime);
   console.log('[compare] source ct', srcVideoCt);
   await page.close();
 
-  // --- phase 2: fresh page for REALESRGAN ---
   console.log('[compare] --- phase 2 REALESRGAN fresh page ---');
   const page2 = await context.newPage();
   await page2.goto(startUrl,{waitUntil:'domcontentloaded',timeout:20000});
@@ -147,7 +132,7 @@ try{
   console.log('[compare] configuring REALESRGAN p2');
   await page2.evaluate(()=>window.__compareConfigure('realesrgan'));
   await page2.waitForTimeout(1500);
-  try{ await page2.click('#clip',{timeout:3000}); }catch{ /* ignore */}
+  try{ await page2.click('#clip',{timeout:3000}); }catch { void 0; }
   await page2.waitForTimeout(1000);
   const fsEl=await page2.evaluate(()=>document.fullscreenElement?.tagName||null);
   console.log('[compare] fullscreen p2',fsEl);
@@ -158,22 +143,19 @@ try{
     await page2.waitForTimeout(500);
   }
   console.log('[compare] applied p2',applied);
-  // seek to same 2.8 and keep PLAYING (RealESRGAN needs requestVideoFrameCallback)
   console.log('[compare] seeking p2 to 2.8s playing');
   await page2.evaluate(({tt})=>{
     const v=document.querySelector('#clip');
     v.currentTime=tt;
     v.play().catch(()=>{});
   }, {tt:2.8});
-  // wait for first inference to prime
   await page2.waitForTimeout(3000);
-  // re-seek to exact 2.8, let ONE frame render, then freeze — keeps canvas content
   await page2.evaluate(({tt})=>{
     const v=document.querySelector('#clip');
     v.currentTime=tt;
     v.play().catch(()=>{});
   }, {tt:2.8});
-  try{ await page2.waitForFunction(()=>{ const v=document.querySelector('#clip'); return v && v.currentTime>=2.8 && v.currentTime<2.9; }, {timeout:3000}); }catch{ /* ignore */}
+  try{ await page2.waitForFunction(()=>{ const v=document.querySelector('#clip'); return v && v.currentTime>=2.8 && v.currentTime<2.9; }, {timeout:3000}); }catch { void 0; }
   await page2.evaluate(()=>{ const v=document.querySelector('#clip'); v.pause(); });
   await page2.waitForTimeout(600);
   console.log('[compare] p2 ct before shot', await page2.evaluate(()=>document.querySelector('#clip').currentTime));
@@ -187,7 +169,6 @@ try{
     };
   });
   console.log('[compare] canvasInfo',JSON.stringify(canvasInfo));
-  // pixel of canvas center via drawing canvas to temp
   const canvasPixel=await page2.evaluate(()=>{
     const c=document.querySelector('canvas');
     if(!c) return null;
@@ -199,7 +180,6 @@ try{
   const reShot=path.join(outDir,'anime-compare-realesrgan.png');
   await page2.screenshot({path:reShot, fullPage:false});
   console.log(`[compare] realesrgan saved ${reShot} (${statSync(reShot).size})`);
-  // also try canvas native capture via toDataURL size
   try{
     const dataUrl=await page2.evaluate(()=>{
       const c=document.querySelector('canvas');
@@ -220,10 +200,9 @@ try{
           return c?{w:c.width,h:c.height, cssW:getComputedStyle(c).width, cssH:getComputedStyle(c).height}:null;
         });
         console.log('[compare] native dims', JSON.stringify(dims));
-      }catch{ /* ignore */}
+      }catch { void 0; }
     }
   }catch(e){ console.log('[compare] toDataURL err', String(e));}
-  // element screenshot of canvas for direct compare
   try{
     const elPath=path.join(outDir,'anime-compare-realesrgan-canvas.png');
     await page2.locator('canvas').screenshot({path: elPath});

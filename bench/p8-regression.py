@@ -46,13 +46,11 @@ def run_case(cases, label):
 
 
 ok = True
-# single-pass sizes + one downscale each
 ok &= run_case([
     (640, 360, 0, 0, "single-full"),
     (640, 360, 1920, 1080, "single-down"),
     (1280, 720, 0, 0, "720p-limit"),
 ], "single-pass")
-# tiled sizes, full + downscale + edge
 ok &= run_case([
     (1281, 721, 0, 0, "tiled-edge"),
     (1600, 900, 2560, 1440, "tiled-900p-down"),

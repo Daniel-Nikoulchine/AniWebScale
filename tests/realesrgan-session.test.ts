@@ -1,8 +1,3 @@
-/**
- * Session cascade planning: the fastest-first fallback ladder and its
- * duplicate collapsing (a conservative single-threaded config must probe
- * once per EP set, not four times).
- */
 import { describe, expect, it } from 'vitest';
 import { buildCascadeLevels } from '../src/core/realesrgan-session';
 

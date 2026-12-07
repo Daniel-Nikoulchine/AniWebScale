@@ -1,6 +1,6 @@
 import { ANIME4K_APPLIED_ATTR } from '../constants';
 import type { Anime4KWebExtSettings } from '../types';
-import { getSettings } from '../utils/settings';
+import { getPageSettings as getSettings } from '../utils/site-settings';
 import {
   associateEnhancer,
   clearEnhancerStash,
@@ -41,10 +41,6 @@ class VideoDiscovery {
   };
 
   private readonly handlePageHide = (event: PageTransitionEvent): void => {
-    // A persisted pagehide only freezes the document for the back/forward
-    // cache; its enhancers must survive so playback resumes enhanced after the
-    // user navigates back. Teardown also must not run when a beforeunload
-    // dialog is cancelled, so it runs on the real unload path only.
     if (event.persisted) return;
     window.removeEventListener('pagehide', this.handlePageHide);
     this.handlePageUnload();
@@ -57,8 +53,6 @@ class VideoDiscovery {
     const stashed = allowStash
       && video.hasAttribute(ANIME4K_APPLIED_ATTR)
       && stashEnhancer(enhancer);
-    // Dissociate even when teardown throws: a dead map entry would keep
-    // serving the zombie to election and the test bridge.
     try {
       if (!stashed) enhancer.destroy();
     } finally {
@@ -73,9 +67,6 @@ class VideoDiscovery {
     if (stashedEnhancer) {
       associateEnhancer(video, stashedEnhancer);
       void stashedEnhancer.reattach(video).then(() => {
-        // The node may have been removed again while the async renderer
-        // source switch was in flight; don't keep an enhancer mapped to a
-        // disconnected video (election, observers and stats would go stale).
         if (!video.isConnected) {
           dissociateEnhancer(video);
           stashedEnhancer.destroy();
@@ -149,11 +140,13 @@ class VideoDiscovery {
 
     const observer = new MutationObserver(mutations => {
       for (const mutation of mutations) {
+        mutation.removedNodes.forEach(node => {
+          if (node instanceof Element && !node.isConnected) this.cleanupElementTree(node, true);
+        });
+      }
+      for (const mutation of mutations) {
         mutation.addedNodes.forEach(node => {
           if (node instanceof Element) this.scanAddedElement(node);
-        });
-        mutation.removedNodes.forEach(node => {
-          if (node instanceof Element) this.cleanupElementTree(node, true);
         });
       }
     });
@@ -191,6 +184,11 @@ class VideoDiscovery {
       return this.initializationPromise ?? Promise.resolve();
     }
 
+    if (this.lateScanTimer !== undefined) {
+      window.clearTimeout(this.lateScanTimer);
+      this.lateScanTimer = undefined;
+    }
+
     const revision = this.initializationRevision;
     const operation = (async () => {
       const settings = await getSettings();
@@ -200,7 +198,15 @@ class VideoDiscovery {
       this.installHosterSurfaceObserver();
       this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, 250);
       window.addEventListener('pagehide', this.handlePageHide);
-    })();
+    })().catch(error => {
+      if (revision === this.initializationRevision && !this.initialized) {
+        this.lateScanTimer = window.setTimeout(() => {
+          this.lateScanTimer = undefined;
+          if (revision === this.initializationRevision) void initializeOnPage();
+        }, 1500);
+      }
+      throw error;
+    });
     this.initializationPromise = operation;
     void operation.finally(() => {
       if (this.initializationPromise === operation) this.initializationPromise = null;
@@ -224,28 +230,14 @@ class VideoDiscovery {
 
 const discovery = new VideoDiscovery();
 
-/**
- * Initialize the page's video discovery. Never rejects by contract: a
- * failure (e.g. storage hiccup in getSettings) logs and resolves, and the
- * next scan/pageshow retries initialization. Call sites are fire-and-forget.
- */
 export function initializeOnPage(): Promise<void> {
-  // Fire-and-forget at both call sites: a rejection (e.g. storage hiccup
-  // in getSettings) must not surface as an unhandled rejection, and the
-  // next scan/pageshow retries initialization anyway.
   return discovery.initialize().catch((error: unknown) => {
-    console.info('[AniWebScale] Page initialization failed; will retry on the next scan.', error);
+    console.info('[AniWebScale] Page initialization failed.', error);
   });
 }
 
 export type SettingsReapplyResult = { status: 'SUCCESS' | 'NO_ACTION' | 'ERROR'; message: string };
 
-/**
- * Re-apply the persisted settings to this page: initialize or tear down the
- * enhancer population as needed and push the new settings to every managed
- * enhancer. The content entry calls this whenever storage.onChanged fires;
- * the summary is a return value, not a message response.
- */
 export async function reapplySettings(): Promise<SettingsReapplyResult> {
   const newSettings: Anime4KWebExtSettings = await getSettings();
   if (!newSettings.extensionEnabled) {

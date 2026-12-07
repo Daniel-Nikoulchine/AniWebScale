@@ -142,7 +142,6 @@ function positionOffset(position: AxisPosition, freeSpace: number): number {
   return numeric ?? freeSpace * 0.5;
 }
 
-/** Returns the visible pixels occupied by the decoded video inside its element. */
 export function calculateRenderedVideoRect(input: VideoContentRectInput): VideoContentRect {
   const boxWidth = Math.max(0, input.width);
   const boxHeight = Math.max(0, input.height);

@@ -4,7 +4,6 @@
 :root {
   color-scheme: light;
 
-  /* Shared pastel stationery palette. The aliases keep the existing UI logic theme-safe. */
   --primary: var(--md-sys-color-primary);
   --on-primary: var(--md-sys-color-on-primary);
   --primary-dark: var(--md-sys-color-on-primary-fixed-variant);

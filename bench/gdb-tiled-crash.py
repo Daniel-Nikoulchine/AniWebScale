@@ -30,7 +30,7 @@ try:
         print("CLIENT: got", len(out), "bytes")
     except Exception as e:
         print("CLIENT ERROR:", e)
-    time.sleep(8)  # let gdb catch SIGSEGV and print the backtrace
+    time.sleep(8)
 finally:
     proc.stdin.close()
     try:

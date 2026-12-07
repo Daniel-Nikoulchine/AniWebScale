@@ -11,12 +11,6 @@ export const FALLBACK_REASONS = [
 
 export type NativeFallbackReason = (typeof FALLBACK_REASONS)[number];
 
-/**
- * The native fallback wire request. `reason` and `output` used to ride along
- * but were validated and never read by the background, so only the fields the
- * session machine consumes remain. The caller-side `NativeFallbackReason` is
- * still used to classify why a fallback happened; it is simply not transmitted.
- */
 export interface NativeFallbackRequest {
   type: 'NATIVE_FALLBACK_REQUEST';
   videoId: string;
@@ -42,9 +36,6 @@ export function isNativeFallbackRequest(value: unknown): value is NativeFallback
     && !!rect
     && [rect.x, rect.y, rect.width, rect.height, rect.devicePixelRatio]
       .every(component => typeof component === 'number' && Number.isFinite(component))
-    // The source frame is measured again after fullscreen isolation. A player
-    // can transiently report 0x0 during that transition without making the
-    // request malformed; the authoritative later measurement must decide.
     && rect.width >= 0
     && rect.height >= 0
     && rect.devicePixelRatio > 0;

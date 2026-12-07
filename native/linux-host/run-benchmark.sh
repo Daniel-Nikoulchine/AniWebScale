@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Run the ncnn-Vulkan RealESRGAN native host benchmark.
-# Builds the benchmark binary if needed, then runs it on the RX 6750 XT.
-# Usage:
-#   ./native/linux-host/run-benchmark.sh [--quick] [--compare-cpu] [--output FILE]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD="$ROOT/native/linux-host/build"

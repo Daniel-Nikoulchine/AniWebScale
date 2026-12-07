@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Offline RealESRGAN clip regression test (no GPU required).
 
@@ -47,7 +46,7 @@ def load_frame(path: str, width: int, height: int) -> np.ndarray:
     if image.size != (width, height):
         image = image.resize((width, height), Image.BILINEAR)
     array = np.asarray(image, dtype=np.float32) / 255.0
-    return array.transpose(2, 0, 1)[np.newaxis, ...]  # [1,3,H,W]
+    return array.transpose(2, 0, 1)[np.newaxis, ...]
 
 
 def ssim(a: np.ndarray, b: np.ndarray) -> float:
@@ -60,7 +59,6 @@ def ssim(a: np.ndarray, b: np.ndarray) -> float:
     for channel in range(3):
         x = a[0, channel] * 255.0
         y = b[0, channel] * 255.0
-        # 7x7 Gaussian window, sigma 1.5 (matches tests/golden estimator).
         radius = 3
         kernel = np.zeros((7, 7), dtype=np.float64)
         for dy in range(-radius, radius + 1):
@@ -97,9 +95,6 @@ def main() -> int:
     frame = load_frame(FRAME, 640, 480)
     check("frame loaded", frame.shape == (1, 3, 480, 640), str(frame.shape))
 
-    # Session WITHOUT preferredOutputLocation (the per-tile GPU configuration
-    # the worker uses after 1.0.14). Python ORT runs CPU here; the shape
-    # bookkeeping under test is EP-independent.
     session = ort.InferenceSession(MODEL_FP32, providers=["CPUExecutionProvider"])
     input_name = session.get_inputs()[0].name
     output_name = session.get_outputs()[0].name
@@ -110,27 +105,19 @@ def main() -> int:
         str(session.get_outputs()[0].shape),
     )
 
-    # Run 1: the batched shape the extension used before 1.0.14 - the exact
-    # shape pair from the bug report.
     out1 = session.run([output_name], {input_name: frame})[0]
     check("run 640x480 ok", out1.shape == (1, 3, 1920, 2560), str(out1.shape))
 
-    # Run 2: DIFFERENT shape on the SAME session. Before the dim_param fix,
-    # the WebGPU EP re-used the cached output buffer for run 1's shape and
-    # threw "Shape mismatch attempting to re-use buffer". With distinct
-    # out_height/out_width dim_params the reuse check passes.
     frame_small = load_frame(FRAME, 480, 360)
     out2 = session.run([output_name], {input_name: frame_small})[0]
     check("run 360x480 ok (shape reuse safe)", out2.shape == (1, 3, 1440, 1920), str(out2.shape))
 
-    # Quality gate: fp16 vs fp32 reference on the real clip frame.
     fp16_session = ort.InferenceSession(MODEL_FP16, providers=["CPUExecutionProvider"])
     out_fp16 = fp16_session.run([fp16_session.get_outputs()[0].name], {input_name: frame})[0]
     score = ssim(out1, out_fp16)
     check("fp16 SSIM >= 0.985", score >= SSIM_MIN, f"ssim={score:.5f}")
     report["ssim"] = score
 
-    # Not black: the reference output must contain actual picture content.
     check("output not black", float(out1.mean()) > 0.05, f"mean={float(out1.mean()):.4f}")
 
     print(json.dumps(report))

@@ -35,21 +35,18 @@ describe('scheduleEffectsForTarget', () => {
   });
 
   it('drops an x2 upscale when the target is not at least 1.2x larger in both axes', () => {
-    // 1920x1080 -> 1920x1080 is a 1.0 ratio, below the 1.2 threshold.
     const result = scheduleEffectsForTarget([upscaleX2], { width: 1920, height: 1080 }, { width: 1920, height: 1080 });
     expect(result.effects).toHaveLength(0);
     expect(result.finalDimensions).toEqual({ width: 1920, height: 1080 });
   });
 
   it('applies an x2 upscale when the target exceeds the 1.2x threshold and scales the output', () => {
-    // 960x540 -> 3840x2160 is a 4x ratio, well above 1.2.
     const result = scheduleEffectsForTarget([upscaleX2], { width: 960, height: 540 }, { width: 3840, height: 2160 });
     expect(result.effects).toHaveLength(1);
     expect(result.finalDimensions).toEqual({ width: 1920, height: 1080 });
   });
 
   it('requires BOTH axes to exceed the threshold before upscaling', () => {
-    // Width ratio 4x but height ratio 1x -> the upscale must be skipped.
     const result = scheduleEffectsForTarget([upscaleX2], { width: 960, height: 1080 }, { width: 3840, height: 1080 });
     expect(result.effects).toHaveLength(0);
   });

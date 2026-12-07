@@ -32,7 +32,7 @@ async function findDebuggerOwnerPid(port) {
 
 function candidateFirefoxBinaries() {
   const candidates = [process.env.FIREFOX_BINARY];
-  try { candidates.push(firefox.executablePath()); } catch { /* Playwright browser is optional. */ }
+  try { candidates.push(firefox.executablePath()); } catch { void 0; }
   if (process.platform === 'win32') {
     candidates.push(
       'C:\\Program Files\\Mozilla Firefox\\firefox.exe',
@@ -66,9 +66,6 @@ try {
     target: ['firefox-desktop'],
     firefox: firefoxBinary,
     startUrl: [`${PRIMARY_ORIGIN}/firefox-self-test.html?token=${encodeURIComponent(token)}&forceNoAdapter=${firefoxForceNoAdapter ? '1' : '0'}`],
-    // Firefox exposes navigator.gpu in headless mode on Windows but currently
-    // returns no adapter. Run headed by default so this suite exercises the
-    // live WebGPU renderer instead of only detecting the API surface.
     args: firefoxHeadless ? ['-headless'] : [],
     pref: {
       'media.autoplay.default': 0,
@@ -82,10 +79,6 @@ try {
     noReload: true,
     verbose: false,
   });
-  // --- Workspace isolation: keep the headed Firefox E2E on workspace 3 so the
-  // user's current desktop stays unobstructed (same as run-realesrgan-clip.mjs).
-  // In sandboxed mode (E2E_SANDBOX=1) we run headed inside Xvfb — invisible by
-  // design, so no hyprctl workspace pinning is needed.
   const isSandboxed = process.env.E2E_SANDBOX === '1';
   if (!isSandboxed && !firefoxHeadless && TARGET_WORKSPACE) {
     try {
@@ -96,16 +89,12 @@ try {
         (c.class || '').toLowerCase().includes('firefox') ||
         (c.initialClass || '').toLowerCase().includes('firefox') ||
         (c.class || '').toLowerCase().includes('zen'));
-      // Prefer the window owned by this runner's Firefox PID: matching by
-      // launch recency alone can grab the user's own browser window when one
-      // is open during a headed run.
       const runnerPid = runner.extensionRunners?.find(
         candidate => candidate.getName?.() === 'Firefox Desktop',
       )?.runningInfo?.firefox?.pid;
       const owned = Number.isInteger(runnerPid)
         ? firefoxClients.filter(c => c.pid === runnerPid)
         : [];
-      // Pick the newest window (largest address = most recent).
       const pool = owned.length ? owned : firefoxClients;
       const target = pool.sort((a, b) => a.address.localeCompare(b.address)).at(-1);
       if (target) {
@@ -118,10 +107,14 @@ try {
   }
   const result = await servers.waitForResult(token, Number(process.env.E2E_FIREFOX_TIMEOUT || 180_000));
   for (const check of result.checks || []) {
-    console.log(`${check.pass ? 'PASS' : 'FAIL'}  ${check.name}${check.detail ? `: ${check.detail}` : ''}`);
+    console.log(`${check.skipped ? 'SKIP' : check.pass ? 'PASS' : 'FAIL'}  ${check.name}${check.detail ? `: ${check.detail}` : ''}`);
   }
   if (!result.pass) throw new Error('Firefox extension self-test reported one or more failures.');
-  console.log(`Firefox E2E passed using ${firefoxBinary}`);
+  const skipped = (result.checks || []).filter(check => check.skipped);
+  if (skipped.length && process.env.ANIME4K_REQUIRE_E2E_CAPABILITIES === '1') {
+    throw new Error('Required Firefox E2E capability is unavailable: ' + skipped.map(check => check.name).join(', '));
+  }
+  console.log(`Firefox E2E passed using ${firefoxBinary} (${skipped.length} skipped)`);
 } finally {
   if (runner) {
     const desktopRunner = runner.extensionRunners?.find(candidate => candidate.getName?.() === 'Firefox Desktop');
@@ -133,10 +126,6 @@ try {
     await runner.exit().catch(error => console.warn(`Firefox cleanup warning: ${error.message}`));
     await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 3_000))]);
     if (!didClose && process.platform === 'win32') {
-      // Recent Firefox builds can leave their main process alive after the
-      // launcher receives SIGTERM and respawn under a different PID. Resolve
-      // the owner of this runner's unique debugger port and kill only that
-      // process tree; never target user Firefox instances by image name.
       const debuggerOwnerPid = await findDebuggerOwnerPid(debuggerPort).catch(() => undefined);
       const cleanupPid = debuggerOwnerPid ?? managedPid;
       let processExists = Number.isInteger(cleanupPid);
@@ -149,8 +138,6 @@ try {
       }
       await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 5_000))]);
     }
-    // Firefox can release the final profile file handle just after its child
-    // process emits close. Give firefox-profile's exit cleanup a clean window.
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   await servers.close();

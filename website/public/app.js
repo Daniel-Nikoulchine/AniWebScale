@@ -6,8 +6,6 @@ const toast = document.querySelector('.toast');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let toastTimer;
 
-// Catalog lookup exposed by site-localize.js once the locale JSON is loaded;
-// falls back to plain English until then (or if localization is unavailable).
 function translate(key, fallback) {
   return typeof window.aniwebscaleT === 'function' ? window.aniwebscaleT(key, fallback) : fallback;
 }
@@ -36,7 +34,6 @@ function setTheme(theme, persist = false) {
 }
 
 setTheme(preferredTheme());
-// Re-apply the now-translatable theme label once the catalog has loaded.
 window.addEventListener('aniwebscale:localized', () => setTheme(root.dataset.theme));
 document.querySelector('.theme-button')?.addEventListener('click', () => {
   setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
@@ -78,8 +75,6 @@ slider?.addEventListener('input', () => {
   stage.classList.add(`split-${split}`);
 });
 
-// One-time slider hint: sweep 20 → 50 on first reveal so visitors discover
-// the comparison. Skipped for reduced motion; any user input takes over.
 if (slider && !reduceMotion && 'IntersectionObserver' in window) {
   let hintFinished = false;
   let hintCancelled = false;
@@ -114,8 +109,6 @@ if (emailLink && !emailLink.getAttribute('href')?.startsWith('mailto:')) {
   emailLink.href = 'mailto:support@korrespont.com';
 }
 
-// Store listings are not live yet: the buttons are honest placeholders.
-// Prevent the href="#" jump-to-top and give the user feedback instead.
 document.querySelectorAll('.store-link').forEach(link => {
   link.addEventListener('click', event => {
     event.preventDefault();

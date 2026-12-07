@@ -29,11 +29,6 @@ const denoiseUpscale = (quality: QualityTier): EnhancementEffect => ({
   webgpuAvailable: true,
 });
 
-/**
- * Complete official effect catalogue used by the 6 x 3 preset matrix.
- * The three classes absent from anime4k-webgpu 1.0.0 are provided by generated
- * local pipelines, so every entry in the matrix is an exact quality variant.
- */
 const AVAILABLE_EFFECTS: EnhancementEffect[] = [
   {
     id: 'anime4k/Helper/ClampHighlights',
@@ -56,7 +51,6 @@ export function findEffect(className: string): EnhancementEffect {
 
 export function resolveAiUpscaleEffect(
   mode: AiUpscaleMode,
-  quality: QualityTier,
   capHeight: RealEsrganCapHeight = DEFAULT_REALESRGAN_CAP_HEIGHT,
 ): EnhancementEffect {
   if (mode === 'REALESRGAN') {
@@ -67,12 +61,6 @@ export function resolveAiUpscaleEffect(
       upscaleFactor: 4,
       alwaysApply: true,
       webgpuAvailable: true,
-      // Cap inference input height (Preset: 480/432/405, gemessene Leiter
-      // vom 2.9.). animevideov3 x4 is ~1.2M params and a 1080p source would
-      // feed the kernel roughly 6x more pixels than a 480p source, with no
-      // perceptual quality gain that justifies the extra latency on
-      // consumer GPUs. The presentation pass upscales the 4x output to the
-      // canvas with its adaptive area sampler.
       params: { maxInferenceHeight: capHeight },
     };
   }

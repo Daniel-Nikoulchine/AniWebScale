@@ -1,11 +1,4 @@
-/**
- * Tile geometry agreement: the canonical module, the content planner and
- * the generated worker copy must produce identical tile sets. Any drift
- * paints wrong pixels silently, so this matrix gates it loudly.
- */
 import { describe, expect, it, vi } from 'vitest';
-// The worker assigns `self.onmessage` at module scope, so a `self` stub must
-// exist BEFORE the import (same pattern as realesrgan-worker-frame.test.ts).
 vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
 });
@@ -20,7 +13,7 @@ import {
 } from '../src/shared/realesrgan-tile-geometry.js';
 import {
   planUniformTiles as planWorkerTiles,
-  singleTileMaxHeightForFrame,
+  defaultSingleTileMaxHeight as workerSingleTileMaxHeight,
 } from '../src/worker/realesrgan-inference-worker.js';
 
 const GEOMETRIES: Array<[number, number]> = [
@@ -46,7 +39,7 @@ describe('canonical geometry agreement', () => {
   for (const [w, h] of GEOMETRIES) {
     it(`gate matches at ${w}x${h}`, () => {
       for (const maxTile of [384, 512]) {
-        expect(singleTileMaxHeightForFrame(w, h, maxTile)).toBe(
+        expect(workerSingleTileMaxHeight(w, h, maxTile)).toBe(
           defaultSingleTileMaxHeight(w, h, maxTile),
         );
       }

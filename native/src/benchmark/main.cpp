@@ -397,9 +397,6 @@ double percentile_nearest_rank(std::vector<double> values, double percentile) {
 }
 
 bool is_release_performance_target(std::string_view mode, std::string_view quality) {
-  // Double-stage UL remains available as an explicit high-load profile. On the
-  // reference RX 6750 XT it is intentionally outside the 24 FPS release
-  // baseline; all other shipped combinations are part of that baseline.
   return quality != "UL" || (mode != "AA" && mode != "BB" && mode != "CA");
 }
 
@@ -433,7 +430,7 @@ bool write_report(const Options& options, const anime4k::json::Value& report, st
   return true;
 }
 
-}  // namespace
+}
 
 int wmain(int argument_count, wchar_t** argument_values) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);

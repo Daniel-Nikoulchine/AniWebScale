@@ -33,8 +33,6 @@ describe('extension localization catalog', () => {
     for (const locale of ['en', 'de']) {
       const website = JSON.parse(readRepo(`website/public/locales/${locale}.json`));
       const extension = messages(locale);
-      // Every extension key must exist on the website with the identical value;
-      // the website may carry additional marketing/legal-only keys on top.
       for (const [key, value] of Object.entries(extension)) {
         expect(website[key], `website locale "${locale}" is missing extension key "${key}"`).toEqual(value);
       }
@@ -116,7 +114,6 @@ describe('user-selected UI language', () => {
     storage.browserLanguage = 'en';
     const { initI18n, message } = await reimportModule();
     await initI18n();
-    // Not a catalog key (extensions provide it at runtime) — envelope fallback.
     expect(message('totallyMissingKey', 'fallback')).toBe('fallback');
   });
 });

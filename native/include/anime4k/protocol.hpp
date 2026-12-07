@@ -43,4 +43,4 @@ struct ValidationResult {
     std::optional<std::string> session_id = std::nullopt,
     bool recoverable = false);
 
-}  // namespace anime4k::protocol
+}

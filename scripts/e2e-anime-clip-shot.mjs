@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Anime clip E2E shot — proves the extension works on real anime material,
- * not just the synthetic fixture.webm.
- *
- * Serves tests/fixtures/one_piece_clip.mp4 on 127.0.0.1:4189/clip.html
- * and captures screenshots of the injected overlay (Chromium + bwrap headless).
- *
- * Optionally drives RealESRGAN via the E2E bridge (configure-realesrgan +
- * fullscreen) and captures a second shot if the pipeline produces a canvas.
- *
- * Run sandboxed (invisible):
- *   node scripts/e2e-sandbox.mjs --type chromium -- node scripts/e2e-anime-clip-shot.mjs
- * Env:
- *   E2E_ANIME_HEADFUL=1   -> headed (debugging)
- *   E2E_ANIME_REALESRGAN=0 -> skip RealESRGAN fullscreen pass (overlay only)
- */
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
@@ -50,7 +34,7 @@ const server = createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
-      try { const v = JSON.parse(body); const line = `[${v.level}] ${v.text}`; consoleLines.push(line); console.log('PAGE', line); } catch { /* best-effort diagnostics */ }
+      try { const v = JSON.parse(body); const line = `[${v.level}] ${v.text}`; consoleLines.push(line); console.log('PAGE', line); } catch { void 0; }
       res.writeHead(204); res.end();
     });
     return;
@@ -91,7 +75,7 @@ const server = createServer((req, res) => {
         });
         const seenLogs=new Set();
         setInterval(async ()=>{
-          try{ const r=await bridgeOnce('get-logs'); for(const l of r.logs??[]){ if(!seenLogs.has(l)){ seenLogs.add(l); send('ext', l); }}}catch{}
+          try{ const r=await bridgeOnce('get-logs'); for(const l of r.logs??[]){ if(!seenLogs.has(l)){ seenLogs.add(l); send('ext', l); }}}catch { void 0; }
         }, 800);
         // Do NOT auto-configure — node orchestrates timing: source shot first, then configure-realesrgan
         send('info','[clip-shot] page ready (node will configure)');
@@ -152,7 +136,6 @@ const startUrl = `${ORIGIN}/clip.html?token=${token}`;
 
 await mkdir(outDir, { recursive: true });
 
-// --- Playwright Chromium with extension ---
 import { chromium } from '@playwright/test';
 const browserExecutable = process.env.E2E_CHROMIUM_BINARY || chromium.executablePath();
 if (!existsSync(browserExecutable)) { console.error('Chromium missing at', browserExecutable); process.exit(2); }
@@ -184,24 +167,17 @@ try {
   const page = await context.newPage();
   console.log(`[clip-shot] goto ${startUrl}`);
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  // wait for bridge to settle
   await page.waitForTimeout(1500);
 
-  // ensure video is playing and overlay injected (overlay-only at least)
   console.log('[clip-shot] waiting for overlay host...');
-  // overlay appears after content.js finds video + not in fullscreen initially it still injects a host (display maybe none until fullscreen but host exists)
-  // server.mjs overlay gate: video gets data-anime4k-video-id immediately even outside fullscreen (host created but hidden)
-  // clip.html has fullscreen gating, but even before fullscreen host should exist for 'same origin' test
-  // wait up to 15s
   let overlayCount = 0;
   try {
     await page.waitForSelector('[data-anime4k-overlay-host]', { state: 'attached', timeout: 12000 });
     overlayCount = await page.locator('[data-anime4k-overlay-host]').count();
-  } catch { /* best-effort diagnostics */ }
+  } catch { void 0; }
   const videoId = await page.evaluate(() => document.querySelector('#clip')?.dataset?.anime4kVideoId || '');
   const videoDims = await page.evaluate(() => { const v=document.querySelector('#clip'); return v?{w:v.videoWidth,h:v.videoHeight,ready:v.readyState,paused:v.paused,ct:v.currentTime}:null; });
   console.log(`[clip-shot] overlays=${overlayCount} videoId=${videoId||'(none)'} dims=${JSON.stringify(videoDims)}`);
-  // diagnostics before source shot: host/canvas geometry explains black screenshots
   const preInfo = await page.evaluate(() => {
     const v=document.querySelector('#clip');
     const host=document.querySelector('[data-anime4k-overlay-host]');
@@ -215,24 +191,22 @@ try {
     };
   });
   console.log('[clip-shot] pre-shot DOM', JSON.stringify(preInfo));
-  // wait for a colorful frame (skip dark intro 0-2s and transition 3.0-3.1)
   let waitCt=0;
   for(let attempt=0; attempt<10; attempt++){
     try {
-      await page.waitForFunction(() => { 
-        const v=document.querySelector('#clip'); 
+      await page.waitForFunction(() => {
+        const v=document.querySelector('#clip');
         if(!v || v.readyState<2) return false;
         const c=document.createElement('canvas'); c.width=16;c.height=16;
         const g=c.getContext('2d');
         g.drawImage(v,0,0,16,16);
         const d=g.getImageData(8,8,1,1).data;
-        // bright anime skin tone ~ R>80, not dark intro
         return d[0]>80 && d[1]>50 && d[2]>50;
       }, { timeout: 4000 });
       waitCt = await page.evaluate(()=>document.querySelector('#clip').currentTime);
       console.log('[clip-shot] bright frame found ct=' + waitCt);
       break;
-    } catch { 
+    } catch {
       console.log('[clip-shot] bright wait attempt failed, ct=' + await page.evaluate(()=>document.querySelector('#clip').currentTime));
       await page.waitForTimeout(500);
     }
@@ -243,8 +217,6 @@ try {
   }
   await page.waitForTimeout(200);
 
-  // source shot should show the raw anime frame, not the black RealESRGAN canvas that
-  // covers it (host is display:block even without fullscreen due to viewport-cover heuristic)
   const prePixelAfterWait = await page.evaluate(() => { const v=document.querySelector('#clip'); const c=document.createElement('canvas'); c.width=16;c.height=16; const g=c.getContext('2d'); try{ g.drawImage(v,0,0,16,16); return Array.from(g.getImageData(8,8,1,1).data);}catch{return null;} });
   console.log('[clip-shot] pixel after wait', prePixelAfterWait);
   await page.evaluate(() => {
@@ -256,7 +228,6 @@ try {
     const v=document.querySelector('#clip');
     const c=document.createElement('canvas'); c.width=16;c.height=16; c.getContext('2d').drawImage(v,0,0,16,16);
     const vs=getComputedStyle(v);
-    // force video visible for source shot (pipeline hides it with opacity 0)
     v.style.opacity='1';
     v.style.visibility='visible';
     v.style.display='block';
@@ -265,7 +236,6 @@ try {
   console.log('[clip-shot] after hide', afterHide);
   const shot1 = path.join(outDir, 'anime-source.png');
   await page.screenshot({ path: shot1, fullPage: false });
-  // also element shot for comparison
   try {
     const elShot = path.join(outDir, 'anime-source-element.png');
     await page.locator('#clip').screenshot({ path: elShot });
@@ -273,7 +243,6 @@ try {
   } catch (e) { console.log('[clip-shot] element shot failed', e.message); }
   console.log(`[clip-shot] saved ${shot1} (${statSync(shot1).size} bytes)`);
 
-  // Now configure RealESRGAN and capture upscaled output
   if (tryRealEsrgan) {
     console.log('[clip-shot] configuring RealESRGAN via bridge...');
     try {
@@ -283,11 +252,10 @@ try {
     await page.waitForTimeout(1500);
   }
 
-  // Try to trigger fullscreen via click (needs gesture)
   console.log('[clip-shot] clicking video to trigger fullscreen...');
-  try { await page.click('#clip', { timeout: 3000 }); } catch { /* best-effort diagnostics */ }
+  try { await page.click('#clip', { timeout: 3000 }); } catch { void 0; }
   await page.waitForTimeout(800);
-  try { await page.keyboard.press('f'); } catch { /* best-effort diagnostics */ }
+  try { await page.keyboard.press('f'); } catch { void 0; }
   await page.waitForTimeout(1200);
 
   const fsEl = await page.evaluate(() => document.fullscreenElement?.id || document.fullscreenElement?.tagName || null);
@@ -306,11 +274,10 @@ try {
       return s.visibility !== 'hidden' && s.display !== 'none' && c.width > 0;
     });
     overlayAfter = await page.locator('[data-anime4k-overlay-host]').count();
-  } catch { /* best-effort diagnostics */ }
+  } catch { void 0; }
 
   console.log(`[clip-shot] applied=${applied||'(none)'} canvasVisible=${canvasVisible} overlaysAfter=${overlayAfter}`);
 
-  // If RealESRGAN expected, wait a bit longer for worker inference
   if (tryRealEsrgan) {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
@@ -319,7 +286,6 @@ try {
       await page.waitForTimeout(500);
     }
     console.log(`[clip-shot] after RealESRGAN wait applied=${applied}`);
-    // capture even if not applied — shows progress
   }
 
   const shot2Name = applied === 'true' ? 'anime-realesrgan.png' : 'anime-fullscreen.png';
@@ -327,7 +293,6 @@ try {
   await page.screenshot({ path: shot2, fullPage: false });
   console.log(`[clip-shot] saved ${shot2} (${statSync(shot2).size} bytes)`);
 
-  // popup shot
   const EXT_ID = 'dlomjcbmgkfaebhplgoihbjfclaagike';
   try {
     const popup = await context.newPage();
@@ -339,7 +304,6 @@ try {
     await popup.close();
   } catch (e) { console.warn('[clip-shot] popup shot failed', e.message); }
 
-  // summary log
   console.log('---');
   console.log(`SOURCE   ${shot1}`);
   console.log(`${applied==='true'?'REALESRGAN':'FULLSCREEN'} ${shot2}`);

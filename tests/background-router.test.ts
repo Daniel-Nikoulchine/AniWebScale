@@ -45,6 +45,7 @@ function installDeps(overrides: {
       updateSiteAccess: vi.fn(async () => undefined),
       requestFrameSiteAccess: vi.fn(async () => ({ ok: true, outcome: 'injected' as const })),
       resetConsent: vi.fn(async () => undefined),
+      changeSiteProfile: vi.fn(async () => ({ ok: true })),
       realEsrganHttpInfo: vi.fn(async (): Promise<RealEsrganHttpEndpoint> => ({ ok: false, message: 'not wired in tests' })),
       ...overrides.platform,
     },

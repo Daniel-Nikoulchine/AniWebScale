@@ -357,7 +357,7 @@ void append_value(std::string& output, const Value& value) {
   }
 }
 
-}  // namespace
+}
 
 bool Value::is_object() const noexcept { return std::holds_alternative<Object>(storage); }
 bool Value::is_array() const noexcept { return std::holds_alternative<Array>(storage); }
@@ -387,5 +387,5 @@ const Value* find(const Object& object, std::string_view key) noexcept {
   return iterator == object.end() ? nullptr : &iterator->second;
 }
 
-}  // namespace anime4k::json
+}
 

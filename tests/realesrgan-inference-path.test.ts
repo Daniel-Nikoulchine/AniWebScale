@@ -1,8 +1,3 @@
-/**
- * Inference-path selection: truth tables for buffer planning and runner
- * dispatch. A new path (or Hebel) extends these tables, not drain
- * conditionals.
- */
 import { describe, expect, it } from 'vitest';
 import {
   planInferenceInput,

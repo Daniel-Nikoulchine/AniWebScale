@@ -1,4 +1,4 @@
-import { fullscreenContainsVideo } from './fullscreen-video';
+import { ANIME4K_FULLSCREEN_ROOT_ATTR } from '../constants';
 
 export interface RectSize {
   width: number;
@@ -30,20 +30,18 @@ function composedParent(element: Element): HTMLElement | null {
     : null;
 }
 
-/** Finds the highest compact ancestor that still describes the video player,
- * excluding broad page roots such as Crunchyroll's document fullscreen. */
 export function choosePlayerSurface(
   video: HTMLVideoElement,
   fullscreen: Element | null,
 ): HTMLElement {
   const immediate = composedParent(video);
-  if (!immediate || !fullscreenContainsVideo(fullscreen, video)) return immediate ?? video;
   const videoRect = video.getBoundingClientRect();
-  let selected = immediate;
+  let selected: HTMLElement = video;
   let current: HTMLElement | null = immediate;
   let depth = 0;
   while (current && depth < 12) {
     if (current === document.body || current === document.documentElement) break;
+    if (current.hasAttribute('data-anime4k-player-surface') || current.hasAttribute(ANIME4K_FULLSCREEN_ROOT_ATTR)) return current;
     const rect = current.getBoundingClientRect();
     if (isPlausiblePlayerSurface(videoRect, rect)) selected = current;
     if (current === fullscreen) break;

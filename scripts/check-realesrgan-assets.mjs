@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-/**
- * Coverage gate for the RealESRGAN asset registry.
- *
- * Asserts that every asset named in src/shared/realesrgan-assets.json is
- * actually shippable: source files exist, static variant names follow the
- * builder rule, and the webpack copy rules + manifest
- * web_accessible_resources cover them. Add an asset to the registry and
- * this gate tells you every place that must learn about it.
- *
- * Usage: node scripts/check-realesrgan-assets.mjs (exit non-zero on drift)
- */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +14,6 @@ const registry = JSON.parse(
   readFileSync(join(repoRoot, 'src', 'shared', 'realesrgan-assets.json'), 'utf8'),
 );
 
-// 1. Schema: the three class maps plus a valid static shape list.
 for (const key of ['classToModelFile', 'classToFp16ModelFile', 'classToInt8ModelFile']) {
   if (!registry[key] || typeof registry[key] !== 'object') fail(`registry misses object "${key}"`);
 }
@@ -43,8 +31,6 @@ for (const shape of registry.staticShapes ?? []) {
   }
 }
 
-// 2. Source assets exist (static variants are git-ignored build outputs:
-// their names are pinned by rule above, not by existence here).
 const modelDir = join(repoRoot, 'models', 'realesrgan');
 const sourceFiles = new Set([
   ...Object.values(registry.classToModelFile ?? {}),
@@ -55,16 +41,12 @@ for (const file of sourceFiles) {
   if (!existsSync(join(modelDir, file))) fail(`source asset missing: models/realesrgan/${file}`);
 }
 
-// 3. Manifest web_accessible_resources covers the model + chunk globs.
 const manifest = JSON.parse(readFileSync(join(repoRoot, 'manifest.json'), 'utf8'));
 const warResources = (manifest.web_accessible_resources ?? []).flatMap(entry => entry.resources ?? []);
 for (const pattern of ['models/realesrgan/*', 'chunks/*.js', 'chunks/*.wasm', 'ort/*']) {
   if (!warResources.includes(pattern)) fail(`manifest web_accessible_resources misses "${pattern}"`);
 }
 
-// 4. Webpack copy rules ship the registry scope (models dir, worker
-// chunks, pixels wasm, optional fp16). Structural read of the plugin
-// config; falls back to a config text scan when webpack cannot load.
 let copyPatterns;
 try {
   const { createRequire } = await import('node:module');

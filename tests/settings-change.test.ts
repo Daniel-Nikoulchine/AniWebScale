@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   containsRenderSettingChange,
   isRenderSettingKey,
   shouldApplySettingsChange,
+  subscribeRenderSettings,
   RENDER_SETTING_KEYS,
 } from '../src/utils/settings-change';
 
@@ -20,7 +21,6 @@ describe('settings storage change routing', () => {
     'theme',
     '_configVersion',
     'verboseLogging',
-    // Read-only legacy key: it must not re-trigger a render apply.
     'selectedModeId',
   ])('ignores internal local key %s', key => {
     expect(shouldApplySettingsChange({ [key]: { oldValue: null, newValue: true } }, 'local')).toBe(false);
@@ -38,8 +38,39 @@ describe('settings storage change routing', () => {
   });
 
   it('autoFullscreenEnabled is a render key (drift regression)', () => {
-    // The key list used to miss autoFullscreenEnabled while getSettings()
-    // and migration carried it. Changing the fullscreen toggle must re-apply.
     expect(shouldApplySettingsChange({ autoFullscreenEnabled: { oldValue: true, newValue: false } }, 'local')).toBe(true);
+  });
+});
+
+describe('subscribeRenderSettings', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('delivers only local render-relevant changes and unsubscribes', () => {
+    type Listener = (changes: Record<string, unknown>, area: string) => void;
+    const listeners = new Set<Listener>();
+    vi.stubGlobal('chrome', {
+      storage: {
+        onChanged: {
+          addListener: (listener: Listener) => { listeners.add(listener); },
+          removeListener: (listener: Listener) => { listeners.delete(listener); },
+        },
+      },
+    });
+    const received: Array<Record<string, unknown>> = [];
+    const unsubscribe = subscribeRenderSettings(changes => received.push(changes));
+    const fire = (changes: Record<string, unknown>, area: string): void => {
+      for (const listener of [...listeners]) listener(changes, area);
+    };
+
+    fire({ mode: { newValue: 'B' } }, 'local');
+    fire({ theme: { newValue: 'dark' } }, 'local');
+    fire({ mode: { newValue: 'B' } }, 'sync');
+    fire({ 'aniwebscaleSiteProfileV1:https://anime.example': { newValue: {} } }, 'local');
+    expect(received).toHaveLength(2);
+
+    unsubscribe();
+    fire({ mode: { newValue: 'C' } }, 'local');
+    expect(received).toHaveLength(2);
+    expect(listeners.size).toBe(0);
   });
 });

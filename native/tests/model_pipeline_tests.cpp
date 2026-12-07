@@ -83,7 +83,7 @@ std::optional<std::uint64_t> output_fingerprint(
   return fingerprint;
 }
 
-}  // namespace
+}
 
 int main() {
   expect(anime4k::models::effects().size() == 13, "model package exposes the Anime4K effects");

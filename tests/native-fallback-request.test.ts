@@ -26,7 +26,6 @@ describe('native fallback request validation', () => {
   });
 
   it('ignores reason/output from older senders instead of rejecting', () => {
-    // Dropped from the wire; a legacy sender that still includes them parses.
     expect(isNativeFallbackRequest({ ...request, reason: 'eme', output: 'auto' })).toBe(true);
   });
 

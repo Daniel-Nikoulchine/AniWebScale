@@ -16,9 +16,6 @@ struct CaptureExtent {
   friend bool operator==(const CaptureExtent&, const CaptureExtent&) = default;
 };
 
-// Coordinates resize requests between the free-threaded WGC callback and the
-// renderer's window thread. A pending request is intentionally single-flight:
-// frames are discarded until the window thread has recreated the frame pool.
 class FramePoolResizeState {
  public:
   void reset(std::uint32_t width = 0, std::uint32_t height = 0) noexcept {
@@ -34,8 +31,6 @@ class FramePoolResizeState {
     std::uint64_t empty = 0;
     if (!pending_.compare_exchange_strong(
             empty, desired, std::memory_order_acq_rel, std::memory_order_acquire)) return false;
-    // A resize request starts a new content epoch immediately. Work from the
-    // old extent is stale even before the window thread applies Recreate().
     generation_.fetch_add(1, std::memory_order_acq_rel);
     return true;
   }
@@ -58,8 +53,6 @@ class FramePoolResizeState {
     return generation_.load(std::memory_order_acquire);
   }
 
-  // Returns false only if the caller tried to apply an extent other than the
-  // current single-flight request. In that case the pending request is kept.
   [[nodiscard]] bool mark_applied(CaptureExtent extent) noexcept {
     const auto applied = pack(extent);
     if (applied == 0 || pending_.load(std::memory_order_acquire) != applied) return false;
@@ -87,4 +80,4 @@ class FramePoolResizeState {
   std::atomic<std::uint64_t> generation_{0};
 };
 
-}  // namespace anime4k::capture
+}

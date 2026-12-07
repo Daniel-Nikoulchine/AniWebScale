@@ -1,9 +1,3 @@
-/**
- * Owns the native messaging client lifecycle: connect, handshake, capability
- * discovery and configuration validation. Extracted from background.ts so the
- * orchestration code can request a ready client without managing the
- * connection state itself.
- */
 import { NativeMessagingClient } from '../native/client';
 import {
   type NativeCapabilitiesEvent,
@@ -17,11 +11,6 @@ export class NativeBridge {
   private capabilities: NativeCapabilitiesEvent | null = null;
   private handshakePromise: Promise<NativeMessagingClient> | null = null;
 
-  /**
-   * Return a connected, handshaked client, reusing the existing connection
-   * when it is still healthy. Throws when the host is unavailable or does not
-   * advertise the required Windows Graphics Capture + Direct3D 11 support.
-   */
   async connectAndHandshake(onEvent: (event: NativeEvent, client: NativeMessagingClient) => void): Promise<NativeMessagingClient> {
     if (this.client?.connected && this.capabilities) return this.client;
     if (this.handshakePromise) return this.handshakePromise;
@@ -47,8 +36,6 @@ export class NativeBridge {
     try {
       client.connect();
 
-      // The client validates every reply with isNativeEvent before resolving,
-      // so the handshake consumes typed events instead of re-reading shapes.
       const ready = await client.request({
         ...nativeRequestBase(),
         type: 'hello',
@@ -78,7 +65,6 @@ export class NativeBridge {
     }
   }
 
-  /** Disconnect and forget the current client and its capabilities. */
   disconnect(): void {
     const client = this.client;
     this.client = null;
@@ -87,12 +73,10 @@ export class NativeBridge {
     client?.disconnect();
   }
 
-  /** The live client, if connected (used to scope events to the current host). */
   get currentClient(): NativeMessagingClient | null {
     return this.client;
   }
 
-  /** Throw when the connected host does not support a requested configuration. */
   assertSupportsConfiguration(configuration: NativeConfiguration): void {
     const capabilities = this.capabilities;
     if (!capabilities?.modes.includes(configuration.mode)) {

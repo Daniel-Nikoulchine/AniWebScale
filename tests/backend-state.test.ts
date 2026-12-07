@@ -18,7 +18,7 @@ describe('BackendState', () => {
     expect(state.isBusy).toBe(true);
   });
 
-  it('beginTransition does not own lifecycle revisions', () => {
+  it('repeating beginTransition keeps the backend in the starting phase', () => {
     const state = new BackendState();
     state.beginTransition();
     state.beginTransition();

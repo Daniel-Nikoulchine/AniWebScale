@@ -31,8 +31,6 @@ function createBareEnhancer() {
     readyState: 1,
     videoWidth: 640,
     videoHeight: 360,
-    // Attached by default (production managed videos are connected except
-    // across the stash window); detached is set explicitly per test.
     isConnected: true,
     mediaKeys: null,
     paused: false,
@@ -94,9 +92,6 @@ function createBareEnhancer() {
     fullscreenChangeHandler: () => undefined,
     windowScrollHandler: () => undefined,
   });
-  // White-box harness: wire the same collaborators the production constructor
-  // builds, instead of duplicating their behavior, so the harness cannot
-  // desync from the facade.
   enhancer.statsConsumer = new EnhancerStatsConsumer({
     isDestroyed: () => enhancer.destroyed,
     getSettings: () => enhancer.currentSettings,
@@ -240,8 +235,6 @@ describe('VideoEnhancer lifecycle transitions', () => {
     expect(enhancer.currentModeId).toBeNull();
     expect(video.setAttribute).not.toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
     expect(setIntervalSpy).not.toHaveBeenCalled();
-    // The client ledger absorbs the late session: exactly one effective stop
-    // for the late session id is issued (the marker stop carries no session).
     const stops = sendMessage.mock.calls.filter(([message]) => message.type === 'NATIVE_STOP');
     expect(stops.filter(([message]) => message.sessionId === 'session-late')).toHaveLength(1);
     expect(stops.every(([message]) => message.videoId === 'video-1')).toBe(true);
@@ -398,9 +391,6 @@ describe('VideoEnhancer lifecycle transitions', () => {
   });
 
   it('does not stop a detached (stashed) video on fullscreen reconcile', async () => {
-    // Stash window: the node is disconnected but the backend is deliberately
-    // alive. Without the isConnected guard the election excludes the video,
-    // the stop branch sees the live renderer and tears the session down.
     const { enhancer, video } = createBareEnhancer();
     enhancer.renderer = { destroy: vi.fn() } as unknown as Renderer;
     enhancer.currentSettings = { ...DEFAULT_SETTINGS };
@@ -483,8 +473,34 @@ describe('VideoEnhancer lifecycle transitions', () => {
     const effects = updateConfiguration.mock.calls[0]![0].effects;
     expect(effects[0]!.params).toMatchObject({ maxInferenceHeight: 432 });
     expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
-    // Stored settings keep the user cap: the override is ephemeral.
     expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
+  });
+
+  it('toggles statistics without reconfiguring the renderer or resetting auto-cap', async () => {
+    const { enhancer, updateConfiguration, overlay } = createRealesrganEnhancer();
+    enhancer.handleStats(overloadStats());
+    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
+
+    await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: true });
+    expect(updateConfiguration).toHaveBeenCalledOnce();
+    expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
+    expect(overlay.setStats).toHaveBeenLastCalledWith(overloadStats());
+    await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: false });
+    expect(overlay.setStats).toHaveBeenLastCalledWith(null);
+    expect(updateConfiguration).toHaveBeenCalledOnce();
+  });
+
+  it('reports the live Vulkan inference path and effective cap with statistics hidden', async () => {
+    const { enhancer, updateConfiguration } = createRealesrganEnhancer();
+    const stats = overloadStats();
+    stats.realesrgan.nativePct = 100;
+    enhancer.handleStats(stats);
+    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
+    expect(enhancer.getDiagnostics()).toEqual({
+      presentation: 'webgpu', inference: 'native-vulkan', mode: 'REALESRGAN', quality: 'M',
+      source: { width: 640, height: 360 }, output: { width: 640, height: 360 },
+      effectiveCap: 432, fps: 24, lastError: null,
+    });
   });
 
   it('does not step twice inside the cooldown and ignores non-REALESRGAN modes', async () => {
@@ -503,6 +519,13 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
   it('e2eInjectOverloadStats feeds one synthetic sample and reports the cap', async () => {
     const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
+    if (!__ANIME4K_E2E__) {
+      expect(enhancer.e2eInjectOverloadStats()).toBeNull();
+      expect(enhancer.statsConsumer.effectiveAutoCap).toBeNull();
+      expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
+      expect(updateConfiguration).not.toHaveBeenCalled();
+      return;
+    }
     expect(enhancer.e2eInjectOverloadStats()).toBe(432);
     await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
     expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
@@ -535,7 +558,6 @@ describe('VideoEnhancer lifecycle transitions', () => {
     expect(callbacks).toHaveLength(1);
     callbacks[0]!();
     await Promise.resolve();
-    // Paused: no restart, but the single retry is not consumed either.
     expect(stop).not.toHaveBeenCalled();
     expect(callbacks).toHaveLength(2);
     video.paused = false;

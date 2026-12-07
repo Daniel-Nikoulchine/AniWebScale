@@ -155,8 +155,6 @@ class GeneratorTests(unittest.TestCase):
         shader_passes = generator.parse_shader_passes(
             source, generator.CLAMP_SPEC.source
         )
-        # Clamp pass 1 outputs at HOOKED dimensions but samples STATSMAX,
-        # whose equal dimensions were established by the preceding SAVE.
         self.assertIn("STATSMAX_texOff", shader_passes[1].body)
         generator.validate_model_texoff_load_dimensions(
             generator.CLAMP_SPEC, shader_passes

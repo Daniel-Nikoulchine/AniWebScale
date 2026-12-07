@@ -1,8 +1,3 @@
-/*
- * gpu-runtime.cpp — see gpu-runtime.h. The bodies are moved byte-for-byte
- * out of the former UpscaleCore (deep-module refactor), including the
- * pipeline-creation and teardown ordering rules.
- */
 
 #include "gpu-runtime.h"
 
@@ -30,8 +25,6 @@ bool GpuRuntime::init_device() {
         return false;
     }
     report_device(device_);
-    // Zombie-Hypothese (2.9.) ist belegter VRAM durch den persistenten
-    // Blob-Pool: Budget jetzt loggen, am Idle-Exit nochmal, dann weiß man es.
     heap_budget_start_mb_ = device_->get_heap_budget();
     return true;
 }
@@ -61,13 +54,8 @@ void GpuRuntime::load_pipeline_cache(const std::string& path, const std::string&
 
 bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
     use_srvgg_engine_ = cfg.use_srvgg_engine;
-    // fp32-storage mode: the network, preproc and postproc all run with
-    // 32-bit channels (elemsize 4) instead of fp16 storage (elemsize 2).
-    // ~2.5x slower on NAVI22 but numerically exact; the hand-written srvgg
-    // engine is fp16-only and is disabled for the whole process here.
     use_fp16_ = cfg.use_fp16;
     if (!use_fp16_) fprintf(stderr, "[host] fp32 storage mode (no fp16)\n");
-    // Stufe 1: nur div=2 freigegeben (Gate 30.4 dB PASS); alles andere -> 1.
     infer_div_ = (cfg.infer_div == 2) ? 2 : 1;
     if (infer_div_ != 1) fprintf(stderr, "[host] infer-div=%d (Stufe 1)\n", infer_div_);
     fp32_budget_ms_ = cfg.fp32_budget_ms;
@@ -84,8 +72,6 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
     net_.opt.use_fp16_arithmetic = false;
     net_.opt.use_winograd_convolution = true;
     net_.opt.use_bf16_storage = false;
-    // INT8-Pfad (nur mit quantisiertem Modell, sonst stiller Fallback auf
-    // fp32-Layer — deshalb oben fail-fast ohne int8-Dateien).
     net_.opt.use_int8_inference = cfg.use_int8;
     net_.opt.use_int8_storage = cfg.use_int8;
     net_.opt.use_int8_packed = cfg.use_int8;
@@ -116,7 +102,6 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
         } else {
             fprintf(stderr, "[host] GPU postproc ready\n");
         }
-        // Preproc: RGBA8 -> planar fp16, avoids CPU loop + CPU cast
         preproc_ = new ncnn::Pipeline(device_);
         preproc_->set_optimal_local_size_xyz(32, 32, 1);
         std::vector<ncnn::vk_specialization_type> pre_specs(1);
@@ -128,8 +113,6 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
         } else {
             fprintf(stderr, "[host] GPU preproc ready\n");
         }
-        // Stufe 2: down2 preproc (div2 box-downscale folded into preproc,
-        // one dispatch, full-res upload). Null => CPU-loop fallback.
         preproc_down2_ = new ncnn::Pipeline(device_);
         preproc_down2_->set_optimal_local_size_xyz(32, 32, 1);
         std::vector<ncnn::vk_specialization_type> down2_specs(1);
@@ -144,10 +127,6 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
             fprintf(stderr, "[host] GPU preproc_down2 ready\n");
         }
     } else {
-        // fp32-storage pipelines: same layout and push constants as the
-        // fp16 shaders, 32-bit channel type. No down2 variant — the
-        // infer-div=2 CPU box pass feeds the small frame to the fp32
-        // preproc (the down2 shader is an fp16-only optimization).
         postproc_f32_ = new ncnn::Pipeline(device_);
         postproc_f32_->set_optimal_local_size_xyz(32, 32, 1);
         std::vector<ncnn::vk_specialization_type> specs(1);
@@ -175,8 +154,6 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
     }
 #endif
 
-    // E4 phase 1: srvgg backend is fully lazy (zero cost when unused or
-    // disabled): created on the first E4 frame, weights + pipelines then.
     srvgg_models_dir_ =
         std::filesystem::path(cfg.bin_path).parent_path().parent_path().string();
     if (cfg.use_srvgg_engine) {
@@ -184,17 +161,11 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
                 srvgg_models_dir_.c_str());
     }
 
-    // Persistent Vulkan allocators — acquired once, reused for every frame.
-    // Avoids per-frame vkAllocate churn and mirrors benchmark S2 change.
     blob_ = device_->acquire_blob_allocator();
     staging_ = device_->acquire_staging_allocator();
     if (!blob_ || !staging_) {
         fprintf(stderr, "[host] failed to acquire Vulkan allocators\n");
         destroy_pipelines();
-        // Same ordering rule as shutdown(): the Net must release its GPU
-        // resources BEFORE the instance dies, or ~Net() SIGSEGVs later in
-        // the driver. (Latent since HEAD — the failure path skipped it.)
-        // Reclaim only after every user is gone (see shutdown()).
         net_.clear();
         if (blob_) device_->reclaim_blob_allocator(blob_);
         if (staging_) device_->reclaim_staging_allocator(staging_);
@@ -228,20 +199,11 @@ void GpuRuntime::save_pipeline_cache(const std::string& path) {
 }
 
 void GpuRuntime::shutdown() {
-    // Order matters (same rule as net_.clear() vs destroy_gpu_instance
-    // below): every GPU-resource owner dies BEFORE its allocators are
-    // reclaimed. Reclaiming first and then deleting srvgg_ (VkMats
-    // backed by the blob pool) or clearing the Net frees memory back
-    // into a reclaimed pool.
 #if NCNN_VULKAN
     delete srvgg_;
     srvgg_ = nullptr;
     destroy_pipelines();
 #endif
-    // Lifetime rule from the spike: the Net must release its GPU resources
-    // BEFORE the instance dies. net.clear() destroys the layers now, while
-    // the instance is still alive; the empty Net destructor afterwards is
-    // a no-op.
     net_.clear();
     if (blob_) { device_->reclaim_blob_allocator(blob_); blob_ = nullptr; }
     if (staging_) { device_->reclaim_staging_allocator(staging_); staging_ = nullptr; }
@@ -274,4 +236,4 @@ void GpuRuntime::report_device(const ncnn::VulkanDevice* dev) {
         info.resizable_bar_enabled());
 }
 
-} // namespace aniwebscale
+}

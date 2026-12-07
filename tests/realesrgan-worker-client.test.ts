@@ -1,9 +1,3 @@
-/**
- * RealEsrganWorkerClient driven through its injectable primitives (fake
- * worker handle, fake timers): spawn discipline, init handshake, request
- * queue/backpressure accounting, timeout and error-code tagging. The seam
- * with the most browser-specific behavior finally gets direct tests.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealEsrganWorkerClient, type RealEsrganWorkerHandle } from '../src/core/realesrgan-worker-client';
 import { realEsrganErrorCodeOf, REALESRGAN_ERROR_CODES } from '../src/shared/realesrgan-error-codes';
@@ -15,7 +9,6 @@ interface FakeWorkerHandle {
   onerror: ((event: { message?: string }) => void) | null;
   sent: unknown[];
   terminated: boolean;
-  /** Reply factory; when absent the worker stays silent (timeout tests). */
   respond: ((message: Record<string, unknown>) => unknown) | null;
 }
 
@@ -105,8 +98,6 @@ describe('RealEsrganWorkerClient', () => {
       respond: message => (message.type === 'init' ? { type: 'init', ok: true } : okFrameReply(message)),
     });
     const client2 = await readyClient(handle2);
-    // Replies without the report (older worker, native-shaped fakes) count
-    // as fp32 — unknown never claims fp16.
     const fp32 = await client2!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
     expect(fp32.precision).toBe('fp32');
     client2!.dispose();
@@ -118,8 +109,6 @@ describe('RealEsrganWorkerClient', () => {
     });
     const client = await readyClient(handle);
     client!.onFramePath = () => { throw new Error('hook boom'); };
-    // The diagnostics hook must not wedge the frame promise (previously it
-    // fired before resolve/pump, hanging this await and the queue behind it).
     const first = await client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
     expect(first).toMatchObject({ width: 2, height: 2 });
     const second = await client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
@@ -148,7 +137,7 @@ describe('RealEsrganWorkerClient', () => {
   });
 
   it('resolves null on init handshake timeout and terminates the worker', async () => {
-    const handle = fakeWorker(); // stays silent
+    const handle = fakeWorker();
     const clientPromise = readyClient(handle, { initTimeoutMs: 1_000 });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await clientPromise).toBeNull();
@@ -192,17 +181,12 @@ describe('RealEsrganWorkerClient', () => {
   });
 
   it('rejects with WORKER_TIMEOUT when the client timer fires first, and pumps the queue', async () => {
-    // Answers init, then goes silent for infer: the client timer must fire.
     const handle = fakeWorker({
       respond: message => (message.type === 'init' ? { type: 'init', ok: true } : undefined),
     });
     const client = await readyClient(handle, { inferTimeoutMs: 1_000 });
-    // Attach the catch handlers BEFORE the timers fire, or vitest flags the
-    // momentarily-unhandled rejections.
     const first = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12)).catch(e => e);
     const second = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12)).catch(e => e);
-    // First request times out at t=1000 and pumps the queued second one,
-    // whose own timer fires at t=2000.
     await vi.advanceTimersByTimeAsync(2_000);
     expect(realEsrganErrorCodeOf(await first)).toBe(REALESRGAN_ERROR_CODES.WORKER_TIMEOUT);
     expect(realEsrganErrorCodeOf(await second)).toBe(REALESRGAN_ERROR_CODES.WORKER_TIMEOUT);
@@ -216,7 +200,6 @@ describe('RealEsrganWorkerClient', () => {
     const client = await readyClient(handle);
     const first = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
     const second = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
-    // Only init + first infer are out so far.
     expect(handle.sent.length).toBe(2);
     await Promise.all([first, second]);
     expect(handle.sent.length).toBe(3);
@@ -233,8 +216,6 @@ describe('RealEsrganWorkerClient', () => {
     const bad = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
     const good = client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12));
     await expect(bad).rejects.toThrow('invalid output shape');
-    // Depth 1: the second request must still have been served after the
-    // rejected one freed its slot.
     await expect(good).rejects.toThrow('invalid output shape');
     expect(handle.sent.length).toBe(3);
     client!.dispose();
@@ -246,8 +227,6 @@ describe('RealEsrganWorkerClient', () => {
     });
     const client = await readyClient(handle);
     handle.postMessage = () => { throw new Error('detached buffer'); };
-    // The failing postMessage may be the init retry or an infer; both paths
-    // must settle without wedging the queue.
     await expect(client!.runFrame('m.onnx', null, 2, 2, new Float32Array(12))).rejects.toThrow();
     client!.dispose();
   });

@@ -174,4 +174,4 @@ class CaptureRenderer {
   std::chrono::steady_clock::time_point playback_state_received_{};
 };
 
-}  // namespace anime4k::renderer
+}

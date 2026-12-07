@@ -90,7 +90,7 @@ json::Value make_renderer_error(const StartOptions& options, std::string code, s
       options.session_id.empty() ? std::nullopt : std::optional<std::string>(options.session_id), recoverable);
 }
 
-}  // namespace
+}
 
 CaptureRenderer::CaptureRenderer(EventSink event_sink)
     : event_sink_(std::move(event_sink)), renderer_thread_id_(GetCurrentThreadId()) {}
@@ -310,9 +310,6 @@ bool CaptureRenderer::initialize_output_window(HWND source_window, std::string& 
     error = "CreateWindowEx failed: " + win32::last_error_message();
     return false;
   }
-  // Do not activate this window: Chromium may leave the Fullscreen API when
-  // another top-level window takes foreground focus. A session-scoped Esc
-  // hotkey remains available without activation.
   escape_hotkey_registered_ = RegisterHotKey(output_window_, kEscapeHotkeyId, MOD_NOREPEAT, VK_ESCAPE) != FALSE;
   (void)SetWindowDisplayAffinity(output_window_, WDA_EXCLUDEFROMCAPTURE);
   return create_swap_chain(output_width_, output_height_, error);
@@ -433,9 +430,6 @@ void CaptureRenderer::apply_pending_capture_resize(std::uint64_t capture_generat
   HRESULT failure = S_OK;
   std::string failure_message;
   {
-    // FrameArrived runs on the free-threaded pool's worker thread. Its callback
-    // only takes this mutex with try_lock, so Recreate can never wait on a
-    // callback that is itself waiting for Recreate to finish.
     std::scoped_lock frame_lock(frame_callback_mutex_);
     if (!active() || frame_pool_ == nullptr || winrt_device_ == nullptr) return;
     try {
@@ -537,9 +531,6 @@ void CaptureRenderer::release_capture() {
 }
 
 void CaptureRenderer::release_output() {
-  // FrameArrived retains this lifecycle lease through PostMessage. Pairing the
-  // writer with the same lock prevents a checked HWND from being destroyed or
-  // recycled before the asynchronous dispatch call has consumed its value.
   std::scoped_lock frame_lock(frame_callback_mutex_);
   std::scoped_lock lock(d3d_mutex_);
   if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
@@ -717,9 +708,6 @@ bool CaptureRenderer::present_frame(
   }
   ++metrics_frames_;
   if (!output_presented_) {
-    // The browser popup owns this window, so it can never cover the enhanced
-    // output when focus changes. Show only after the first completed frame to
-    // avoid a black fullscreen flash while shaders are being prepared.
     SetWindowPos(
         output_window_, HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER
@@ -806,9 +794,6 @@ void CaptureRenderer::on_frame_arrived(
         source->GetDesc(&description);
         const auto content_width = static_cast<std::uint32_t>(content_size.Width);
         const auto content_height = static_cast<std::uint32_t>(content_size.Height);
-        // A frame queued before Recreate must never be copied into resources for
-        // the new extent. WGC surfaces may be larger than ContentSize, but not
-        // smaller; smaller surfaces are stale and are discarded.
         if (description.Width < content_width || description.Height < content_height) return;
         D3D11_BOX source_box{0, 0, 0, content_width, content_height, 1};
         D3D11_TEXTURE2D_DESC copy_description = description;
@@ -865,9 +850,6 @@ void CaptureRenderer::on_frame_arrived(
         std::string error;
         {
           std::scoped_lock lock(d3d_mutex_);
-          // stop() and a replacement capture can both win while this callback
-          // waits for the serialized D3D context. Never copy or dispatch work
-          // for that stale frame after acquiring it.
           if (!active() || !capture::is_current_generation(
                   capture_generation, capture_generation_.load(std::memory_order_acquire))
               || capture_resize_state_.has_pending()) return;
@@ -881,10 +863,6 @@ void CaptureRenderer::on_frame_arrived(
         copied = true;
       }
     }
-    // The frame object has gone out of scope before Recreate is dispatched, as
-    // required because Recreate discards every checked-out frame in the pool.
-    // Keep the lifecycle mutex until PostMessage has consumed the HWND value;
-    // release_output() takes the same mutex before nulling/destroying it.
     const HWND output = output_window_;
     if (!capture::should_dispatch_capture_window_message(
             active(), capture_generation,
@@ -900,10 +878,6 @@ void CaptureRenderer::on_frame_arrived(
           && !PostThreadMessageW(
               renderer_thread_id_, kCaptureResizeDispatchFailedMessage,
               static_cast<WPARAM>(capture_generation), 0)) {
-        // The renderer thread creates its message queue before this object. A
-        // failure here therefore means shutdown is already underway or the
-        // queue is unusable; notify the browser so its idempotent cleanup still
-        // restores the source tab.
         event_sink_(make_renderer_error(
             options_, "capture_resize_dispatch_failed", "Could not dispatch the capture resize to the renderer thread.", true));
       }
@@ -915,8 +889,6 @@ void CaptureRenderer::on_frame_arrived(
     } else if (!PostMessageW(
                    output, kFrameReadyMessage,
                    static_cast<WPARAM>(capture_generation), 0)) {
-      // A failed post must not leave coalescing permanently latched. If the
-      // session is still live, the next captured frame gets another attempt.
       frame_pending_.store(false, std::memory_order_release);
       dropped_frames_.fetch_add(1, std::memory_order_relaxed);
     }
@@ -1167,9 +1139,6 @@ void CaptureRenderer::emit_fullscreen_exit(HWND window) {
       {"sessionId", options_.session_id},
       {"command", "exitFullscreen"},
   });
-  // The extension confirms that the browser left fullscreen and normally
-  // stops us first. Keep rendering until then; this timer is only the final
-  // cleanup path for a crashed/unresponsive browser.
   SetTimer(window, kExitFullscreenTimer, 5000, nullptr);
 }
 
@@ -1272,4 +1241,4 @@ LRESULT CALLBACK CaptureRenderer::window_proc(HWND window, UINT message, WPARAM 
   }
 }
 
-}  // namespace anime4k::renderer
+}

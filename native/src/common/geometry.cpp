@@ -73,4 +73,4 @@ int dom_wheel_delta_from_win32(int wheel_delta) noexcept {
   return -wheel_delta;
 }
 
-}  // namespace anime4k::geometry
+}

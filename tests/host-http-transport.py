@@ -45,7 +45,6 @@ def read_framed(stream):
 
 
 def make_frame(w, h):
-    # Same generator as benchmark.cpp make_rgba (deterministic gradient)
     import numpy as np
     x = np.arange(w, dtype=np.int64)
     y = np.arange(h, dtype=np.int64)[:, None]
@@ -76,7 +75,6 @@ def main():
 
         frame = make_frame(W, H)
 
-        # --- HTTP path ---
         url = f"http://127.0.0.1:{port}/upscale?token={token}&w={W}&h={H}"
         t0 = time.perf_counter()
         req = urllib.request.Request(url, data=frame, method="POST",
@@ -88,10 +86,9 @@ def main():
         t_http = (time.perf_counter() - t0) * 1000
         print(f"[test] http upscale: {out_w}x{out_h} {len(http_out)} bytes in {t_http:.1f} ms")
         assert (out_w, out_h) == (W * 4, H * 4)
-        assert len(http_out) == W * 4 * H * 4 * 4 - 0 * 0  # 4x dims, 4 B/px
+        assert len(http_out) == W * 4 * H * 4 * 4 - 0 * 0
         assert len(http_out) == (W * 4) * (H * 4) * 4
 
-        # --- stdin b64 path must produce the identical bytes ---
         framed(proc, {
             "type": "realesrganUpscale", "protocolVersion": 3, "requestId": "u1",
             "width": W, "height": H, "data": base64.b64encode(frame).decode(),
@@ -104,7 +101,6 @@ def main():
         assert stdin_out == http_out, "HTTP and stdin outputs differ"
         print("[test] PASS: outputs byte-identical between transports")
 
-        # --- second HTTP call on a fresh connection (keep-alive across requests) ---
         with urllib.request.urlopen(req, timeout=30) as resp:
             again = resp.read()
         assert again == http_out

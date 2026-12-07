@@ -1,7 +1,3 @@
-/**
- * Hebel 1.1 tests: letterbox detection, rect slicing, target-grid snapping
- * and the adoption hysteresis of the LetterboxTracker.
- */
 import { describe, expect, it } from 'vitest';
 import {
   contentRectKey,
@@ -24,7 +20,6 @@ import {
 const W = 64;
 const H = 48;
 
-/** Frame with black bars top/bottom, content rows filled with `value`. */
 function letterboxedRgba(top: number, bottom: number, value: number): Uint8Array {
   const data = new Uint8Array(W * H * 4);
   for (let y = top; y < H - bottom; y += 1) {
@@ -74,7 +69,6 @@ describe('detectContentRectRgba', () => {
   });
 
   it('treats threshold-edge pixels as black, threshold+1 as content', () => {
-    // Bar rows at exactly 4 must crop; content at 5 must stop the crop.
     const edge = letterboxedRgba(4, 0, 5);
     for (let y = 0; y < 4; y += 1) {
       for (let x = 0; x < W; x += 1) {
@@ -86,8 +80,6 @@ describe('detectContentRectRgba', () => {
   });
 
   it('does not crop a dark-but-not-black scene (single bright pixel stops the bar)', () => {
-    // Bar rows at 3 (dark, under threshold) with one over-threshold pixel in
-    // row 0: that row is content, so no top crop happens at all.
     const data = letterboxedRgba(6, 6, 100);
     for (let y = 0; y < 6; y += 1) {
       for (let x = 0; x < W; x += 1) {
@@ -102,14 +94,12 @@ describe('detectContentRectRgba', () => {
 
   it('agrees with the planar detector on the same frame', () => {
     const rgba = letterboxedRgba(5, 7, 150);
-    // Pillarbox the content rows as well for a non-trivial rect.
     for (let y = 5; y < H - 7; y += 1) {
       for (const x of [0, 1, W - 2, W - 1]) {
         const o = (y * W + x!) * 4;
         rgba[o] = 0; rgba[o + 1] = 0; rgba[o + 2] = 0;
       }
     }
-    // Rebuild: content block with side bars zeroed.
     const frame = new Uint8Array(W * H * 4);
     for (let y = 5; y < H - 7; y += 1) {
       for (let x = 2; x < W - 2; x += 1) {
@@ -185,7 +175,6 @@ describe('verifyCropHoldsRgba / verifyCropHoldsPlanar', () => {
 
   it('vetoes when a subtitle fades into the bar area', () => {
     const frame = letterboxedRgba(6, 6, 150);
-    // Subtitle glyph row inside the top bar.
     for (let x = 20; x < 44; x += 1) {
       const o = (2 * W + x) * 4;
       frame[o] = 255; frame[o + 1] = 255; frame[o + 2] = 255;
@@ -212,8 +201,6 @@ describe('snapCropToTargetGrid', () => {
   });
 
   it('snaps outward only and keeps integer target edges', () => {
-    // x is already frame-wide (step 853 exceeds the cheap-snap bound, so it
-    // is left as-is); the y grid is fine (480 -> 720: step 2) and snaps.
     const rect = { x: 0, y: 30, width: 853, height: 420 };
     const snapped = snapCropToTargetGrid(rect, 853, 480, 1280, 720);
     expect(rectCovers(snapped, rect)).toBe(true);
@@ -224,9 +211,6 @@ describe('snapCropToTargetGrid', () => {
   });
 
   it('does not balloon a pillarbox crop on a degenerate (coprime) grid', () => {
-    // gcd(853, 1280) = 1 -> step 853: an outward snap would grow the crop to
-    // the full frame and silently disable cropping, so the degenerate axis
-    // keeps its fractional alignment instead.
     const rect = { x: 107, y: 0, width: 640, height: 480 };
     expect(snapCropToTargetGrid(rect, 853, 480, 1280, 720)).toEqual(rect);
   });
@@ -238,8 +222,6 @@ describe('snapCropToTargetGrid', () => {
 });
 
 describe('LetterboxTracker', () => {
-  // Tracker tests use production-scale frames: worthCropping() deliberately
-  // rejects content rects below 64px per axis (degenerate runner inputs).
   const TW = 320;
   const TH = 240;
   const full = () => fullContentRect(TW, TH);
@@ -255,9 +237,7 @@ describe('LetterboxTracker', () => {
   it('starts full-frame and adopts a confirmed shrink after two detections', () => {
     const tracker = new LetterboxTracker();
     expect(tracker.current(TW, TH)).toEqual(full());
-    // First sighting: not trusted yet.
     expect(tracker.observe(shrink(), TW, TH)).toEqual(full());
-    // Second consecutive sighting: adopted.
     expect(tracker.observe(shrink(), TW, TH)).toEqual(shrink());
     expect(tracker.current(TW, TH)).toEqual(shrink());
   });
@@ -279,14 +259,11 @@ describe('LetterboxTracker', () => {
 
   it('rejects shrink below the savings gate (peanuts stay full-frame)', () => {
     const tracker = new LetterboxTracker();
-    // Two rows saved on a 480-row frame: 0.4% < 1% gate — confirmed twice,
-    // still rejected; the bar rewrite is not worth sub-percent savings.
     const bigW = 640;
     const bigH = 480;
     const peanuts = { x: 0, y: 1, width: bigW, height: bigH - 2 };
     tracker.observe(peanuts, bigW, bigH);
     expect(tracker.observe(peanuts, bigW, bigH)).toEqual(fullContentRect(bigW, bigH));
-    // A real letterbox (12.5%) on the same frame is adopted.
     const real = { x: 0, y: 30, width: bigW, height: bigH - 60 };
     tracker.observe(real, bigW, bigH);
     expect(tracker.observe(real, bigW, bigH)).toEqual(real);

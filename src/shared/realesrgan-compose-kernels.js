@@ -1,17 +1,6 @@
-/**
- * Canonical zero-import compose kernels for the RealESRGAN worker.
- *
- * The worker cannot import shared modules (Blob-URL load), so
- * scripts/generate-worker-tiling.mjs copies the marked region verbatim into
- * src/worker/realesrgan-inference-worker.js (<generated-compose-kernels>).
- * The pixel helpers these functions call (packedRgbaView, packRgbaWord) come
- * from realesrgan-pixels.js, which the worker carries as a separate generated
- * block; the import below exists for main-thread importers and tests and is
- * deliberately OUTSIDE the generated markers.
- */
 import { packedRgbaView, packRgbaWord } from './realesrgan-pixels.js';
 
-// <compose-kernels-begin>
+export const composeKernelsBegin = 'compose-kernels-begin';
 export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight) {
   const sourcePixels = sourceWidth * sourceHeight;
   const tilePixels = tileWidth * tileHeight;
@@ -27,11 +16,6 @@ export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, til
   return out;
 }
 
-/**
- * Stack per-tile planar data into one NCHW batch tensor backing array.
- * Tiles are uniform (see planUniformTiles), so the layout is simply
- * [B, 3, tileH, tileW] concatenated.
- */
 export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles) {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(inputRgb instanceof Float32Array) || inputRgb.length !== 3 * sourceWidth * sourceHeight) {
@@ -41,11 +25,6 @@ export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles) {
   const tilePixels = tile.width * tile.height;
   const batch = new Float32Array(tiles.length * 3 * tilePixels);
   const sourcePixels = sourceWidth * sourceHeight;
-  // Direct row copies into the batch backing (no per-tile intermediate
-  // allocation + second copy: extractTilePlanar + batch.set touched every
-  // tile pixel twice and GC'd a 3MB buffer per tile at 720p). Dimensions
-  // stay the first tile's (uniform batches by construction), exactly like
-  // the extractTilePlanar call this replaces.
   for (let b = 0; b < tiles.length; b += 1) {
     const t = tiles[b];
     const base = b * 3 * tilePixels;
@@ -61,16 +40,9 @@ export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles) {
   return batch;
 }
 
-// --- CPU compose -------------------------------------------------------------
 
 
 
-/**
- * CPU compose with the exact separable feathering math of
- * `composeTileResults` (integer ramps, weight = min(fx, fy), weighted
- * average), then pack to RGBA8. `tiles[i].rgb` is the tile's planar 4x
- * result. Runs when the GPU compose path is unavailable.
- */
 export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
   const outPixels = outWidth * outHeight;
   const acc = new Float32Array(3 * outPixels);
@@ -118,8 +90,6 @@ export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
   }
   for (let i = 0; i < outPixels; i += 1) {
     const w = weights[i] || 1;
-    // Branchless clamp + truncate-pack, bit-identical to the Math.round /
-    // Math.min / Math.max chain (see realesrgan-tensor.ts).
     const vr = acc[i] / w;
     const vg = acc[outPixels + i] / w;
     const vb = acc[2 * outPixels + i] / w;
@@ -131,9 +101,6 @@ export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
   return rgba;
 }
 
-// Per-(length, window) feather ramps for the CPU compose above: tile
-// geometries repeat every frame, so rebuilding the same ramps per tile per
-// frame is pure GC churn. Read-only shares (compose only reads them).
 const featherRampCache = new Map();
 function cachedFeatherRamp(length, featherWindow) {
   const key = length * 4096 + featherWindow;
@@ -144,13 +111,10 @@ function cachedFeatherRamp(length, featherWindow) {
     r[i] = Math.min(Math.min(i, length - 1 - i) + 1, featherWindow);
   }
   if (featherRampCache.size >= 64) featherRampCache.clear();
-  // Shared read-only (see realesrgan-tensor.ts): no Object.freeze, it
-  // throws on TypedArrays with elements — the guard would be the bug.
   featherRampCache.set(key, r);
   return r;
 }
 
-/** Slice a batched [B,3,4h,4w] planar float array into per-tile views. */
 export function splitBatchedOutput(batched, tiles) {
   const upPixels = (tiles[0].width * 4) * (tiles[0].height * 4);
   return tiles.map((tile, b) => ({
@@ -159,13 +123,6 @@ export function splitBatchedOutput(batched, tiles) {
   }));
 }
 
-/**
- * Single-tile fast lane (Hebel E5b): no overlap exists, so the weighted
- * average is algebraically the input itself — convert + pack directly, no
- * accumulator, no weights, no divisions. Bit-identical across engines (no
- * fused multiply-add can form: scale + round only). The full lane stays for
- * multi-tile frames and as the fallback.
- */
 export function composeSingleTileToRgba8(rgb, width, height) {
   const pixels = width * height;
   if (!(rgb instanceof Float32Array) || rgb.length !== 3 * pixels) {
@@ -198,23 +155,8 @@ export function composeSingleTileToRgba8(rgb, width, height) {
   return rgba;
 }
 
-/**
- * Exact area-average box downscale of packed RGBA8. Each destination pixel
- * averages the source pixels overlapped by its box, with fractional edge
- * coverage weighted in. Uniform regions stay exactly uniform; identity
- * dimensions return a copy. Mirrors the native host's transport-sized
- * output so worker and native frames match pixel for pixel — including the
- * alpha rule: output is always opaque (255), like the host's box pass.
- * Every production input is opaque already (all writers set alpha 255),
- * so this is bit-identical on real frames while keeping the two engines
- * aligned by construction instead of by input luck.
- */
 export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight) {
   const out = new Uint8Array(dstWidth * dstHeight * 4);
-  // Integer fast lane for exact power-of-two factors (mirrors the native
-  // host's tiled transport-downscale): every weight is exactly 1.0 over a
-  // power-of-two area, so integer averaging is bit-identical to the float
-  // box below while skipping per-pixel fractional math.
   const isPow2 = (v) => v > 0 && (v & (v - 1)) === 0;
   if (srcWidth % dstWidth === 0 && srcHeight % dstHeight === 0
       && isPow2(srcWidth / dstWidth) && isPow2(srcHeight / dstHeight)) {
@@ -276,4 +218,4 @@ export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight
   }
   return out;
 }
-// <compose-kernels-end>
+export const composeKernelsEnd = 'compose-kernels-end';

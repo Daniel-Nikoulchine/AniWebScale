@@ -18,7 +18,6 @@ function parseRealEsrganCap(value: string): RealEsrganCapHeight | null {
   return isRealEsrganCapHeight(parsed) ? parsed : null;
 }
 
-/** Built-in default per render/local key, used when a storage key is removed. */
 export function defaultForKey(key: string): string | number | boolean | undefined {
   return defaultForSettingKey(key);
 }
@@ -36,7 +35,6 @@ export function collectRenderSettings(controls: RenderControlElements): Settings
   return update;
 }
 
-/** Apply storage changes to matching form controls and report whether the UI changed. */
 export function syncRenderSettings(
   changes: { [key: string]: chrome.storage.StorageChange },
   controls: RenderControlElements,
@@ -57,19 +55,9 @@ export function syncRenderSettings(
 
   for (const [key, select] of Object.entries(selectBindings)) {
     const change = changes[key];
-    // A removed key (e.g. after storage cleanup) carries newValue undefined:
-    // fall back to the built-in default instead of keeping a stale display.
-    const rawValue = change?.newValue
-      ?? (change && 'newValue' in change && change.newValue === undefined
-        ? defaultForKey(key)
-        : undefined);
-    const value = rawValue;
-    // String() because the cap travels as a number (480) while option
-    // values are strings ("480").
+    const value = change ? change.newValue ?? defaultForKey(key) : undefined;
     if ((typeof value === 'string' || typeof value === 'number') && select.value !== String(value)) {
       const next = String(value);
-      // A corrupt stored value matches no option; assigning it would leave
-      // the select blank. Keep the current display instead.
       if (Array.from(select.options).some(option => option.value === next)) {
         select.value = next;
         changed = true;
@@ -78,10 +66,7 @@ export function syncRenderSettings(
   }
   for (const [key, input] of Object.entries(booleanBindings)) {
     const change = changes[key];
-    const value = change?.newValue
-      ?? (change && 'newValue' in change && change.newValue === undefined
-        ? defaultForKey(key)
-        : undefined);
+    const value = change ? change.newValue ?? defaultForKey(key) : undefined;
     if (typeof value === 'boolean' && input.checked !== value) {
       input.checked = value;
       changed = true;
@@ -95,9 +80,9 @@ export interface SettingsControllerOptions {
   additionalControls?: HTMLElement[];
   collectSettings?: () => SettingsUpdate;
   getLocalSettings?: () => Partial<LocalSettings>;
+  getSiteOrigin?: () => string | null;
   onChange?: () => void;
   showStatus: (text: string) => void;
-  /** Override the success message for a specific update (e.g. the popup toggle). */
   appliedFor?: (update: SettingsUpdate) => string | undefined;
   messages?: {
     saving?: string;
@@ -123,17 +108,25 @@ const defaultMessages = {
 export function createSettingsController(options: SettingsControllerOptions): SettingsController {
   const messages = { ...defaultMessages, ...options.messages };
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  const dirtyKeys = new Set<string>();
 
   async function saveNow(): Promise<SettingsApplyResult> {
     clearTimeout(saveTimer);
     saveTimer = undefined;
     options.showStatus(messages.saving);
-    const update = options.collectSettings?.() ?? collectRenderSettings(options.controls);
+    const collected = options.collectSettings?.() ?? collectRenderSettings(options.controls);
+    const siteOrigin = options.getSiteOrigin?.();
+    const submittedKeys = new Set(dirtyKeys);
+    dirtyKeys.clear();
+    const update: SettingsUpdate = siteOrigin
+      ? Object.fromEntries(Object.entries(collected).filter(([key]) => submittedKeys.has(key)))
+      : collected;
     const result = await applySettings(
       update,
-      { local: options.getLocalSettings?.() },
+      { local: options.getLocalSettings?.(), siteOrigin },
     ).catch(() => 'failed' as const);
 
+    if (result === 'failed') for (const key of submittedKeys) dirtyKeys.add(key);
     if (result === 'failed') options.showStatus(messages.failed);
     else if (result === 'saved-not-applied') options.showStatus(messages.savedNotApplied);
     else options.showStatus(options.appliedFor?.(update) ?? messages.applied);
@@ -148,8 +141,6 @@ export function createSettingsController(options: SettingsControllerOptions): Se
     }, 300);
   }
 
-  // A debounced change must not be lost when the popup closes or the options
-  // tab navigates away before the timer fires.
   window.addEventListener('pagehide', () => {
     if (saveTimer !== undefined) void saveNow();
   });
@@ -165,6 +156,11 @@ export function createSettingsController(options: SettingsControllerOptions): Se
   ];
   for (const control of controls) {
     control.addEventListener('change', () => {
+      const key = control === options.controls.statistics ? 'statsEnabled'
+        : control === options.controls.frameGeneration ? 'frameGenerationEnabled'
+          : control === options.controls.realesrganCap ? 'realesrganCapHeight'
+            : control.id === 'extension-enabled' ? 'extensionEnabled' : control.id;
+      dirtyKeys.add(key);
       options.onChange?.();
       scheduleSave();
     });

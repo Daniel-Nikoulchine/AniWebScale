@@ -1,8 +1,3 @@
-/**
- * Type declarations for scripts/build-realesrgan-static.mjs (Hebel 2.1).
- * The script itself stays dependency-free plain JS (build-time only, never
- * bundled); this file types its testable surface for tsc/ts-loader.
- */
 
 export interface RealEsrganStaticTarget {
   height: number;

@@ -1,11 +1,3 @@
-/**
- * Plumbing tests for the native Vulkan client (Hebel 1-3).
- *
- * A real loopback HTTP server stands in for the host: it captures the POST
- * body and answers with canned RGBA8. This proves, end to end through the
- * client, that runFrameRgba sends byte-identical bytes to the planar path
- * (the bit-identity the fast path promises) and that the clone is lazy.
- */
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { describe, expect, it, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -22,7 +14,6 @@ interface CapturedRequest {
 let server: Server;
 let port = 0;
 let lastRequest: CapturedRequest | null = null;
-// Behavior switches the fake host obeys per test.
 let respondStatus = 200;
 let respondWidth = 0;
 let respondHeight = 0;
@@ -82,8 +73,6 @@ async function createClient(options?: { engine?: 'ncnn' | 'srvgg' }) {
 }
 
 function checkRgba(width: number, height: number): Uint8Array {
-  // R walks every byte value exactly once (exhaustive roundtrip proof);
-  // G/B cover wide ranges, alpha stays opaque like real video.
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i += 1) {
     rgba[i * 4] = i % 256;
@@ -159,7 +148,6 @@ describe('native client RGBA fast path', () => {
       const viaRgba = lastRequest!.body;
       await client.runFrame('model', null, width, height, planarFromRgba(rgba, width, height));
       const viaPlanar = lastRequest!.body;
-      // The whole point of the fast path: skipping planar must not move a byte.
       expect(viaPlanar).toEqual(viaRgba);
       expect(viaPlanar).toEqual(rgba);
     } finally {
@@ -224,7 +212,6 @@ describe('native host inference_failed stage', () => {
         expect(caught).toBeInstanceOf(Error);
         expect((caught as { stage?: string }).stage).toBe(stage);
         expect((caught as Error).message).toContain(`stage=${stage}`);
-        // The existing transient code/classification is unchanged.
         expect((caught as { code?: string }).code).toBe('native-frame-failed');
       }
     } finally {

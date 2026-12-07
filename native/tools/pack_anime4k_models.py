@@ -143,8 +143,6 @@ def load_cso_map(path: Path, required_pass_ids: set[str]) -> dict[str, Path]:
             )
         entries = _require_object(root.get("passes"), "CSO map.passes")
     else:
-        # A bare pass-ID-to-path object is accepted for simple CMake-generated
-        # maps. It has the same strict coverage rules as the versioned form.
         entries = root
 
     supplied = set(entries)
@@ -222,8 +220,6 @@ def generate_cpp(
         "",
     ]
 
-    # Pass-local bytecode, binding, and RPN storage. The final Pass arrays refer
-    # to these objects and are themselves grouped by effect below.
     pass_data: dict[str, dict[str, object]] = {}
     for global_index, shader_pass in enumerate(passes):
         pass_id = _require_string(shader_pass.get("id"), "pass.id")

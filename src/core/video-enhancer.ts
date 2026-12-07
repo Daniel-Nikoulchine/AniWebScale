@@ -26,7 +26,9 @@ import {
   type NativeFallbackOutcome,
   type NativeSessionClient,
 } from './native-session-client';
-import { getEffectsForPreset, getSettings } from '../utils/settings';
+import { getEffectsForPreset } from '../utils/settings';
+import { getPageSettings as getSettings } from '../utils/site-settings';
+import { pipelineSettingsChanged } from '../utils/settings-change';
 import { OverlayManager } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
 import { BackendState } from './backend-state';
@@ -41,8 +43,10 @@ import {
   FULLSCREEN_RECONCILE_IMMEDIATE_MS,
 } from './enhancer-fullscreen-reconciler';
 import { NativeSessionObserver } from './enhancer-native-observer';
+import type { VideoDiagnostics } from '../shared/video-diagnostics';
 
 export class VideoEnhancer {
+  private lastError: string | null = null;
   private static activeEnhancer: VideoEnhancer | null = null;
 
   private renderer: Renderer | null = null;
@@ -57,25 +61,14 @@ export class VideoEnhancer {
   private destroyed = false;
   private lastEncryptedHandlingAt = 0;
   private readonly targetResizeObserver: ResizeObserver;
-  /**
-   * First-frame watchdog: a renderer that never presents (transient device
-   * loss at first start, observed flaky in Zen E2E) leaves applied set with
-   * no canvas and no error. One restart heals it (proven by manual retry);
-   * the flag bounds it to a single restart per enhancer life.
-   */
   private firstFrameWatchdogTimer?: number;
   private firstFrameWatchdogFired = false;
-  /** The one serialized lifecycle: settings and fullscreen reconcile never interleave. */
   private readonly lifecycle = new EnhancerLifecycle();
-  /** Intentional native→webgpu switch: the abandoned session ledger. */
   private readonly nativeSwitch = new NativeSwitchLedger();
   private readonly events = new EventScope();
   private videoEvents = new EventScope();
-  /** Native session id + 1 Hz playback heartbeat + overload metrics. */
   private readonly nativeObserver: NativeSessionObserver;
-  /** Stats fan-out (overlay + Auto-Cap) and ephemeral inference-cap ladder. */
   private readonly statsConsumer: EnhancerStatsConsumer;
-  /** Debounced fullscreen reconciliation and the auto-fullscreen marker. */
   private readonly reconciler: FullscreenReconciler;
 
   private readonly targetChangeHandler = () => {
@@ -97,9 +90,6 @@ export class VideoEnhancer {
   private readonly unsubscribeFullscreenContext: () => void;
 
   private readonly bfcacheRestoreHandler = (event: Event) => {
-    // The native host session cannot survive a back/forward cache freeze: the
-    // stop event was dropped together with the frozen document, leaving a
-    // native-active enhancer wired to a session that no longer exists.
     if (!(event as PageTransitionEvent).persisted || !this.backend.isNativeActive) return;
     void this.stopEnhancement().then(
       () => this.reconciler.schedule(FULLSCREEN_RECONCILE_IMMEDIATE_MS),
@@ -111,12 +101,8 @@ export class VideoEnhancer {
     this.nativeObserver.handleEvent(event);
   };
 
-  /**
-   * Terminal native-session teardown callback for the observer: the enhancer
-   * still owns renderer/layout/active-slot state, so the observer reports the
-   * event and this runs the shared reset in order.
-   */
   private handleNativeSessionEnded(ended: { message: string | null; retryCaptureAfterFailedExit: boolean }): void {
+    if (ended.message) this.lastError = ended.message;
     this.resetEnhancementState();
     this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
     this.fullscreenLayout.exit();
@@ -147,8 +133,6 @@ export class VideoEnhancer {
     }
     this.overlay = OverlayManager.create(this.video);
     this.fullscreenLayout = new FullscreenLayoutManager(this.video);
-    // Stats fan-out: overlay forwarding and auto-cap ride the tap, so the
-    // next consumer subscribes instead of touching the producer.
     this.statsConsumer = new EnhancerStatsConsumer({
       isDestroyed: () => this.destroyed,
       getSettings: () => this.currentSettings,
@@ -220,11 +204,6 @@ export class VideoEnhancer {
     return revision;
   }
 
-  /**
-   * Stop a competing active enhancer so this one can take the single active
-   * slot, then confirm this transition still owns the lifecycle. The caller
-   * commits with commitActiveSlot() once its backend is live.
-   */
   private async claimActiveSlot(revision: number): Promise<boolean> {
     if (VideoEnhancer.activeEnhancer && VideoEnhancer.activeEnhancer !== this) {
       await VideoEnhancer.activeEnhancer.stopEnhancement({ releaseClaim: false });
@@ -233,10 +212,10 @@ export class VideoEnhancer {
     return true;
   }
 
-  /** Commit this enhancer as the single active owner of the slot. */
   private commitActiveSlot(): void {
     VideoEnhancer.activeEnhancer = this;
     this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
+    this.lastError = null;
   }
 
   private observeVideoEvents(video: HTMLVideoElement): void {
@@ -308,17 +287,13 @@ export class VideoEnhancer {
       this.armFirstFrameWatchdog();
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
-      // Renderer/backend failures are operational errors and are shown in the
-      // page notification. Avoid turning an expected fallback failure into a
-      // misleading red extension error entry in chrome://extensions.
-      console.info('[Anime4K] Enhancement could not be started:', error instanceof Error ? error.message : String(error));
+      this.lastError = error instanceof Error ? error.message : String(error);
+      console.info('[Anime4K] Enhancement could not be started:', this.lastError);
       await this.stopEnhancement({ stopNative: false });
       if (!this.destroyed) {
         showEnhancementNotification(error instanceof Error ? error.message : 'Anime4K could not be started.');
       }
     } finally {
-      // If no backend committed (e.g. disabled processing, aborted transition),
-      // leave the starting phase so later start attempts are not blocked.
       if (this.backend.isStarting && this.isTransitionCurrent(revision)) this.backend.markIdle();
     }
   }
@@ -330,8 +305,6 @@ export class VideoEnhancer {
       await new Promise<void>((resolve, reject) => {
         const loaded = () => { cleanup(); resolve(); };
         const failed = () => { cleanup(); reject(new Error('The video metadata could not be loaded.')); };
-        // A preload="none" source the player never starts loading would
-        // otherwise pin the backend in its starting phase forever.
         const stalled = window.setTimeout(failed, 10_000);
         const cleanup = () => {
           window.clearTimeout(stalled);
@@ -384,9 +357,6 @@ export class VideoEnhancer {
         renderer.destroy();
         return false;
       }
-      // Player frameworks frequently replace the <video> node while shaders
-      // are still initializing. Align the completed renderer with the
-      // latest node before it can own callbacks or expose an applied marker.
       while (rendererVideo !== this.video && this.isTransitionCurrent(revision)) {
         const nextVideo = this.video;
         await renderer.updateVideoSource(nextVideo);
@@ -465,13 +435,6 @@ export class VideoEnhancer {
     return true;
   }
 
-  /**
-   * Switch from the WebGPU renderer to the native host. Consolidates the
-   * sequence that handleEncryptedPlayback, handleRendererError and the
-   * webgpu-to-native settings branch used to copy: release WebGPU, check the
-   * fallback policy, request the native session, and on failure stop with a
-   * notification. Returns true when the native backend committed.
-   */
   private async switchToNative(
     reason: NativeFallbackReason,
     settings: Anime4KWebExtSettings,
@@ -505,8 +468,6 @@ export class VideoEnhancer {
       return false;
     }
     if (!this.isTransitionCurrent(revision)) return false;
-    // Only one enhancer may own the active slot: a competing video could
-    // have committed while this fallback was in flight (mirrors startEnhancement).
     if (!await this.claimActiveSlot(revision)) return false;
     this.commitActiveSlot();
     return true;
@@ -514,14 +475,8 @@ export class VideoEnhancer {
 
   private async handleEncryptedPlayback(): Promise<void> {
     if (this.destroyed) return;
-    // EME fires once: don't drop it while a WebGPU start is still in flight.
-    // Beginning a new transition invalidates the pending start so the native
-    // path below wins instead of leaving protected content on WebGPU.
     if (!this.renderer && !this.backend.isNativeActive && !this.backend.isStarting) return;
     if (this.backend.isNativeActive) return;
-    // The encrypted + page-protected signals often arrive as a burst for the
-    // same key session; revision guards would absorb the duplicates anyway,
-    // but skip the redundant settings fetch + transition churn outright.
     const now = Date.now();
     if (now - this.lastEncryptedHandlingAt < 500) return;
     this.lastEncryptedHandlingAt = now;
@@ -535,10 +490,8 @@ export class VideoEnhancer {
   }
 
   private async handleRendererError(error: Error): Promise<void> {
+    this.lastError = error.message;
     if (this.destroyed) return;
-    // WebGPU unavailability is expected when hardware acceleration is disabled.
-    // Auto mode handles it by switching to Native, so do not surface it as an
-    // uncaught-looking extension error in the browser's extension manager.
     console.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
     const revision = this.beginTransition();
     const settings = this.currentSettings ?? await getSettings();
@@ -554,11 +507,6 @@ export class VideoEnhancer {
     this.statsConsumer.handleStats(stats);
   }
 
-  /**
-   * Test-only: feed one synthetic sustained-overload sample so E2E runs can
-   * prove the live Auto-Cap step without waiting for real GPU overload.
-   * No-op in production builds. Returns the effective cap afterwards.
-   */
   public e2eInjectOverloadStats(): number | null {
     if (typeof __ANIME4K_E2E__ === 'undefined' || !__ANIME4K_E2E__) return null;
     this.handleStats({
@@ -575,17 +523,16 @@ export class VideoEnhancer {
     return this.statsConsumer.effectiveAutoCap;
   }
 
-  /**
-   * Test-only: latest stats window for E2E timing gates. No-op in
-   * production builds. Returns the RealESRGAN slice or null.
-   */
   public e2eLastStats(): RenderStats['realesrgan'] {
     if (typeof __ANIME4K_E2E__ === 'undefined' || !__ANIME4K_E2E__) return undefined;
     return this.statsConsumer.lastRenderedStats?.realesrgan;
   }
 
   public updateSettings(newSettings: Anime4KWebExtSettings): Promise<void> {
-    return this.lifecycle.enqueue(() => this.applySettings(newSettings));
+    return this.lifecycle.enqueue(() => this.applySettings(newSettings)).catch((error: unknown) => {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      throw error;
+    });
   }
 
   private async applySettings(newSettings: Anime4KWebExtSettings): Promise<void> {
@@ -597,10 +544,12 @@ export class VideoEnhancer {
     const previousModeId = this.currentModeId;
     this.currentSettings = newSettings;
     this.currentModeId = processingEnabled ? MODE_TO_ID[newSettings.mode] : null;
-    // Hebel C: a settings change owns the cap again — retarget (or drop)
-    // the ephemeral override so it can never fight the stored setting.
-    this.statsConsumer.applySettings(newSettings);
+    this.statsConsumer.applySettings(newSettings, previousSettings);
     this.reconciler.applyMarker(newSettings);
+
+    if (previousSettings && !pipelineSettingsChanged(previousSettings, newSettings)
+        && previousSettings.extensionEnabled === newSettings.extensionEnabled
+        && previousSettings.autoFullscreenEnabled === newSettings.autoFullscreenEnabled) return;
 
     if (!processingEnabled) {
       await this.applyDisabledSettings();
@@ -660,19 +609,12 @@ export class VideoEnhancer {
       if (!response.ok) {
         throw new Error(response.message || 'The native renderer could not apply the selected configuration.');
       }
-      // The host can stop while the update is in flight; the terminal
-      // event then already cleaned the session up (native session id
-      // cleared). Re-committing it would leave a zombie native-active
-      // enhancer whose session no longer exists.
       if (this.nativeObserver.currentSessionId === null) {
         throw new Error('The native renderer stopped during the configuration update.');
       }
       this.backend.markNativeActive();
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
-      // Only re-commit the previous configuration when the session
-      // survived the update; a session that ended mid-update stays idle
-      // so fullscreen reconciliation can restart enhancement.
       if (this.nativeObserver.currentSessionId !== null) this.backend.markNativeActive();
       this.restoreSettings(previousSettings, previousModeId);
       throw error;
@@ -728,7 +670,8 @@ export class VideoEnhancer {
     if (!renderer) return;
     try {
       await renderer.updateConfiguration({
-        effects: getEffectsForPreset(newSettings.mode, newSettings.quality, newSettings.realesrganCapHeight),
+        effects: getEffectsForPreset(newSettings.mode, newSettings.quality,
+          this.statsConsumer.effectiveAutoCap ?? newSettings.realesrganCapHeight),
         targetDimensions,
         frameGenerationEnabled: newSettings.frameGenerationEnabled,
       });
@@ -745,9 +688,38 @@ export class VideoEnhancer {
     this.reconciler.applyMarker(previousSettings);
   }
 
-  /** Whether a backend is currently committed for this video. */
   public isActive(): boolean {
     return this.backend.isActive;
+  }
+
+  public getDiagnostics(): VideoDiagnostics {
+    const settings = this.currentSettings;
+    const stats = this.statsConsumer.lastRenderedStats;
+    const canvas = this.overlay.getCanvas();
+    const presentation = this.backend.isStarting ? 'starting'
+      : this.backend.isNativeActive ? 'native-windows'
+        : this.backend.isWebGPUActive ? 'webgpu' : 'idle';
+    let inference: VideoDiagnostics['inference'] = 'none';
+    if (this.backend.isActive && settings && settings.mode !== 'OFF') {
+      if (settings.mode !== 'REALESRGAN') inference = 'anime4k';
+      else if (this.backend.isNativeActive) inference = 'native-windows';
+      else if (!stats?.realesrgan) inference = 'pending';
+      else if (stats.realesrgan.nativePct > 0) inference = 'native-vulkan';
+      else if (stats.realesrgan.runnerPct > 0) inference = 'webgpu-worker';
+      else inference = 'wasm';
+    }
+    return {
+      presentation, inference,
+      mode: settings?.mode ?? null,
+      quality: settings?.quality ?? null,
+      source: { width: this.video.videoWidth, height: this.video.videoHeight },
+      output: this.backend.isWebGPUActive && canvas.width > 0 && canvas.height > 0
+        ? { width: canvas.width, height: canvas.height } : null,
+      effectiveCap: settings?.mode === 'REALESRGAN' && this.backend.isWebGPUActive
+        ? this.statsConsumer.effectiveAutoCap ?? settings.realesrganCapHeight : null,
+      fps: stats?.fps ?? null,
+      lastError: this.lastError ?? null,
+    };
   }
 
   public getVideoElement(): HTMLVideoElement {
@@ -758,7 +730,6 @@ export class VideoEnhancer {
     return this.videoId;
   }
 
-  /** Whether destroy() already ran; population/election exclude these. */
   public get isDestroyed(): boolean {
     return this.destroyed;
   }
@@ -775,9 +746,6 @@ export class VideoEnhancer {
 
   public async reattach(newVideo: HTMLVideoElement): Promise<void> {
     if (this.destroyed) return;
-    // Drop pending debounce work tied to the old node: a queued auto-target
-    // refresh or fullscreen reconcile could otherwise fire mid-swap against
-    // half-updated state. Both are rescheduled below as needed.
     this.statsConsumer.clearTargetUpdate();
     this.reconciler.clearDebounce();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
@@ -815,10 +783,6 @@ export class VideoEnhancer {
     if (this.destroyed) return;
     this.destroyed = true;
     this.lifecycle.invalidate();
-    // Stop the backend BEFORE backend.destroy() flips the phase to idle:
-    // stopEnhancement snapshots native ownership from the backend phase, and
-    // a destroyed machine reads as idle — the native host would keep
-    // capturing a dead player's region with no owner left to stop it.
     void this.stopEnhancement().catch(error => {
       console.warn('[Anime4K] Failed to finish enhancement cleanup:', error);
     });
@@ -837,13 +801,6 @@ export class VideoEnhancer {
     this.video.removeAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR);
   }
 
-  /**
-   * Arms the first-frame watchdog after a successful start: if no frame was
-   * presented within 8 s (applied set, WebGPU renderer alive, canvas still
-   * hidden, native not active), the first start hit a silent stall and one
-   * restart is attempted. Healthy starts present in well under a second, so
-   * the timeout never fires for them; the fired flag bounds it to one retry.
-   */
   private armFirstFrameWatchdog(): void {
     if (this.firstFrameWatchdogFired || this.destroyed) return;
     this.disarmFirstFrameWatchdog();
@@ -854,9 +811,6 @@ export class VideoEnhancer {
       if (!this.renderer) return;
       if (this.video.getAttribute(ANIME4K_APPLIED_ATTR) !== 'true') return;
       if (this.overlay.isCanvasVisible) return;
-      // A paused/ended video (or a hidden tab) produces no frame callbacks,
-      // so no first frame can have presented yet: re-arm instead of burning
-      // the single restart on a healthy-but-idle session.
       if (this.video.paused || this.video.ended || document.hidden) {
         this.armFirstFrameWatchdog();
         return;
@@ -881,15 +835,9 @@ export class VideoEnhancer {
   public async stopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean } = {}): Promise<void> {
     const { stopNative = true, releaseClaim = true } = options;
     this.disarmFirstFrameWatchdog();
-    // Snapshot native ownership BEFORE beginTransition() flips the phase to
-    // 'starting' — reading it afterwards made this guard permanently false,
-    // so an active native session was only ever stopped while a fallback
-    // request was still in flight.
     const wasNativeActive = this.backend.isNativeActive;
     const nativeSessionId = this.nativeObserver.currentSessionId;
     this.beginTransition();
-    // Invalidate any debounced fullscreen reconcile: without this a pending
-    // timer could restart enhancement right after this explicit stop.
     this.lifecycle.invalidateReconcile();
     this.reconciler.clearDebounce();
     this.releaseWebGPUResources();
@@ -921,7 +869,6 @@ export class VideoEnhancer {
     renderer?.destroy();
   }
 
-  /** Field resets common to every full native-session teardown. */
   private resetEnhancementState(): void {
     this.backend.markIdle();
     this.nativeObserver.reset();

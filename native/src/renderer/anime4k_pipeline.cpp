@@ -88,7 +88,7 @@ std::optional<double> evaluate_rpn(
   return stack.back();
 }
 
-}  // namespace
+}
 
 struct Anime4KPipeline::Resource {
   ComPtr<ID3D11Texture2D> texture;
@@ -300,8 +300,6 @@ bool Anime4KPipeline::ensure_execution_plan(
         }
         const auto resource = resources.find(binding.logical_resource);
         if (resource == resources.end() || resource->second == nullptr || resource->second->view == nullptr) {
-          // The dynamic source SRV is attached immediately before execution;
-          // every intermediate resource must already have a view while planning.
           if (resource == resources.end() || resource->second != candidate->source) {
             error = "Anime4K logical input is unavailable: " + std::string(binding.logical_resource);
             return false;
@@ -332,8 +330,6 @@ bool Anime4KPipeline::ensure_execution_plan(
       resources[pass.output_resource] = destination;
       sizes[pass.output_resource] = {output_width, output_height};
 
-      // mpv luma-only graphs keep using LUMA.w/h as their dimension anchor
-      // after the first convolution no longer binds the source texture.
       std::set<std::string, std::less<>> future_resources{result_name, "LUMA"};
       for (std::uint32_t future_index = pass_index + 1; future_index < effect->pass_count; ++future_index) {
         const models::Pass& future = effect->passes[future_index];
@@ -391,8 +387,6 @@ bool Anime4KPipeline::execute(
   if (plan.source->view.Get() != source_view) plan.source->view = source_view;
   std::array<ID3D11ShaderResourceView*, kMaximumInputs> input_views{};
   std::array<ID3D11ShaderResourceView*, kMaximumInputs> null_views{};
-  // Sampler state is invariant for every generated pass. Bind it once per
-  // frame instead of repeating the same driver call hundreds of times.
   context_->CSSetSamplers(0, 1, sampler_.GetAddressOf());
   for (const ExecutionPlan::ResolvedPass& pass : plan.passes) {
     for (std::size_t index = 0; index < pass.inputs.size(); ++index) {
@@ -434,4 +428,4 @@ void Anime4KPipeline::clear_resources() {
   texture_pool_.clear();
 }
 
-}  // namespace anime4k::renderer
+}

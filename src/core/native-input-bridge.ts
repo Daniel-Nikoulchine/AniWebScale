@@ -4,18 +4,10 @@ import type { NativePointerPayload } from '../shared/runtime-messages';
 import type { DirectMediaCommand } from '../shared/pointer-fallback';
 import type { NativeIsolationSession } from './native-isolation';
 
-/** The pointer payload forwarded from the native output window. */
 export type NativePointerInput = NativePointerPayload;
 
-/** The controls a forwarded pointer may be considered to activate. */
 const INTERACTIVE_TARGET_SELECTOR = 'button, input, [role="button"], [role="slider"]';
 
-/**
- * Forwards pointer and media gestures from the native output window to the
- * page. Owns the DOM hit-test, the gesture resolution order, the synthetic
- * event dispatch and the delayed verification that falls back to a direct
- * media command when the page ignored the synthesized gesture.
- */
 export class NativeInputBridge {
   private nativeSeekScrubbing = false;
 
@@ -25,7 +17,6 @@ export class NativeInputBridge {
     });
   }
 
-  /** Resolve one forwarded pointer event and act on it. */
   dispatchPointer(message: NativePointerInput): void {
     const video = this.isolation.activeVideo ?? this.isolation.selectVideo();
     if (!video) return;
@@ -164,18 +155,12 @@ export class NativeInputBridge {
       composed: true,
       clientX,
       clientY,
-      // MouseEvent.button must be >= 0 per the DOM spec; -1 is only valid for
-      // PointerEvent. The native protocol sends -1 for "no button changed" on
-      // move events, so clamp it to 0 here and default to 0 when absent.
       button: message.button !== undefined ? Math.max(0, message.button) : 0,
       buttons: message.buttons ?? 0,
       shiftKey: message.shiftKey === true,
       ctrlKey: message.ctrlKey === true,
       altKey: message.altKey === true,
     }));
-    // Players typically reveal their control bar on pointerover / mouseover,
-    // not on every move. Dispatch the corresponding over-events so synthetic
-    // pointer traffic from the native output window still triggers the UI.
     if (message.event === 'move') {
       target.dispatchEvent(new PointerEvent('pointerover', {
         bubbles: true, cancelable: true, composed: true,
@@ -203,7 +188,6 @@ export class NativeInputBridge {
     scheduleDirectFallback();
   }
 
-  /** Execute a direct media command against the captured video. */
   async runMediaCommand(command: string, value?: number): Promise<{ fullscreenActive: boolean }> {
     if (command === 'exitFullscreen') {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -233,11 +217,6 @@ export class NativeInputBridge {
         break;
       case 'toggleFullscreen':
         if (this.isolation.active) break;
-        // Entering fullscreen requires a user gesture (transient activation),
-        // and native media commands arrive through runtime messages, which
-        // carry none — the click happens in the host's own overlay window.
-        // requestFullscreen() would throw NotAllowedError here on every
-        // engine, so only the exit direction is possible via this path.
         if (document.fullscreenElement) await document.exitFullscreen();
         break;
     }
@@ -245,7 +224,6 @@ export class NativeInputBridge {
   }
 }
 
-/** A transient in-page notice for native session feedback. */
 export function showNotice(message: string, isError = false): void {
   const previous = document.getElementById('anime4k-native-notice');
   previous?.remove();

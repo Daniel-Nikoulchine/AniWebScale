@@ -70,4 +70,4 @@ class Anime4KPipeline {
   std::uint64_t execution_plan_build_count_{};
 };
 
-}  // namespace anime4k::renderer
+}

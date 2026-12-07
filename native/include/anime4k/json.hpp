@@ -48,5 +48,5 @@ struct ParseResult {
 [[nodiscard]] std::string stringify(const Value& value);
 [[nodiscard]] const Value* find(const Object& object, std::string_view key) noexcept;
 
-}  // namespace anime4k::json
+}
 

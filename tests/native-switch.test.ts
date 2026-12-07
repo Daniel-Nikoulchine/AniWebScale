@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NativeSwitchLedger } from '../src/core/native-switch';
 
-/** A revision controller standing in for EnhancerLifecycle.isCurrent. */
 function revisionController() {
   let revision = 0;
   return {
@@ -30,7 +29,6 @@ describe('NativeSwitchLedger', () => {
     revisions.begin();
 
     expect(ledger.isCurrent(revisions.isCurrent)).toBe(false);
-    // The abandoned session is remembered even when the revision is stale.
     expect(ledger.abandons('session-old')).toBe(true);
   });
 
@@ -42,7 +40,6 @@ describe('NativeSwitchLedger', () => {
 
     ledger.clear(revision + 1);
 
-    // Non-matching revision stays armed; the session id is always cleared.
     expect(ledger.isCurrent(revisions.isCurrent)).toBe(true);
     expect(ledger.abandons('session-old')).toBe(false);
   });

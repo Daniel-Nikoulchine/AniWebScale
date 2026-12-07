@@ -300,7 +300,7 @@ int run_host() {
   return exit_code;
 }
 
-}  // namespace
+}
 
 int wmain(int argument_count, wchar_t** arguments) {
   _setmode(_fileno(stdin), _O_BINARY);

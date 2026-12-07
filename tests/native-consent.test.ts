@@ -1,7 +1,3 @@
-/**
- * native-consent: concurrent writes must not clobber each other, and
- * corrupt (non-boolean) stored values must not leak into the UI listing.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   describeNativeConsents,
@@ -52,8 +48,6 @@ describe('native consent storage', () => {
   });
 
   it('keeps both answers of concurrent writes', async () => {
-    // Both reads are gated so they overlap deterministically: without
-    // write serialization the second set would clobber the first.
     const { store, releaseReads } = installStorage({}, true);
     const first = recordNativeConsent('https://a.example', true);
     const second = recordNativeConsent('https://b.example', false);

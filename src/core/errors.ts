@@ -1,6 +1,3 @@
-/**
- * 基础渲染器错误类，所有与渲染器相关的特定错误都应继承自此类。
- */
 class RendererError extends Error {
   public cause?: Error;
 
@@ -13,10 +10,6 @@ class RendererError extends Error {
   }
 }
 
-/**
- * 表示在渲染器初始化阶段发生的错误。
- * 例如：获取GPU设备失败、WebGPU功能不支持等。
- */
 export class RendererInitializationError extends RendererError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -24,9 +17,6 @@ export class RendererInitializationError extends RendererError {
   }
 }
 
-/**
- * 表示在渲染循环（运行时）发生的错误。
- */
 export class RendererRuntimeError extends RendererError {
   public recoverable: boolean;
 

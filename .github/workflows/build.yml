@@ -56,6 +56,9 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Unit tests without E2E hooks
+        run: npm run test:prod
+
       - name: Build Chrome and Firefox
         run: npm run build:all
 
@@ -96,6 +99,7 @@ jobs:
       - name: Chrome extension E2E
         env:
           ANIME4K_REQUIRE_E2E_CAPABILITIES: "1"
+          E2E_HEADED: "1"
         run: npm run test:e2e:chrome
 
       - name: Firefox extension E2E
@@ -155,7 +159,10 @@ jobs:
         run: cmake -S native/linux-host -B native/linux-host/build -G Ninja
 
       - name: Build Linux host
-        run: cmake --build native/linux-host/build --target aniwebscale-ncnn-host -j"$(nproc)"
+        run: cmake --build native/linux-host/build --target aniwebscale-ncnn-host aniwebscale-http-transport-tests -j"$(nproc)"
+
+      - name: HTTP transport connection tests
+        run: ctest --test-dir native/linux-host/build --output-on-failure -R aniwebscale_http_transport
 
       - name: HTTP transport smoke test
         run: python3 tests/host-http-transport.py

@@ -27,7 +27,6 @@ describe('createAsyncSerializer', () => {
   it('propagates rejections to the caller without poisoning the chain', async () => {
     const serialized = createAsyncSerializer();
     await expect(serialized(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
-    // The next operation must still run.
     const result = await serialized(async () => 'recovered');
     expect(result).toBe('recovered');
   });
@@ -50,7 +49,6 @@ describe('createAsyncSerializer', () => {
     const pb = b(async () => { order.push('b'); });
 
     await Promise.all([pa, pb]);
-    // b should not wait for a's delay since they are separate chains.
     expect(order).toEqual(['b', 'a']);
   });
 });

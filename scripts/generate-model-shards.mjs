@@ -16,14 +16,6 @@ const sources = [
   },
 ];
 
-/**
- * Slice the JSON object literal that follows `marker` out of a generated
- * TypeScript module. Scans balanced braces while skipping double-quoted
- * strings (the generated output is JSON, so strings are always double-quoted
- * with backslash escapes), then JSON.parses the exact span. This is robust to
- * suffixes/annotations after the object and to brace characters inside WGSL
- * source strings — unlike indexOf/lastIndexOf slicing.
- */
 function extractJsonObject(source, marker, sourcePath) {
   const markerIndex = source.indexOf(marker);
   if (markerIndex === -1) {

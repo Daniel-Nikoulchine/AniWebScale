@@ -1,33 +1,14 @@
-/**
- * GPU tile composition for the RealESRGAN inference path.
- *
- * After the (CPU-side) ONNX inference has produced per-tile planar RGB
- * results, this composer blends them into the output texture with a single
- * compute dispatch instead of the CPU's per-pixel feathering loop. Each
- * output pixel walks the tile descriptors and reproduces the exact
- * separable feathering math of `composeTileResults` (integer ramps,
- * weight = min(fx, fy), weighted average), so the GPU result matches the
- * CPU composer within float32 rounding.
- *
- * The pass needs no f32 atomics: one invocation owns one output pixel and
- * accumulates in registers. That also pins the accumulation order to the
- * tile order, exactly like the CPU loop, which keeps the two paths
- * bit-compatible.
- */
 
 export interface RealEsrganComposeTile {
   x: number;
   y: number;
   width: number;
   height: number;
-  /** Planar RGB floats of the 4x-4x-upscaled tile, channel-major, in [0,1]. */
   rgb: Float32Array;
 }
 
 export interface ComposeBuffers {
-  /** 8 u32 per tile: baseX, baseY, upW, upH, dataOffset, featherWindow, pad, pad. */
   descs: Uint32Array<ArrayBuffer>;
-  /** Concatenated planar tile floats, in tile order. */
   data: Float32Array<ArrayBuffer>;
 }
 
@@ -35,11 +16,6 @@ const DESC_U32_PER_TILE = 8;
 const WORKGROUP_SIZE_X = 8;
 const WORKGROUP_SIZE_Y = 8;
 
-/**
- * Pack tile descriptors and tile pixel data for the compute shader. Pure
- * CPU-side planning, exported separately so it can be unit tested without a
- * GPUDevice.
- */
 export function buildComposeBuffers(tiles: RealEsrganComposeTile[], featherWindow: number): ComposeBuffers {
   let totalFloats = 0;
   for (const tile of tiles) {
@@ -135,11 +111,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 `;
 
-/**
- * Feathered tile composition on the GPU. Created opportunistically via
- * `tryCreate`; when construction fails (no compute support, validation
- * error) the pipeline keeps using the CPU composer.
- */
 export class RealEsrganGpuComposer {
   private readonly device: GPUDevice;
   private readonly outputTexture: GPUTexture;
@@ -185,12 +156,6 @@ export class RealEsrganGpuComposer {
     });
   }
 
-  /**
-   * Compose all tiles into the output texture. Returns false when the frame
-   * cannot be handled on the GPU (oversized tile data for the storage
-   * binding limit, empty input, destroyed); the caller falls back to the
-   * CPU composer then.
-   */
   public compose(
     tiles: RealEsrganComposeTile[],
     outWidth: number,
@@ -198,10 +163,6 @@ export class RealEsrganGpuComposer {
     featherWindow: number,
   ): boolean {
     if (this.destroyed || tiles.length === 0) return false;
-    // The shader stores at (px,py) for px<outWidth/py<outHeight; the texture
-    // must therefore be at least compose-sized. A target-sized output
-    // texture (p8 transport downscale) would silently drop the frame bottom/
-    // right instead of erroring, so refuse it up front.
     if (outWidth > this.outputTexture.width || outHeight > this.outputTexture.height) return false;
     const { descs, data } = buildComposeBuffers(tiles, featherWindow);
     const bindingLimit = this.device.limits?.maxStorageBufferBindingSize ?? Number.POSITIVE_INFINITY;

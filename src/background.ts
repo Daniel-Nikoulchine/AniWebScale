@@ -1,11 +1,3 @@
-/**
- * Background service worker entry point.
- *
- * Thin message router: every native-session state transition, event routing
- * and status mirroring lives in the NativeSession machine
- * (./background/native-session). This file owns the chrome.* listeners,
- * consent bookkeeping, site-access synchronization and onboarding.
- */
 import { ensureLatestConfig } from './utils/migration';
 import { createAsyncSerializer, fireAndForget } from './shared/async-serializer';
 import {
@@ -22,17 +14,13 @@ import {
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
 import { NativeSession } from './background/native-session';
 import { createRealEsrganHttpInfoHandler } from './background/realesrgan-http-info';
+import { getSiteSettings, createSiteProfileWriter } from './utils/site-settings';
 import { isNativeConfiguration, type NativeConfiguration } from './native/protocol';
 
 const serialized = createAsyncSerializer();
 const serializeSiteAccess = createAsyncSerializer();
+const writeSiteProfile = createSiteProfileWriter();
 
-/**
- * Fire-and-forget serialized work with a rejection handler. Bare `void
- * serialized(...)` drops the operation promise: a mid-cleanup failure
- * (chrome.storage, tab queries, window creation) then surfaces as an
- * MV3 unhandled rejection instead of a one-line warning.
- */
 function runBackgroundTask(promise: Promise<unknown>, label: string): void {
   fireAndForget(promise, 'Background', label);
 }
@@ -44,9 +32,6 @@ const nativeSession = new NativeSession({
   serialized,
 });
 
-// With manifest host access, new AniWorld/player frames receive the
-// declared scripts without waiting for optional permission registration.
-// Dynamic registration remains for older installations and explicit grants.
 function updateSiteAccess(): Promise<void> {
   if (__ANIME4K_E2E__) return Promise.resolve();
   return serializeSiteAccess(async () => {
@@ -59,10 +44,10 @@ async function isExtensionEnabled(): Promise<boolean> {
   return stored.extensionEnabled !== false;
 }
 
-/** Storage stays authoritative: applySettings persists before it notifies. */
 async function readNativeConfiguration(): Promise<NativeConfiguration | null> {
-  const stored = await chrome.storage.local.get(['mode', 'quality', 'frameGenerationEnabled']);
-  return isNativeConfiguration(stored) ? stored : null;
+  const settings = await getSiteSettings(nativeSession.activeSession?.topLevelUrl);
+  const configuration = { mode: settings.mode, quality: settings.quality, frameGenerationEnabled: settings.frameGenerationEnabled };
+  return isNativeConfiguration(configuration) ? configuration : null;
 }
 
 async function sendToFrame<T = unknown>(
@@ -77,10 +62,6 @@ async function requestOriginConsent(tabId: number, origin: string): Promise<bool
   return requestNativeConsent(origin, message => sendToFrame(tabId, 0, message));
 }
 
-/**
- * Fullscreen-triggered access for cross-origin player frames. Every chrome.*
- * interaction is injected so the state machine stays unit-testable.
- */
 const iframeSiteAccess = new IframeSiteAccessManager({
   contains: patterns => chrome.permissions.contains({ origins: patterns }),
   request: patterns => chrome.permissions.request({ origins: patterns }),
@@ -94,8 +75,6 @@ const iframeSiteAccess = new IframeSiteAccessManager({
     ).catch(() => undefined);
   },
   openGrantPage: (origin, tabId) => {
-    // Give the frame a moment to leave fullscreen so the grant popup is
-    // actually visible when the direct prompt path is unavailable.
     setTimeout(() => {
       const query = new URLSearchParams({ origin });
       if (tabId !== undefined) query.set('tabId', String(tabId));
@@ -120,8 +99,6 @@ function requestFrameSiteAccess(
 async function checkOnboarding(): Promise<void> {
   const local = await chrome.storage.local.get(['hasCompletedOnboarding', 'siteAccessModelAcknowledged']);
   if (!shouldReopenOnboarding(local)) return;
-  // Do not steal focus from playback when an update installs in the
-  // background. The user can still open the guide explicitly from the UI.
   await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html'), active: false });
 }
 
@@ -153,6 +130,10 @@ const handleMessage = createBackgroundRouter({
     requestFrameSiteAccess,
     resetConsent: resetNativeConsent,
     realEsrganHttpInfo: createRealEsrganHttpInfoHandler(),
+    changeSiteProfile: (change, sender) => {
+      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return Promise.resolve({ ok: false });
+      return writeSiteProfile(change);
+    },
   },
 });
 
@@ -236,8 +217,6 @@ chrome.permissions.onRemoved.addListener(() => {
   });
 });
 
-// MV3 service workers can restart without onStartup. Reconcile the durable
-// session every time the background module itself is evaluated.
 runBackgroundTask(serialized(() => nativeSession.recoverPersistedSession()), 'recovering the persisted session on evaluate');
 void updateSiteAccess().catch(error => {
   console.warn('[Site access] Initial synchronization failed.', error);

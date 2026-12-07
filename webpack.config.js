@@ -42,9 +42,6 @@ module.exports = (env, argv) => {
   const manifest = structuredClone(require('./manifest.json'));
   const extensionIdentities = require('./native/extension-identities.json');
 
-  // Browser E2E runs cannot interact with the permission prompt. Keep the
-  // production manifest granular while giving the test-only build deterministic
-  // content-script injection.
   if (isE2EBuild) {
     delete manifest.optional_host_permissions;
     manifest.host_permissions = ['http://*/*', 'https://*/*'];
@@ -69,10 +66,8 @@ module.exports = (env, argv) => {
     ];
   }
 
-  // Apply the browser-specific manifest shape.
   if (targetBrowser === 'firefox') {
     delete manifest.key;
-    // Firefox MV3 still uses a background script rather than service_worker.
     delete manifest.background.service_worker;
     manifest.background.scripts = ['background.js'];
     manifest.browser_specific_settings = {
@@ -124,6 +119,57 @@ module.exports = (env, argv) => {
       extensions: ['.ts', '.js'],
       alias: toWebpackAliases(),
     },
+    optimization: {
+      splitChunks: {
+        cacheGroups: {
+          ort: {
+            test: /onnxruntime-web[\\/]/,
+            name: 'ort',
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+          anime4kCommon: {
+            test: /anime4k-webgpu[\\/]common\.js$/,
+            name: 'anime4k-common',
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+          anime4kQualityM: {
+            test: /anime4k-webgpu[\\/]quality-m\.js$/,
+            name: 'anime4k-quality-m',
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+          anime4kQualityVl: {
+            test: /anime4k-webgpu[\\/]quality-vl\.js$/,
+            name: 'anime4k-quality-vl',
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+          anime4kQualityUl: {
+            test: /anime4k-webgpu[\\/]quality-ul\.js$/,
+            name: 'anime4k-quality-ul',
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+          anime4kModels: {
+            test: /anime4k-models[\\/][^\\/]+\.js$/,
+            name: (module) => {
+              const base = module.resource.split(/[\\/]/).pop().replace(/\.js$/, '');
+              return `model-${base}`;
+            },
+            chunks: 'async',
+            enforce: true,
+            priority: 40,
+          },
+        },
+      },
+    },
     plugins: [
       new DefinePlugin({
         __ANIME4K_E2E__: JSON.stringify(isE2EBuild),
@@ -133,22 +179,10 @@ module.exports = (env, argv) => {
         patterns: [
           { from: '*.png', context: 'public/icons', to: 'icons' },
           { from: 'public/_locales', to: '_locales' },
-          // onnxruntime-web runtime for the RealESRGAN/RealCUGAN ONNX inference
-          // paths. The session factory points env.wasm.wasmPaths and the worker
-          // bundle import at these extension-relative URLs.
-          //
-          // ort.webgpu.bundle.min.mjs is the standalone WebGPU-enabled bundle
-          // (matches the `ort/ort.webgpu.min.mjs` path the worker hands to the
-          // blob-URL import).
           {
             from: 'node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs',
             to: 'ort/ort.webgpu.min.mjs',
           },
-          // The .mjs + .wasm pair for the jsep (WebGPU + multi-thread) WASM
-          // module. onnxruntime-web dynamically imports the .mjs wrapper to
-          // initialise the WebGPU execution provider; copying only the .wasm
-          // (as we did previously) makes that import fail with
-          // "error loading dynamically imported module: ...jsep.mjs".
           {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
             to: 'ort/ort-wasm-simd-threaded.jsep.mjs',
@@ -157,7 +191,6 @@ module.exports = (env, argv) => {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
             to: 'ort/ort-wasm-simd-threaded.jsep.wasm',
           },
-          // Single-threaded WASM fallback (no WebGPU, no SharedArrayBuffer).
           {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
             to: 'ort/ort-wasm-simd-threaded.wasm',
@@ -166,9 +199,6 @@ module.exports = (env, argv) => {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
             to: 'ort/ort-wasm-simd-threaded.mjs',
           },
-          // The asyncify build is what onnxruntime-web actually uses in the
-          // browser by default (the WebGPU .bundle + asyncify WASM are the
-          // pair the runtime is wired against in 1.29+).
           {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm',
             to: 'ort/ort-wasm-simd-threaded.asyncify.wasm',
@@ -177,21 +207,9 @@ module.exports = (env, argv) => {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs',
             to: 'ort/ort-wasm-simd-threaded.asyncify.mjs',
           },
-          // The RealESRGAN inference worker is loaded at runtime as an
-          // unbundled plain-JS module (fetched, wrapped in a Blob URL, started
-          // as a module worker), so it must ship verbatim. Missing this copy
-          // made the client's fetch 404 and silently disabled the whole
-          // worker path (every frame fell back to the main-thread session).
           { from: 'src/worker/*.js', to: 'chunks/[name][ext]' },
-          // Hebel E5: the WASM-SIMD compose module the worker fetches at
-          // runtime. Optional like the FP16 models: absence only costs the
-          // SIMD speedup (JS compose fallback), never a frame. Built by
-          // npm run generate:pixels-wasm (cargo-less checkouts keep a stale
-          // copy or ship without).
           { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
           { from: 'models', to: 'models', globOptions: { ignore: ['**/*.fp16.onnx'] } },
-          // Optional FP16 models are copied only when present in the source
-          // tree; the runtime probes the asset and falls back to FP32.
           { from: 'models/realesrgan/*.fp16.onnx', to: 'models/realesrgan/[name][ext]', noErrorOnMissing: true },
         ],
       }),

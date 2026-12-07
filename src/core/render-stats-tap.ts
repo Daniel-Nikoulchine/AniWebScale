@@ -1,10 +1,4 @@
-/**
- * Render stats fan-out for one enhancer: the stats window has many
- * consumers (overlay, auto-cap, E2E retention) but a single producer
- * cadence. New consumers subscribe instead of touching the producer.
- */
 
-/** Listener slot; unsubscribe by calling the returned function. */
 import type { RenderStats } from '../types';
 
 export function createRenderStatsTap(): {
@@ -20,9 +14,6 @@ export function createRenderStatsTap(): {
       };
     },
     emit(stats: RenderStats): void {
-      // One throwing consumer (overlay, auto-cap, E2E retention) must
-      // neither starve the later subscribers nor unwind into the producer:
-      // emit runs on the inference accounting path.
       for (const listener of [...listeners]) {
         try {
           listener(stats);

@@ -1,7 +1,3 @@
-/**
- * Material Design 主题管理器
- * 负责主题切换和持久化
- */
 
 import { isThemeMode, type ThemeMode } from '../utils/local-settings';
 
@@ -23,41 +19,27 @@ class ThemeManager {
     return ThemeManager.instance;
   }
 
-  /**
-   * 设置主题模式
-   */
   public setTheme(theme: ThemeMode): void {
     this.currentTheme = theme;
     this.applyTheme();
     void this.saveTheme();
   }
 
-  /**
-   * 获取当前主题模式
-   */
   public getTheme(): ThemeMode {
     return this.currentTheme;
   }
 
-  /**
-   * 应用主题到 DOM
-   */
   private applyTheme(): void {
     const root = document.documentElement;
     const effective: 'light' | 'dark' = this.currentTheme === 'auto'
       ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
       : this.currentTheme;
 
-    // 移除现有主题类
     root.classList.remove('light', 'dark');
     root.classList.add(effective);
-    // Kept for selectors/tests that read the resolved theme attribute.
     root.setAttribute('data-theme', effective);
   }
 
-  /**
-   * 从存储加载主题设置
-   */
   private async loadTheme(): Promise<void> {
     try {
       const result = await chrome.storage.local.get(['theme']);
@@ -71,9 +53,6 @@ class ThemeManager {
     }
   }
 
-  /**
-   * 保存主题设置到存储
-   */
   private async saveTheme(): Promise<void> {
     try {
       await chrome.storage.local.set({ theme: this.currentTheme });
@@ -82,9 +61,6 @@ class ThemeManager {
     }
   }
 
-  /**
-   * 监听系统主题变化
-   */
   private setupSystemThemeListener(): void {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     mediaQuery.addEventListener('change', () => {
@@ -94,9 +70,6 @@ class ThemeManager {
     });
   }
 
-  /**
-   * 获取当前实际应用的主题（解析 auto 模式）
-   */
   public getEffectiveTheme(): 'light' | 'dark' {
     if (this.currentTheme === 'auto') {
       return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -105,5 +78,4 @@ class ThemeManager {
   }
 }
 
-// 导出单例实例
 export const themeManager = ThemeManager.getInstance();

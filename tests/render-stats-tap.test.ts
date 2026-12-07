@@ -1,6 +1,3 @@
-/**
- * Render stats tap: fan-out, unsubscribe and emission order through one seam.
- */
 import { describe, expect, it } from 'vitest';
 import { createRenderStatsTap } from '../src/core/render-stats-tap';
 import type { RenderStats } from '../src/types';
@@ -29,10 +26,10 @@ describe('createRenderStatsTap', () => {
     tap.emit(sampleStats(false));
     unsubscribe();
     tap.emit(sampleStats(true));
-    expect(seen).toHaveLength(1);
+    expect(seen).toEqual([{ fps: 24, renderMs: 10, droppedFrames: 0, warning: false }]);
   });
 
-  it('a throwing subscriber does not exist here: emissions stay isolated per listener', () => {
+  it('delivers to subscribers in registration order', () => {
     const tap = createRenderStatsTap();
     const order: string[] = [];
     tap.subscribe(() => order.push('first'));

@@ -6,7 +6,7 @@ function installHarness() {
     resolveSettings = resolve;
   });
   const storageGet = vi.fn(async () => settings);
-  const setTimeout = vi.fn(() => 1);
+  const setTimeout = vi.fn((_callback: () => void, _delay?: number) => 1);
   const clearTimeout = vi.fn();
   class FakeMutationObserver {
     public observe = vi.fn();
@@ -54,9 +54,44 @@ describe('video manager initialization', () => {
     const manager = await import('../src/core/video-manager');
     harness.storageGet.mockRejectedValueOnce(new Error('storage unavailable'));
 
-    // Fire-and-forget at the call sites: must never surface as an
-    // unhandled rejection.
     await expect(manager.initializeOnPage()).resolves.toBeUndefined();
+  });
+
+  it('automatically retries after a transient settings failure', async () => {
+    const harness = installHarness();
+    const manager = await import('../src/core/video-manager');
+    harness.storageGet.mockRejectedValueOnce(new Error('storage unavailable'));
+    const retryCallbacks: Array<() => void> = [];
+    harness.setTimeout.mockImplementation((callback: () => void) => {
+      retryCallbacks.push(callback);
+      return 1;
+    });
+    harness.resolveSettings({ extensionEnabled: true });
+    await manager.initializeOnPage();
+    expect(retryCallbacks).toHaveLength(1);
+    retryCallbacks[0]();
+    await manager.initializeOnPage();
+    expect(harness.storageGet).toHaveBeenCalledTimes(2);
+    const documentListener = vi.mocked(document.addEventListener);
+    expect(documentListener.mock.calls.some(([name]) => name === 'play')).toBe(true);
+  });
+
+  it('does not retry after the extension was disabled', async () => {
+    const harness = installHarness();
+    const manager = await import('../src/core/video-manager');
+    harness.storageGet.mockRejectedValueOnce(new Error('storage unavailable'));
+    const retryCallbacks: Array<() => void> = [];
+    harness.setTimeout.mockImplementation((callback: () => void) => {
+      retryCallbacks.push(callback);
+      return 1;
+    });
+    await manager.initializeOnPage();
+    expect(retryCallbacks).toHaveLength(1);
+    harness.resolveSettings({ extensionEnabled: false });
+    await expect(manager.reapplySettings()).resolves.toMatchObject({ status: 'NO_ACTION' });
+    retryCallbacks[0]();
+    await Promise.resolve();
+    expect(harness.storageGet).toHaveBeenCalledTimes(2);
   });
 
   it('dissociates the video even when enhancer teardown throws', async () => {
@@ -76,8 +111,6 @@ describe('video manager initialization', () => {
     }
 
     const harness = installHarness();
-    // installHarness stubbed a bare MutationObserver; replace it with the
-    // capturing one (population observes roots during initialization).
     vi.stubGlobal('MutationObserver', FakeMutationObserver);
     const manager = await import('../src/core/video-manager');
     const enhancerMap = await import('../src/core/video-population');
@@ -94,7 +127,6 @@ describe('video manager initialization', () => {
     await init;
     expect(mutationCallbacks.length).toBeGreaterThan(0);
 
-    // The teardown error stays visible, but the map entry must be gone.
     expect(() => {
       for (const callback of mutationCallbacks) callback([{ removedNodes: [video], addedNodes: [] }]);
     }).toThrow('teardown boom');

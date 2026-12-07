@@ -30,12 +30,9 @@ describe('EventScope', () => {
     const target = new EventTarget();
     const handler = vi.fn();
     const scope = new EventScope();
-    // Throwing disposer first: the old abort-on-throw loop would leak the
-    // listener registered after it.
     scope.add(() => { throw new Error('custom boom'); });
     scope.on(target, 'change', handler);
 
-    // The first error still propagates, but every disposer ran.
     expect(() => scope.dispose()).toThrow('custom boom');
     target.dispatchEvent(new Event('change'));
     expect(handler).not.toHaveBeenCalled();

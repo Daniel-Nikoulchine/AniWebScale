@@ -52,27 +52,12 @@ describe('backend selection', () => {
     expect(allowsNativeFallback('auto')).toBe(true);
   });
 
-  it('covers every mode and frame-generation state across all backend choices', () => {
-    for (const mode of ENHANCEMENT_MODES) {
-      for (const frameGenerationEnabled of [false, true]) {
-        expect(isProcessingEnabled(mode, frameGenerationEnabled))
-          .toBe(mode !== 'OFF' || frameGenerationEnabled);
-        expect(selectInitialBackend({
-          requested: 'native',
-          protectedPlayback: false,
-          webgpuAvailable: true,
-        })).toBe('native');
-        expect(selectInitialBackend({
-          requested: 'auto',
-          protectedPlayback: false,
-          webgpuAvailable: true,
-        })).toBe('webgpu');
-        expect(selectInitialBackend({
-          requested: 'webgpu',
-          protectedPlayback: false,
-          webgpuAvailable: true,
-        })).toBe('webgpu');
-      }
+  it('enables processing for active modes and for frame generation with mode OFF', () => {
+    expect(isProcessingEnabled('OFF', false)).toBe(false);
+    expect(isProcessingEnabled('OFF', true)).toBe(true);
+    for (const mode of ENHANCEMENT_MODES.filter(mode => mode !== 'OFF')) {
+      expect(isProcessingEnabled(mode, false), mode).toBe(true);
+      expect(isProcessingEnabled(mode, true), mode).toBe(true);
     }
   });
 });

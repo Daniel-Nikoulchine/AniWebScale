@@ -1,10 +1,3 @@
-/**
- * Frame-Entscheidung (realesrgan-frame-decision): the pure per-frame decision
- * chain the drain used to hide inside GPU glue. The letterbox sequence's
- * ORDER carries correctness (verify before observe, snap after adoption),
- * and the still-frame hold gates on the exact runner input — all testable
- * here without a GPUDevice, through the real trackers.
- */
 import { describe, expect, it } from 'vitest';
 import {
   decideCropPaste,
@@ -18,7 +11,6 @@ import { StillframeTracker } from '../src/shared/realesrgan-stillframe';
 
 const FULL = 128;
 
-/** Planar RGB frame with a solid content rect (value 1) and black bars (0). */
 function planarFrame(content: { x: number; y: number; width: number; height: number }): Float32Array {
   const data = new Float32Array(3 * FULL * FULL);
   for (let y = content.y; y < content.y + content.height; y += 1) {
@@ -55,14 +47,12 @@ describe('decideFrameContent (letterbox sequence)', () => {
     const frame = planarFrame({ x: 0, y: 16, width: FULL, height: 96 });
     const first = decide(frame, tracker);
     expect(first.cropActive).toBe(false);
-    // And the next frame (no poll cadence) stays full until adoption.
     expect(decide(frame, tracker).cropActive).toBe(false);
   });
 
   it('keeps an adopted rect while the bars hold', () => {
     const tracker = new LetterboxTracker();
     const rect = { x: 0, y: 16, width: FULL, height: 96 };
-    // Seed adoption through the tracker's own two-confirmation rule.
     tracker.observe(rect, FULL, FULL);
     tracker.observe(rect, FULL, FULL);
     const frame = planarFrame(rect);
@@ -76,7 +66,6 @@ describe('decideFrameContent (letterbox sequence)', () => {
     const rect = { x: 0, y: 16, width: FULL, height: 96 };
     tracker.observe(rect, FULL, FULL);
     tracker.observe(rect, FULL, FULL);
-    // Content floods the previously-barred region: the verify must veto.
     const flooded = planarFrame({ x: 0, y: 0, width: FULL, height: FULL });
     const decision = decide(flooded, tracker);
     expect(decision.cropActive).toBe(false);
@@ -89,7 +78,6 @@ describe('decideFrameContent (letterbox sequence)', () => {
     tracker.observe(rect, FULL, FULL);
     tracker.observe(rect, FULL, FULL);
     const frame = planarFrame(rect);
-    // Target 64x64 on a 128x128 frame → 2px grid; the raw rect sits off-grid.
     const snapped = decide(frame, tracker, 64, 64);
     expect(snapped.cropActive).toBe(true);
     expect(snapped.crop).toEqual({ x: 0, y: 2, width: 126, height: 106 });
@@ -125,7 +113,6 @@ describe('still-frame hold gate', () => {
     const stillTracker = new StillframeTracker();
     const key = stillframeGeometryKey(64, 64, { x: 0, y: 0, width: 64, height: 64 });
     const state = { stillTracker, hashBytes: bytes, geometryKey: key, firstResultLanded: false };
-    // The run counter advances even while nothing is presented yet.
     expect(shouldHoldPresentedResult(state)).toBe(false);
     expect(shouldHoldPresentedResult(state)).toBe(false);
     expect(shouldHoldPresentedResult({ ...state, firstResultLanded: true })).toBe(true);
@@ -144,7 +131,6 @@ describe('still-frame hold gate', () => {
     expect(shouldHoldPresentedResult({
       stillTracker, hashBytes: bytes, geometryKey: stillframeGeometryKey(64, 64, cropA), firstResultLanded: true,
     })).toBe(true);
-    // Same bytes, different crop: the run restarts, no hold.
     expect(shouldHoldPresentedResult({
       stillTracker, hashBytes: bytes, geometryKey: stillframeGeometryKey(64, 64, cropB), firstResultLanded: true,
     })).toBe(false);
@@ -158,8 +144,6 @@ describe('still-frame hold gate', () => {
 
 describe('decideCropPaste', () => {
   it('pastes exactly fitting results at the rounded origin', () => {
-    // 853-wide pillarbox content onto a 1280 target: the odd-width rounding
-    // used to throw on every cropped frame.
     expect(decideCropPaste({ x: 107, y: 0, width: 640, height: 480 }, 853, 480, 1280, 720, 960, 720))
       .toEqual({ kind: 'paste', paste: { ox: 161, oy: 0 } });
   });
@@ -170,9 +154,6 @@ describe('decideCropPaste', () => {
   });
 
   it('skips unpresentable bytes instead of throwing', () => {
-    // Main-thread crop result (full 4x of the crop) meeting a target-sized
-    // texture after the runner died: inference succeeded, the bytes just
-    // cannot be presented here.
     expect(decideCropPaste({ x: 0, y: 0, width: 853, height: 480 }, 853, 480, 1280, 720, 3412, 1920))
       .toEqual({ kind: 'skip' });
     expect(decideCropPaste({ x: 10, y: 0, width: 90, height: 10 }, 100, 10, 1000, 100, 903, 100))

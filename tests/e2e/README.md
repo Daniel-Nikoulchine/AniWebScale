@@ -24,13 +24,16 @@ npm run test:e2e:chrome
 npm run test:e2e:firefox
 ```
 
-Set `E2E_HEADED=1` for a visible Chromium run. Set `E2E_CHROMIUM_BINARY` or
+GPU presentation cases require `E2E_HEADED=1`. Headless Chromium runs skip
+those cases. Set `ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to fail instead of
+skipping when a required capability is missing. CI sets both flags. Set `E2E_CHROMIUM_BINARY` or
 `FIREFOX_BINARY` to use explicit browser executables. A missing Firefox is a
 test failure so cross-browser acceptance cannot silently lose half its scope.
 Firefox runs headed by default because its Windows headless mode currently
 exposes `navigator.gpu` without returning a GPU adapter. Set
 `E2E_FIREFOX_HEADLESS=1` only for injection diagnostics; live WebGPU checks are
-expected to fail when that browser limitation is present.
+then cover the source-visibility fallback and report GPU output as skipped.
+Set `ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to reject that incomplete GPU coverage.
 
 ## Coverage
 
@@ -43,7 +46,7 @@ expected to fail when that browser limitation is present.
 | DOM subtitles and website controls | automated | automated |
 | Fullscreen overlay reparenting | automated when Fullscreen API is exposed | automated |
 | Navigation and empty-page cleanup | automated | automated |
-| Live WebGPU frame processing | automated when `navigator.gpu` is exposed | automated |
+| Live WebGPU frame processing | automated in headed mode with a working adapter | automated with a working adapter; otherwise explicitly skipped |
 
 The local suite deliberately does not pretend to validate Widevine/Crunchyroll,
 Windows Graphics Capture, D3D11 output, monitor switching, audio/video sync over

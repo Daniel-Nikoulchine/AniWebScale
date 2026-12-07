@@ -15,27 +15,11 @@ import {
 } from './native-fallback-request';
 import { isHttpOrigin } from './native-session-messages';
 import type { NativeEvent } from '../native/protocol';
+import { parseSiteSettings, type SiteProfileChange } from './site-profile';
 
 export type { NativePointerPayload };
 
-/**
- * The typed protocol for the extension's runtime message seam.
- *
- * Two directions cross this seam:
- * - RuntimeRequest: content scripts and UI pages → background service worker
- *   (chrome.runtime.sendMessage).
- * - FrameMessage: background → a content-script frame
- *   (chrome.tabs.sendMessage).
- *
- * Every message name, payload shape and response form lives here, so both
- * sides import one module instead of re-deriving field checks ad hoc. The
- * guards preserve the exact validation the handlers performed before: a
- * message that fails its guard is rejected the same way it was rejected
- * before, only now the rejection happens at the seam instead of inside each
- * case branch.
- */
 
-// ── RuntimeRequest: content/UI → background ──────────────────────────────
 
 export interface EnhancementClaimRequest {
   type: 'ENHANCEMENT_CLAIM';
@@ -81,29 +65,18 @@ export interface SiteAccessSyncRequest {
   type: 'SITE_ACCESS_SYNC';
 }
 
-/**
- * Sent by a content script when a cross-origin player iframe enters
- * fullscreen. The background decides whether the player origin already has
- * site access ('injected'), a permission prompt is on its way ('prompting'),
- * or a recent prompt makes this request redundant ('suppressed').
- */
 export interface SiteAccessIframeRequest {
   type: 'SITE_ACCESS_IFRAME_REQUEST';
   origin: string;
 }
 
-/**
- * Content scripts cannot call chrome.runtime.connectNative (background-only),
- * so the renderer asks the background for the ncnn host's loopback HTTP
- * transport (port + per-process bearer token) instead. The background owns
- * the native-messaging port as the host's lifeline and hands out the
- * endpoint; frame payloads then cross the loopback socket as raw binary.
- */
 export interface RealEsrganHttpInfoRequest {
   type: 'REALESRGAN_HTTP_INFO';
 }
 
 export type RuntimeRequest =
+  | { type: 'SITE_PROFILE_CHANGE'; change: SiteProfileChange }
+  | { type: 'SETTINGS_CONTEXT' }
   | EnhancementClaimRequest
   | EnhancementReleaseRequest
   | NativeFallbackRequest
@@ -128,13 +101,6 @@ function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/**
- * The outcome of parsing an incoming runtime message:
- * - `message`: a well-formed typed message.
- * - `invalid`: a known message type with a malformed payload; `message` is
- *   the exact rejection text the handler answered before the protocol existed.
- * - `unknown`: not a runtime message type at all.
- */
 export type RuntimeRequestParseResult =
   | { kind: 'message'; message: RuntimeRequest }
   | { kind: 'invalid'; type: string; message: string; status?: 'denied' }
@@ -144,16 +110,23 @@ function invalid(type: string, message: string, status?: 'denied'): RuntimeReque
   return { kind: 'invalid', type, message, ...(status ? { status } : {}) };
 }
 
-/**
- * Parse an incoming runtime message. Security-relevant messages validate
- * their full shape here so the handler switch can rely on the typed result;
- * rejection texts match the pre-protocol handler behaviour exactly.
- */
 export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
   if (!isRecord(value)) return { kind: 'unknown' };
   const type = value.type;
 
   switch (type) {
+    case 'SITE_PROFILE_CHANGE': {
+      const change = value.change;
+      if (!isRecord(change)) return invalid(type, 'Invalid website settings.');
+      if (change.kind === 'clear') return { kind: 'message', message: { type, change: { kind: 'clear' } } };
+      if (typeof change.origin !== 'string' || !isHttpOrigin(change.origin)) return invalid(type, 'Invalid website origin.');
+      if (change.kind === 'remove') return { kind: 'message', message: { type, change: { kind: 'remove', origin: change.origin } } };
+      if (change.kind !== 'enable' && change.kind !== 'patch') return invalid(type, 'Invalid website settings action.');
+      const settings = parseSiteSettings(change.settings) ?? {};
+      return { kind: 'message', message: { type, change: { kind: change.kind, origin: change.origin, settings } } };
+    }
+    case 'SETTINGS_CONTEXT':
+      return { kind: 'message', message: { type } };
     case 'ENHANCEMENT_CLAIM': {
       const videoId = asString(value.videoId);
       return videoId !== undefined
@@ -161,8 +134,6 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
         : invalid(type, 'Missing video ID.');
     }
     case 'ENHANCEMENT_RELEASE':
-      // A release without a video ID is answered ok without releasing; the
-      // handler decides, so the payload stays optional here.
       return {
         kind: 'message',
         message: { type, videoId: asString(value.videoId) },
@@ -172,7 +143,6 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
         ? { kind: 'message', message: value }
         : invalid(type, 'The native fallback request was invalid.', 'denied');
     case 'NATIVE_UPDATE_CONFIGURATION': {
-      // Older senders flatten mode/quality onto the message itself.
       const configuration = isRecord(value.configuration)
         ? value.configuration
         : {
@@ -238,7 +208,6 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
   }
 }
 
-// ── FrameMessage: background → content frame ─────────────────────────────
 
 export interface Anime4kForceStopMessage {
   type: 'ANIME4K_FORCE_STOP';
@@ -299,12 +268,6 @@ export interface NativeSessionEventMessage {
   event: NativeEvent;
 }
 
-/**
- * The final result of a fullscreen-triggered player access request. Sent to
- * the top frame so the page can explain what happened to the user. `applied`
- * reports whether the scripts were actually injected into the tab for a
- * granted origin; when false, a reload of the player page is required.
- */
 export interface SiteAccessResultMessage {
   type: 'SITE_ACCESS_RESULT';
   origin: string;
@@ -313,6 +276,7 @@ export interface SiteAccessResultMessage {
 }
 
 export type FrameMessage =
+  | { type: 'ANIME4K_DIAGNOSTICS' }
   | Anime4kForceStopMessage
   | NativeConsentRequestMessage
   | NativePrepareFullscreenMessage
@@ -325,13 +289,6 @@ export type FrameMessage =
   | NativeSessionEventMessage
   | SiteAccessResultMessage;
 
-/**
- * The outcome of parsing a frame message:
- * - `message`: a well-formed typed message.
- * - `invalid`: a known type with a malformed payload; `message` is the exact
- *   rejection text the content handler answered before the protocol existed.
- * - `unknown`: not a frame message type at all.
- */
 export type FrameMessageParseResult =
   | { kind: 'message'; message: FrameMessage }
   | { kind: 'invalid'; type: string; message: string }
@@ -341,16 +298,13 @@ function frameInvalid(type: string, message: string): FrameMessageParseResult {
   return { kind: 'invalid', type, message };
 }
 
-/**
- * Parse a message delivered to a content-script frame. Session preparation
- * messages require their sessionId and nonce; everything else parses on its
- * type name with best-effort field typing.
- */
 export function parseFrameMessage(value: unknown): FrameMessageParseResult {
   if (!isRecord(value)) return { kind: 'unknown' };
   const type = value.type;
 
   switch (type) {
+    case 'ANIME4K_DIAGNOSTICS':
+      return { kind: 'message', message: { type } };
     case 'ANIME4K_FORCE_STOP': {
       const videoId = asString(value.videoId);
       if (videoId === undefined) return frameInvalid(type, 'Force-stop without a video id.');
@@ -400,9 +354,6 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
         },
       };
     case 'NATIVE_POINTER_EVENT': {
-      // Coordinates must be finite and normalized, otherwise NaN would flow
-      // into the input bridge (whose clamp maps NaN to the video origin — a
-      // phantom click) instead of an explicit invalid verdict.
       const payload = parseNativePointerPayload(value);
       return payload
         ? { kind: 'message', message: { type, ...payload } }
@@ -420,8 +371,6 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
       };
     }
     case 'NATIVE_SESSION_EVENT': {
-      // The session-event seam must carry a valid native event: forwarding an
-      // undefined detail would desync the content-side session view.
       if (!isNativeEvent(value.event)) return frameInvalid(type, 'Invalid native session event.');
       return { kind: 'message', message: { type, event: value.event } };
     }
@@ -442,7 +391,6 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
   }
 }
 
-// ── Senders: the wire form of every message exists exactly once ──────────
 
 export {
   enhancementClaimMessage,
@@ -469,24 +417,12 @@ export {
   nativeSessionEventMessage,
 } from './runtime-message-builders';
 
-// ── Response forms ───────────────────────────────────────────────────────
 
-/**
- * The shared `{ ok, message }` envelope every handler response carries. The
- * outcome types below all derive from it; only the field whitelists differ.
- */
 export interface ResponseEnvelope {
   ok: boolean;
   message?: string;
 }
 
-/**
- * How a missing/opaque envelope is interpreted. This is the one deliberate
- * difference between the response seams and is always chosen explicitly:
- * - 'ok': an absent envelope means the handler had nothing to report, which
- *   counts as success (the pre-protocol `as { ok?: boolean }` contract).
- * - 'refuse': an absent envelope proves nothing, so it is a refusal.
- */
 type EnvelopeAbsence = 'ok' | 'refuse';
 
 function readResponseEnvelope(
@@ -508,11 +444,6 @@ function readResponseEnvelope(
 
 export type StatusResponse = ResponseEnvelope;
 
-/**
- * Interpret a handler's response envelope. Handlers that have nothing to
- * report answer `undefined`; only an explicit `{ ok: false }` counts as a
- * refusal, so an absent envelope resolves as success.
- */
 export function parseStatusResponse(value: unknown): StatusResponse {
   return readResponseEnvelope(value, 'ok').envelope;
 }
@@ -521,11 +452,6 @@ export interface SiteAccessIframeResponseValue extends ResponseEnvelope {
   outcome?: 'injected' | 'prompting' | 'suppressed';
 }
 
-/**
- * Interpret the background's reply to a SITE_ACCESS_IFRAME_REQUEST. The
- * outcome is only trusted when the envelope is explicitly ok; an absent
- * envelope is a refusal, unlike parseStatusResponse.
- */
 export function parseSiteAccessIframeResponse(value: unknown): SiteAccessIframeResponseValue {
   const { envelope, record } = readResponseEnvelope(value, 'refuse');
   const outcome = record?.outcome;
@@ -544,7 +470,6 @@ export interface NativeFallbackResponseValue extends ResponseEnvelope {
 
 export function parseNativeFallbackResponse(value: unknown): NativeFallbackResponseValue {
   const { envelope, record } = readResponseEnvelope(value, 'refuse');
-  // Whitelist: an unknown status must not masquerade as a known outcome.
   const status = record?.status;
   return {
     ...envelope,

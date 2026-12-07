@@ -31,9 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 HOST = os.path.join(ROOT, "native/linux-host/build/aniwebscale-ncnn-host")
 FRAME = os.path.join(ROOT, "tests/fixtures/one_piece_clip.mp4")
-BUDGET_MS = 66.7  # 15 fps
+BUDGET_MS = 66.7
 
-# (infer W, H, target W, H, label) — the capped clip geometries the browser sends
 SIZES = [
     (640, 480, 2560, 1920, "cap480-4:3-full4x"),
     (576, 432, 2304, 1728, "cap432-full4x"),
@@ -101,7 +100,6 @@ def bench_mode(mod, env, samples):
 
 
 def frame_rgba(w, h):
-    # Real anime frame from the E2E clip, resized to the inference geometry.
     import subprocess as sp
     png = "/tmp/fp32-evidence-frame.png"
     if not os.path.exists(png):
@@ -162,7 +160,6 @@ def main():
             print(f"  {r['label']:22s} mean {r['meanMs']:6.1f} p95 {r['p95Ms']:6.1f} "
                   f"fps {r['fps']:5.1f} size {'ok' if r['sizeMatchesTarget'] else 'MISMATCH'}")
 
-    # Quality: fp32-gov and fp16 against the full-fp32 reference.
     report["quality"] = []
     for (w, h, tw, th, label) in SIZES:
         ref = quality_case(mod, MODES["fp32-full"], w, h, tw, th)

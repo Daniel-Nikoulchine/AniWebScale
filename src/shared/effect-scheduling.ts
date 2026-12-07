@@ -21,11 +21,6 @@ function effectPipelineKey(effect: EnhancementEffect): string {
   ]);
 }
 
-/**
- * Apply the official Anime4K `//!WHEN OUTPUT / MAIN > 1.2` condition used by
- * every x2 and denoise-x2 model. Non-upscaling restore passes always remain in
- * the selected graph, including in A+A, B+B and C+A.
- */
 export function scheduleEffectsForTarget(
   effects: readonly EnhancementEffect[],
   sourceDimensions: Dimensions,
@@ -49,10 +44,6 @@ export function scheduleEffectsForTarget(
   return { effects: scheduled, finalDimensions: { width, height } };
 }
 
-/**
- * Identity of the GPU pipeline actually needed for a source/target pair.
- * Resizing within one scheduling band does not require shader recompilation.
- */
 export function scheduledEffectPipelineKey(
   effects: readonly EnhancementEffect[],
   sourceDimensions: Dimensions,

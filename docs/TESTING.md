@@ -7,13 +7,21 @@ npm ci
 npm run lint
 npm run typecheck
 npm test
+npm run test:prod
 npm run build:all
 npm run check:bundle-sizes
 npm run test:e2e:install
 npm run test:e2e
 ```
 
-The TS suite checks all 18 preset graphs, physical Auto sizing, legacy-settings migration, backend forcing/fallback, strict native messages, 128-bit nonce validation, storage-change routing, and orphan-session selection. Chrome and Firefox E2E are mandatory. Chrome fails when WebGPU or Fullscreen is unavailable. The build gate rejects lazy JS chunks over 750 KiB.
+Run both unit-test configurations: `npm test` enables the test hooks, while
+`npm run test:prod` checks the production branches with those hooks compiled out.
+CI runs both configurations.
+
+The TS suite checks all 18 preset graphs, physical Auto sizing, legacy-settings migration, backend forcing/fallback, strict native messages, 128-bit nonce validation, storage-change routing, and orphan-session selection. Chrome and Firefox E2E are mandatory in CI. CI runs Chrome with
+`E2E_HEADED=1` and `ANIME4K_REQUIRE_E2E_CAPABILITIES=1`, so unavailable WebGPU
+or Fullscreen support fails the run. Local headless Chrome runs skip the GPU
+presentation cases. The build gate rejects lazy JS chunks over 750 KiB.
 
 ## Shader golden tests
 

@@ -27,10 +27,9 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 import os
-BUDGET_MS = float(os.environ.get("WALL_BUDGET_MS", "66.7"))  # 15 fps
+BUDGET_MS = float(os.environ.get("WALL_BUDGET_MS", "66.7"))
 N = 10
 
-# (infer W,H, target W,H, label): capped 4:3 clip geometries + 16:9 cap-mode
 SIZES = [
     (640, 480, 2560, 1920, "cap480 full4x-target"),
     (576, 432, 2304, 1728, "cap432"),
@@ -41,7 +40,7 @@ SIZES = [
 
 
 def bench(port, token, frame, w, h, tw, th):
-    m.http_upscale(port, token, frame, w, h, tw, th)  # warmup
+    m.http_upscale(port, token, frame, w, h, tw, th)
     times = []
     for _ in range(N):
         t0 = time.perf_counter()

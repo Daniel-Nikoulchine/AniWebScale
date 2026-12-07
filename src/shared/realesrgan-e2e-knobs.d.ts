@@ -1,4 +1,3 @@
-/** Canonical E2E knob registry types (see realesrgan-e2e-knobs.js). */
 export interface E2eKnob {
   env: string;
   query: string;

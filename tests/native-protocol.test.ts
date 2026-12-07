@@ -46,10 +46,6 @@ describe('native messaging protocol', () => {
   });
 
   it('tolerates capability modes from other host generations', () => {
-    // An older host still advertises the removed CNN/ArtCNN/ACNet/ARNet
-    // upscalers. The handshake must accept that: per-request support is
-    // enforced by assertSupportsConfiguration, not by capabilities parsing —
-    // otherwise every extension update would strand installed native hosts.
     expect(isNativeEvent({
       type: 'capabilities',
       protocolVersion: NATIVE_PROTOCOL_VERSION,

@@ -16,7 +16,6 @@ const NATIVE_DOCUMENT_ATTRIBUTE = 'data-anime4k-native-document';
 const NATIVE_KEEP_ATTRIBUTE = 'data-anime4k-native-keep';
 const NATIVE_STYLE_ID = 'anime4k-native-isolation-style';
 
-/** The marked page state of one active native capture session. */
 export interface IsolationState {
   sessionId: string;
   nonce: string;
@@ -35,52 +34,35 @@ interface DirectTitleState {
   originalTitle: string;
 }
 
-/**
- * Owns the native capture isolation: marking the capture surface in the DOM,
- * hiding everything around it, nonce-marking the document title so the native
- * host can find its output window, and restoring the exact original state
- * when a session ends.
- *
- * The module also owns the DOM queries that locate videos and frames across
- * shadow boundaries, so every caller resolves the capture surface through one
- * interface instead of re-walking the tree itself.
- */
 export class NativeIsolationSession {
   private isolation: IsolationState | null = null;
   private directTitle: DirectTitleState | null = null;
   private readonly restoreListeners = new Set<() => void>();
 
-  /** Register a callback that runs after every restore. */
   onRestore(listener: () => void): void {
     this.restoreListeners.add(listener);
   }
 
-  /** The active isolation state, if a session currently owns the page. */
   get active(): IsolationState | null {
     return this.isolation;
   }
 
-  /** The video captured by the active isolation, if any. */
   get activeVideo(): HTMLVideoElement | null {
     return this.isolation?.video ?? null;
   }
 
-  /** The capture root of the active isolation, if any. */
   get activeRoot(): HTMLElement | null {
     return this.isolation?.root ?? null;
   }
 
-  /** The session ID of the active isolation, if any. */
   get isolationSessionId(): string | null {
     return this.isolation?.sessionId ?? null;
   }
 
-  /** The session ID behind a direct-fullscreen title nonce, if any. */
   get directTitleSessionId(): string | null {
     return this.directTitle?.sessionId ?? null;
   }
 
-  // ── Capture-surface queries ────────────────────────────────────────────
 
   findVideosDeep(root: Document | ShadowRoot = document): HTMLVideoElement[] {
     const videos: HTMLVideoElement[] = [];
@@ -105,7 +87,6 @@ export class NativeIsolationSession {
     return visible ? rect : null;
   }
 
-  /** The video with the given ID, or the largest visible video on the page. */
   selectVideo(videoId?: string): HTMLVideoElement | null {
     const videos = this.findVideosDeep();
     if (videoId) {
@@ -126,13 +107,6 @@ export class NativeIsolationSession {
     return selected;
   }
 
-  /**
-   * The element to capture for a video. If this document owns a fullscreen
-   * subtree containing the video, capture the whole subtree so site controls
-   * remain part of the frame. For embedded/cross-origin players, choose the
-   * compact local player surface; their document.fullscreenElement may be
-   * null or unrelated to the video.
-   */
   chooseCaptureRoot(video: HTMLVideoElement): HTMLElement {
     const fullscreenElement = document.fullscreenElement;
     const scope = selectNativeCaptureSurfaceScope({
@@ -143,7 +117,6 @@ export class NativeIsolationSession {
     return choosePlayerSurface(video, fullscreenElement);
   }
 
-  /** The intrinsic capture stage geometry for a video. */
   intrinsicCaptureStage(video: HTMLVideoElement): IntrinsicCaptureStage {
     const rect = video.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -156,7 +129,6 @@ export class NativeIsolationSession {
     });
   }
 
-  // ── Isolation lifecycle ────────────────────────────────────────────────
 
   private ensureIsolationStyle(captureStage?: IntrinsicCaptureStage): void {
     const style = document.getElementById(NATIVE_STYLE_ID) as HTMLStyleElement | null
@@ -274,9 +246,6 @@ export class NativeIsolationSession {
     video?.setAttribute(NATIVE_VIDEO_ATTRIBUTE, sessionId);
     this.isolation.markedHosts.forEach(host => host.setAttribute(NATIVE_KEEP_ATTRIBUTE, sessionId));
 
-    // Document styles cannot cross a shadow boundary. Apply the same temporary
-    // geometry directly for an open-shadow player and restore the exact inline
-    // style when the session ends.
     if (root.getRootNode() instanceof ShadowRoot) {
       const geometry: Record<string, string> = captureStage
         ? {
@@ -334,11 +303,6 @@ export class NativeIsolationSession {
     this.restoreListeners.forEach(listener => listener());
   }
 
-  /**
-   * Re-activate the isolation for a replacement video node. Player frameworks
-   * swap the <video> element mid-session; the capture root and geometry are
-   * recomputed while the original title survives.
-   */
   reattachVideo(videoId: string, video: HTMLVideoElement): void {
     if (!this.isolation
         || videoId !== this.isolation.video?.getAttribute(VIDEO_ID_ATTRIBUTE)) return;
@@ -356,17 +320,12 @@ export class NativeIsolationSession {
     this.setNonceMarker(next);
   }
 
-  // ── Title nonce ────────────────────────────────────────────────────────
 
   private setNonceMarker(state: IsolationState): void {
     const marker = `[AniWebScale:${state.nonce}]`;
     if (!document.title.startsWith(marker)) document.title = `${marker} ${state.originalTitle}`;
   }
 
-  /**
-   * Mark the document title for a direct-fullscreen capture (no isolation).
-   * Returns the original title so the host can restore it later.
-   */
   setDirectNonceTitle(sessionId: string, nonce: string): string {
     if (this.directTitle && this.directTitle.sessionId !== sessionId) this.restoreDirectTitle();
     this.directTitle ??= { sessionId, nonce, originalTitle: document.title };
@@ -387,11 +346,6 @@ export class NativeIsolationSession {
     this.directTitle = null;
   }
 
-  /**
-   * Apply a title nonce for a session. Direct-fullscreen sessions mark the
-   * title alone; other sessions update the active isolation or adopt the
-   * document body as a minimal isolation root.
-   */
   applyNonceTitle(
     sessionId: string,
     nonce: string,

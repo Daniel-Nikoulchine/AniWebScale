@@ -255,7 +255,7 @@ bool array_matches(const json::Value* value, bool (*predicate)(std::string_view)
   });
 }
 
-}  // namespace
+}
 
 ReadResult read_framed_message(HANDLE handle, std::string& payload, std::string& error) {
   payload.clear();
@@ -558,4 +558,4 @@ json::Value make_error(
   return object;
 }
 
-}  // namespace anime4k::protocol
+}

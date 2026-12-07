@@ -1,14 +1,3 @@
-// Single source of truth for the generated anime4k-webgpu / anime4k-model
-// module aliases. Both webpack.config.js and vitest.config.ts import this map,
-// so a bundle rename cannot drift between the production build and the unit
-// test resolver. The keys MUST stay in sync with the `webpackChunkName` magic
-// comments in src/core/pipeline-loader.ts and the generator bundle tables
-// (scripts/prune-anime4k-webgpu.mjs, scripts/generate-model-shards.mjs);
-// scripts/check-alias-parity.mjs enforces that.
-//
-// Keys are the bare specifiers; consumers adapt them:
-//   - webpack needs an exact-match `$` suffix (toWebpackAliases)
-//   - vitest accepts the bare prefix keys as-is
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
@@ -30,7 +19,6 @@ const ANIME4K_MODEL_ALIASES = {
 
 const GENERATED_ALIASES = { ...ANIME4K_ALIASES, ...ANIME4K_MODEL_ALIASES };
 
-/** webpack's enhanced-resolve wants an exact-match `$` on each alias key. */
 function toWebpackAliases(aliases = GENERATED_ALIASES) {
   return Object.fromEntries(Object.entries(aliases).map(([key, value]) => [`${key}$`, value]));
 }

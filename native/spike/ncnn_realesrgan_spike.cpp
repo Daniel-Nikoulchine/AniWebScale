@@ -1,35 +1,3 @@
-/*
- * AniWebScale ncnn-Vulkan spike for Real-ESRGAN realesr-animevideov3 (x4).
- *
- * Phase 1 of the Vulkan-only plan: prove that the official ncnn model artifacts
- * produce a valid 4x result on the target GPU (AMD RX 6750 XT, RADV on Linux /
- * AMDVLK-equivalent on Windows). This executable is a diagnostic, not the
- * production pipeline: it processes a single image end-to-end, logs device,
- * queue, memory, FP16 capability and per-stage timing, and writes the result as
- * PNG for the quality comparison against the ONNX reference (Phase 2).
- *
- * Pre/post processing follows xinntao/Real-ESRGAN-ncnn-vulkan v0.2.0:
- * - RGBA8 input, planar RGB floats scaled to [0,1] (the reference does this in
- *   its preproc compute shader),
- * - the graph handles border padding itself (prepadding=10 reflect semantics
- *   are baked into the official model artifacts; Conv pads are replicated),
- * - GPU post-process shader converts planar fp16/fp32 output to packed RGBA8
- *   with the reference rounding (x * 255 + 0.5, floor, clamp).
- *
- * Memory-lifetime notes, learned the hard way on RADV with ReBAR:
- * - With ReBAR the ncnn blob allocator is mappable, so the download clone
- *   (VkCompute::record_clone VkMat->Mat) allocates the host-side Mat on the
- *   device buffer itself. The output Mat must be read before the blob
- *   allocator is reclaimed, and the reclaim must happen before the GPU mats
- *   go out of scope (mirrors the reference process() ordering).
- * - ncnn::Mat::row(y) on a c>1 Mat indexes channels, not rows. Planar access
- *   must go through data + cstep offsets.
- * - The ncnn::Net and every VkMat/VkCompute touching it must be destroyed
- *   before ncnn::destroy_gpu_instance() tears down the shared device.
- *
- * Storage precision is selected with --fp16. It only packs/stores in half
- * precision (fp32 arithmetic unless --fp16-arith is given for an experiment).
- */
 
 #include <algorithm>
 #include <chrono>
@@ -113,9 +81,6 @@ double milliseconds_since(std::chrono::steady_clock::time_point start)
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
-// Loads the model, runs the frame loop, and returns through output_rgba.
-// Everything ncnn-owned dies when this function returns, before the caller
-// destroys the GPU instance.
 int process_frame_loop(const Options& options, const stbi_uc* pixels, int width, int height,
     std::vector<unsigned char>& output_rgba)
 {
@@ -146,22 +111,16 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
         options.param_path, options.bin_path, options.fp16, options.fp16_arith,
         !options.no_winograd);
 
-    // The net uses device 0 (default); get_gpu_device returns the mutable
-    // pointer the const accessor hides. Single-GPU spike, so this is the same
-    // device the net runs on.
     ncnn::VulkanDevice* device = ncnn::get_gpu_device(0);
 
 #if NCNN_VULKAN
-    // GPU post-process: one dispatch converts the planar output to packed
-    // RGBA8; the host then downloads 4 bytes per pixel and does no per-pixel
-    // work at all. Created once; destroyed at function end (before the net).
     ncnn::Pipeline* postproc = nullptr;
     if (options.fp16 && !options.no_gpu_postproc)
     {
         postproc = new ncnn::Pipeline(device);
         postproc->set_optimal_local_size_xyz(32, 32, 1);
         std::vector<ncnn::vk_specialization_type> specializations(1);
-        specializations[0].i = 0;  // bgr = 0 on non-Windows, like the reference
+        specializations[0].i = 0;
         if (postproc->create(realesrgan_spike_postproc_comp_data,
                 sizeof(realesrgan_spike_postproc_comp_data), specializations) != 0)
         {
@@ -172,8 +131,6 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
     }
 #endif
 
-    // CPU pre-processing: packed RGBA8 -> planar RGB floats in [0,1].
-    // Channel-major layout with cstep floats per channel; planes are disjoint.
     ncnn::Mat input(width, height, 3, 4u, 1);
     {
         const float scale = 1.0f / 255.0f;
@@ -195,9 +152,6 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
         }
     }
 
-    // With fp16 storage the graph consumes half tensors: cast the fp32 CPU
-    // tensor once here (same values the reference preproc shader writes in
-    // its fp16s path) and upload the half Mat every frame.
     ncnn::Mat input_converted;
     const ncnn::Mat* upload_source = &input;
     if (options.fp16)
@@ -220,10 +174,6 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
         const bool measure = frame >= options.warmup_frames;
         const auto frame_start = std::chrono::steady_clock::now();
 
-        // Acquire per frame and reclaim after every GPU object below has been
-        // destroyed (inner scope), mirroring the reference implementation's
-        // process() ordering. Reclaiming while the VkMats still held buffers
-        // crashed depending on storage precision and build type.
         ncnn::VkAllocator* blob_allocator = device->acquire_blob_allocator();
         ncnn::VkAllocator* staging_allocator = device->acquire_staging_allocator();
         if (!blob_allocator || !staging_allocator)
@@ -241,12 +191,10 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
 
         ncnn::VkCompute cmd(device);
 
-        // Upload the fp16 (or fp32) planar input.
         ncnn::VkMat input_gpu;
         input_gpu.create(width, height, 3, upload_source->elemsize, upload_source->elempack, blob_allocator);
         cmd.record_clone(*upload_source, input_gpu, opt);
 
-        // Inference. The official artifacts expose blob names "data"/"output".
         ncnn::VkMat output_gpu;
         {
             ncnn::Extractor extractor = net.create_extractor();
@@ -291,7 +239,6 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
         }
         else
         {
-            // CPU fallback: download planar fp16, cast, convert to RGBA8.
             ncnn::Mat output;
             cmd.record_clone(output_gpu, output, opt);
             cmd.submit_and_wait();
@@ -330,10 +277,6 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
         (void)0;
 #endif
 
-        // The RGBA download may alias the blob allocator's memory (ReBAR); its
-        // data has been copied out above, so reclaiming after the inner scope
-        // is safe. The GPU mats and the command buffer release in their own
-        // destructors at the closing brace above.
         }
 
         device->reclaim_blob_allocator(blob_allocator);
@@ -362,7 +305,7 @@ int process_frame_loop(const Options& options, const stbi_uc* pixels, int width,
     }
 
 #if NCNN_VULKAN
-    delete postproc;  // destructor releases the pipeline; runs before net dies
+    delete postproc;
 #endif
     return 0;
 }
@@ -422,7 +365,7 @@ int run(const Options& options)
     return result;
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv)
 {

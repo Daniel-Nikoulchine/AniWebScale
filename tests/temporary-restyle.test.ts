@@ -5,7 +5,6 @@ import {
   restoreTemporaryStyles,
 } from '../src/shared/temporary-restyle';
 
-/** Minimal CSSStyleDeclaration fake (matches the project's node test env). */
 class FakeStyle {
   private readonly properties = new Map<string, { value: string; priority: string }>();
 
@@ -70,10 +69,8 @@ describe('temporary-restyle', () => {
     const element = makeElement();
     element.style.setProperty('opacity', '0.5');
     const snapshot = applyTemporaryStyles(element, { opacity: '0' });
-    // The page changes the value while the temporary style is active.
     element.style.setProperty('opacity', '0.25', 'important');
     restoreTemporaryStyles(element, snapshot);
-    // Page wins: our temporary value was replaced, so we do not restore.
     expect(element.style.getPropertyValue('opacity')).toBe('0.25');
   });
 

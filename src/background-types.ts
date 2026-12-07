@@ -1,17 +1,9 @@
-/**
- * Type definitions for the background service worker's native-session state.
- *
- * Extracted from background.ts so the session/record shapes can be shared and
- * referenced without pulling in the orchestration logic. Pure types only — no
- * runtime behavior lives here.
- */
 import type {
   NativeConfiguration,
   NativeMetricsEvent,
 } from './native/protocol';
 import { NATIVE_SESSION_VERSION, type NativeCaptureKind } from './shared/session-recovery';
 
-/** A video element prepared for direct-fullscreen native capture. */
 export interface PreparedVideo {
   ok: boolean;
   originalTitle?: string;
@@ -27,7 +19,6 @@ export interface PreparedVideo {
   message?: string;
 }
 
-/** Measurement of the player popup/fullscreen geometry reported by content. */
 export interface PopupMeasurement {
   ok: boolean;
   innerWidth?: number;
@@ -42,7 +33,6 @@ export interface PopupMeasurement {
   videoRect?: { left: number; top: number; width: number; height: number };
 }
 
-/** The persisted record describing an active or in-flight native session. */
 export interface NativeSessionRecord {
   version: typeof NATIVE_SESSION_VERSION;
   captureKind: NativeCaptureKind;
@@ -73,7 +63,6 @@ export interface NativeSessionRecord {
   createdAt: number;
 }
 
-/** The last known native renderer status, mirrored to interested frames. */
 export interface NativeStatusSnapshot {
   active: boolean;
   sessionId?: string;
@@ -83,7 +72,6 @@ export interface NativeStatusSnapshot {
   metrics?: Pick<NativeMetricsEvent, 'fps' | 'frameTimeMs' | 'droppedFrames'>;
 }
 
-/** Identifies the single video currently claimed for enhancement. */
 export interface ActiveEnhancementRecord {
   tabId: number;
   frameId: number;

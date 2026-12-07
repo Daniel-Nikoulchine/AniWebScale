@@ -47,8 +47,6 @@ describe('diffRendererConfig', () => {
   });
 
   it('flags a pipeline rebuild when the pipeline key differs but effects look equal', () => {
-    // The pipeline key is computed from className/params/upscaleFactor, so two
-    // effect lists with the same id but different params produce a rebuild.
     const tweaked: EnhancementEffect[] = [{
       ...source[0],
       params: { strength: 2 },
@@ -86,8 +84,6 @@ describe('diffRendererConfig', () => {
   });
 
   it('computes the key against the source dimensions', () => {
-    // An upscale effect is dropped when the target is not >1.2x the source,
-    // so a smaller source changes the pipeline key even with identical config.
     const conditionalUpscale: EnhancementEffect[] = [{
       id: 'b', name: 'B', className: 'Upscale', alwaysApply: false, upscaleFactor: 2,
     }];
@@ -97,7 +93,6 @@ describe('diffRendererConfig', () => {
       frameGenerationEnabled: false,
     }, { width: 2560, height: 1440 });
 
-    // target/source = 1.0 → the x2 upscale is dropped from the schedule
     expect(diff.nextPipelineEffectKey).toBe('');
   });
 });

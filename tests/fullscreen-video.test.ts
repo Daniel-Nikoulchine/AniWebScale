@@ -134,8 +134,6 @@ describe('fullscreen geometry fallback', () => {
   });
 
   it('falls back to local geometry when the cross-origin top window denies access', () => {
-    // Reading any property of a cross-origin window.top throws; the
-    // geometry fallback must use local metrics instead of rejecting.
     const video = {
       parentNode: null,
       isConnected: true,
@@ -256,7 +254,6 @@ describe('fullscreen geometry fallback', () => {
     topWindow.top = topWindow;
     vi.stubGlobal('window', topWindow);
     vi.stubGlobal('screen', { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040 });
-    // First call: fullscreen is active, the API usage timestamp is recorded.
     const fullscreenEl = { parentNode: null, getRootNode: () => null } as unknown as Element;
     vi.stubGlobal('document', {
       fullscreenElement: fullscreenEl,
@@ -269,9 +266,6 @@ describe('fullscreen geometry fallback', () => {
     try {
       isVideoInFullscreenContext(video);
       expect(isWithinFullscreenExitGrace()).toBe(false);
-      // Second call: fullscreen just exited (null). Geometry would pass, but
-      // players keep the video near-fullscreen size while collapsing, so it
-      // stays blocked for the whole grace window.
       const exitedDocument = {
         fullscreenElement: null,
         webkitFullscreenElement: null,
@@ -280,10 +274,7 @@ describe('fullscreen geometry fallback', () => {
       vi.stubGlobal('document', exitedDocument);
       expect(isVideoInFullscreenContext(video)).toBe(false);
       expect(isWithinFullscreenExitGrace()).toBe(true);
-      // Repeated reconciles inside the window agree instead of the first
-      // caller consuming a one-shot block.
       expect(isVideoInFullscreenContext(video)).toBe(false);
-      // After the grace expires, a later CSS fullscreen may use geometry again.
       vi.useFakeTimers();
       vi.setSystemTime(Date.now() + FULLSCREEN_EXIT_GRACE_MS + 1);
       expect(isVideoInFullscreenContext(video)).toBe(true);
@@ -356,17 +347,12 @@ describe('videoFillsOwnViewport (embedded hoster players)', () => {
   });
 
   it('exempts the overlay-hidden video once Anime4K is applied (no start/stop loop)', () => {
-    // OverlayManager sets inline opacity: 0 on the source video while the
-    // output canvas renders. With the applied marker the fullscreen signal
-    // must survive that hidden state, or the first rendered frame flips the
-    // signal off and the reconcile starts/stops in a loop.
     installHosterFrameViewport({ display: 'block', visibility: 'visible', opacity: '0' });
     const applied = {
       ...frameVideo({ left: 0, top: 0, width: 870, height: 490 }),
       getAttribute: (name: string) => (name === ANIME4K_APPLIED_ATTR ? 'true' : null),
     };
     expect(videoFillsOwnViewport(applied as unknown as HTMLVideoElement)).toBe(true);
-    // Without the marker the opacity veto still applies.
     expect(videoFillsOwnViewport(frameVideo({ left: 0, top: 0, width: 870, height: 490 }))).toBe(false);
   });
 });

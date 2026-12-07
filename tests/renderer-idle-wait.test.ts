@@ -22,10 +22,15 @@ describe('renderer idle waits', () => {
     const renderer = idleRenderer();
     renderer.frameProcessing = true;
 
-    const waiting = renderer.waitForFrameIdle();
+    vi.useFakeTimers();
+    let completed = false;
+    const waiting = renderer.waitForFrameIdle().then(() => { completed = true; });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(completed).toBe(false);
     renderer.frameProcessing = false;
-
-    await expect(waiting).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+    expect(completed).toBe(true);
   });
 
   it('times out via fake timers while the predicate stays true', async () => {
@@ -33,13 +38,19 @@ describe('renderer idle waits', () => {
     const renderer = idleRenderer();
     renderer.rebuilding = true;
 
-    const waiting = renderer.waitForCondition(() => renderer.rebuilding, 100);
-    await vi.advanceTimersByTimeAsync(1_000);
-
-    await expect(waiting).resolves.toBeUndefined();
+    let completed = false;
+    const waiting = renderer.waitForCondition(() => renderer.rebuilding, 100)
+      .then(() => { completed = true; });
+    await vi.advanceTimersByTimeAsync(99);
+    expect(completed).toBe(false);
+    await vi.advanceTimersByTimeAsync(2);
+    await waiting;
+    expect(completed).toBe(true);
+    expect(renderer.rebuilding).toBe(true);
   });
 
   it('applyConfiguration waits out a frame-path rebuild instead of building concurrently', async () => {
+    vi.useFakeTimers();
     const renderer = idleRenderer();
     Object.assign(renderer, {
       destroyed: false,
@@ -51,7 +62,6 @@ describe('renderer idle waits', () => {
       canvas: { width: 0, height: 0 },
       device: { queue: { onSubmittedWorkDone: async () => undefined } },
       frameGeneration: { flush: vi.fn(), createResources: vi.fn() },
-      // A source-resize rebuild is in flight outside the state-update chain.
       rebuilding: true,
     });
     renderer.buildPipelines = vi.fn(async () => undefined);
@@ -65,10 +75,13 @@ describe('renderer idle waits', () => {
       targetDimensions: { width: 2, height: 2 },
       frameGenerationEnabled: false,
     });
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
     expect(renderer.buildPipelines).not.toHaveBeenCalled();
     renderer.rebuilding = false;
+    await vi.advanceTimersByTimeAsync(1);
     await updating;
     expect(renderer.buildPipelines).toHaveBeenCalledOnce();
+    expect(renderer.effects).toEqual([{ className: 'X' }]);
+    expect(renderer.canvas).toEqual({ width: 2, height: 2 });
   });
 });

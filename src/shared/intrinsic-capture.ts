@@ -7,22 +7,16 @@ export interface IntrinsicCaptureStageInput {
 }
 
 export interface IntrinsicCaptureStage {
-  /** Capture-source geometry in CSS pixels. */
   left: number;
   top: number;
   width: number;
   height: number;
-  /** Exact physical source and output extents used by the native renderer. */
   sourceWidth: number;
   sourceHeight: number;
   targetWidth: number;
   targetHeight: number;
 }
 
-/**
- * Stage protected playback at its decoded resolution instead of allowing the
- * browser to upscale it before Windows Graphics Capture sees the frame.
- */
 export function calculateIntrinsicCaptureStage(
   input: IntrinsicCaptureStageInput,
 ): IntrinsicCaptureStage {

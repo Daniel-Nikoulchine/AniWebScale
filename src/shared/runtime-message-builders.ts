@@ -136,8 +136,6 @@ export function nativeRestoreTitleMessage(payload: {
 }
 
 export function nativePointerEventMessage(payload: NativePointerPayload): NativePointerEventMessage {
-  // `type` after the spread: a host-side NativePointerRequest carries its own
-  // `type: 'pointer'`, which must not overwrite the frame message type.
   return { ...payload, type: 'NATIVE_POINTER_EVENT' };
 }
 

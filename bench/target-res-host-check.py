@@ -28,7 +28,6 @@ def run(div):
         out, ow, oh = m.http_upscale(port, token, frame, 640, 360, 640, 360)
         dt = time.time() - t0
         assert (ow, oh) == (640, 360), (ow, oh)
-        # ohne target: weiter voll 4x (Vertrag)
         out2, ow2, oh2 = m.http_upscale(port, token, frame, 640, 360, 0, 0)
         assert (ow2, oh2) == (2560, 1440), (ow2, oh2)
         print(f"div={div}: target 640x360 in {dt:.2f}s OK, no-target 2560x1440 OK")

@@ -274,7 +274,7 @@ void test_pointer_geometry() {
       "a clipped player crop smaller than the minimum is rejected");
 }
 
-}  // namespace
+}
 
 int main() {
   test_json();

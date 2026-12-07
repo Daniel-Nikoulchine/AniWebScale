@@ -15,9 +15,6 @@ export interface VideoCaptureRegionInput {
   devicePixelRatio: number;
 }
 
-/** Converts a visible CSS-pixel video rectangle into physical client pixels
- * for the native capture. Tiny regions are omitted so capture safely falls
- * back to the complete browser client area. */
 export function calculateVideoCaptureRegion(input: VideoCaptureRegionInput): VideoCaptureRegion | undefined {
   const dpr = Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0
     ? input.devicePixelRatio

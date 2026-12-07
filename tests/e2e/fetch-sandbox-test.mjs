@@ -1,20 +1,10 @@
 #!/usr/bin/env node
-/**
- * Isolated Firefox content-script fetch test: does a plain fetch() to a
- * loopback HTTP endpoint work from a real Firefox (Zen) content script?
- *
- * Serves a page, injects a minimal extension whose content script POSTs a
- * 4-byte body to the same server, and reports the outcome through the
- * page title + console. Run via tests/e2e-sandbox.mjs --type firefox.
- */
 import { createServer } from 'node:http';
 import { cmd as webExt } from 'web-ext';
 import path from 'node:path';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 
-// Ephemeral loopback port (avoids Firefox's blocked-port list and stale
-// listeners from a previous run).
 let ORIGIN = '';
 
 const server = createServer((request, response) => {
@@ -46,7 +36,6 @@ const { port: PORT } = server.address();
 ORIGIN = `http://127.0.0.1:${PORT}`;
 console.log(`fetch test server at ${ORIGIN}`);
 
-// Minimal extension: content script POSTs to /echo, logs result, sets title.
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'fetchtest-'));
 mkdirSync(tmp, { recursive: true });
 writeFileSync(path.join(tmp, 'manifest.json'), JSON.stringify({
@@ -75,6 +64,10 @@ try {
     body,
   });
   const buf = await r.arrayBuffer();
+  const echoed = new Uint8Array(buf);
+  if (!r.ok || echoed.length !== body.length || !echoed.every((value, index) => value === body[index])) {
+    throw new Error('echo response differs from request');
+  }
   document.title = 'FETCHTEST-RESULT ok ' + r.status + ' len=' + buf.byteLength;
 } catch (e) {
   let m = 'unknown';
@@ -99,8 +92,6 @@ const runner = await webExt.run({
   verbose: false,
 });
 
-// Poll the tab title beacon instead of sleeping a fixed 12s: return as soon
-// as the content script reports, bounded by a hard timeout.
 const deadline = Date.now() + 45_000;
 let titles = [];
 try {
@@ -108,8 +99,6 @@ try {
     const desktopRunner = runner.extensionRunners?.find(c => c.getName?.() === 'Firefox Desktop');
     const remote = desktopRunner?.remoteFirefox;
     if (remote) {
-      // The content script sets document.title as the beacon. Read all tabs'
-      // titles through the remote debugging client's tab list.
       const root = await remote.client.request({ to: 'root', type: 'listTabs' }).catch(error => ({ error: error.message }));
       const tabList = root?.tabs ?? [];
       titles = [];
@@ -125,8 +114,12 @@ try {
   }
   console.log('[fetchtest] TITLES:', JSON.stringify(titles));
   runner.extensionRunners?.find(c => c.getName?.() === 'Firefox Desktop')?.remoteFirefox?.disconnect?.();
-  await runner.exit().catch(() => {});
 } finally {
+  await runner.exit().catch(() => {});
   server.close();
+  rmSync(tmp, { recursive: true, force: true });
 }
-console.log('done — RESULT ok:true = loopback fetch works; ok:false shows the error');
+if (!titles.includes('FETCHTEST-RESULT ok 200 len=1228800')) {
+  throw new Error('Firefox loopback fetch failed or timed out: ' + JSON.stringify(titles));
+}
+console.log('PASS: Firefox content-script fetch echoed all 1228800 bytes.');

@@ -1,11 +1,5 @@
-/**
- * Content-script entry point. The video manager owns WebGPU overlays; this
- * file wires the runtime message dispatch to the native capture modules:
- * NativeIsolationSession owns the page marking, NativeInputBridge owns the
- * gesture forwarding.
- */
 import { initializeOnPage, reapplySettings } from './core/video-manager';
-import { getAllManagedVideos, getEnhancer } from './core/video-population';
+import { getAllManagedVideos, getManagedEnhancers, getEnhancer } from './core/video-population';
 import { NativeIsolationSession } from './core/native-isolation';
 import { NativeInputBridge, showNotice } from './core/native-input-bridge';
 import { installIframeSiteAccessProbe } from './core/iframe-site-access';
@@ -24,34 +18,14 @@ const contentGlobal = globalThis as typeof globalThis & { [CONTENT_INSTANCE_KEY]
 const isolation = new NativeIsolationSession();
 const inputBridge = new NativeInputBridge(isolation);
 
-/**
- * Forward content-script-world console lines to the page world as
- * `anime4k-e2e-log` CustomEvents. E2E runners assert on extension logs, but
- * the page shim only sees the page world. Installed FIRST, before anything
- * logs (the build stamp must be visible to the runner).
- */
-// Ring buffer of recent content-script log lines; E2E runners pull it via
-// the bridge 'get-logs' command (CustomEvents do NOT cross worlds on
-// Firefox, so push-based forwarding silently fails there). Sized so a full
-// verbose run (build stamp first, verdict last) survives until the pull:
-// at 200 the stamp was evicted before GET_LOGS on long runs.
 const E2E_LOG_BUFFER: string[] = [];
 const E2E_LOG_BUFFER_CAP = 2000;
 
-/**
- * Compartment-safe single-arg formatting for the E2E log ring: Firefox
- * content scripts can hold cross-compartment rejections where even
- * `instanceof` or String() throws ("Permission denied to access property
- * constructor", "non-unwrappable wrapper"). A throwing formatter used to
- * lose exactly the failure lines E2E needs, so every read is guarded.
- * Readable values keep their exact text (machine-parsed delimiters like
- * the onFramePath parens must survive); only unreadable values degrade.
- */
 function safeLogArg(value: unknown): string {
   try {
     const message = (value as { message?: unknown })?.message;
     if (typeof message === 'string' && message.length > 0) return message;
-  } catch { /* cross-compartment: fall through to String() */ }
+  } catch { void 0; }
   try {
     return String(value);
   } catch {
@@ -79,14 +53,11 @@ function installLogForwarder(): void {
         writable: true,
         configurable: true,
       });
-    } catch { /* console level not overridable in this browser */ }
+    } catch { void 0; }
   }
 }
 
 function installLocalE2ETestBridge(): void {
-  // Accept the bridge on any 127.0.0.1 loopback origin: the Firefox E2E
-  // fixture server uses 4173, the RealESRGAN clip runner uses 4188. Loopback
-  // only, and the page must still carry a token query param.
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
   const token = new URLSearchParams(location.search).get('token');
   if (!token) return;
@@ -97,12 +68,8 @@ function installLocalE2ETestBridge(): void {
     void (async () => {
       if (data.action === E2E_BRIDGE_ACTIONS.CONFIGURE) {
         if (data.forceNoAdapter === true && navigator.gpu) {
-          // Stash the original so a later case can restore the real adapter:
-          // a permanent null would pollute every subsequent case in this page.
           const gpu = navigator.gpu as unknown as Record<string, unknown>;
           if (gpu.__aniwebscale_origRequestAdapter === undefined) {
-            // .bind() keeps the adapter as `this`: a bare method reference
-            // would later run with undefined `this` when restored.
             gpu.__aniwebscale_origRequestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
           }
           Object.defineProperty(navigator.gpu, 'requestAdapter', {
@@ -127,8 +94,6 @@ function installLocalE2ETestBridge(): void {
         return;
       }
       if (data.action === E2E_BRIDGE_ACTIONS.CONFIGURE_REALESRGAN) {
-        // E2E knobs ride the registry table (env -> query -> bridge ->
-        // storage): new knobs arrive as one table row, never as new code.
         const storagePatch = {
           extensionEnabled: true, mode: 'REALESRGAN', quality: 'M', output: 'auto',
           backend: 'webgpu', statsEnabled: true, autoFullscreenEnabled: true,
@@ -146,17 +111,12 @@ function installLocalE2ETestBridge(): void {
         return { logs: E2E_LOG_BUFFER.slice() };
       }
       if (data.action === E2E_BRIDGE_ACTIONS.FORCE_OVERLOAD) {
-        // Hebel-C E2E proof: inject one synthetic overload sample into the
-        // live enhancer so the run can verify the cap step without real
-        // GPU overload. Returns the effective cap afterwards.
         const videos = getAllManagedVideos();
         const enhancer = videos.length > 0 ? getEnhancer(videos[0]!) : undefined;
         if (!enhancer) throw new Error('no live enhancer for force-overload');
         return { effectiveCap: enhancer.e2eInjectOverloadStats() };
       }
       if (data.action === E2E_BRIDGE_ACTIONS.GET_STATS) {
-        // E1 timing gate: sample the live RealESRGAN stats window so the
-        // runner can compare inference medians across runs (ORT vs engine).
         const videos = getAllManagedVideos();
         const enhancer = videos.length > 0 ? getEnhancer(videos[0]!) : undefined;
         if (!enhancer) throw new Error('no live enhancer for get-stats');
@@ -180,6 +140,8 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
   const message = parsed.message;
 
   switch (message.type) {
+    case 'ANIME4K_DIAGNOSTICS':
+      return { videos: getManagedEnhancers().map(enhancer => enhancer.getDiagnostics()) };
     case 'ANIME4K_FORCE_STOP': {
       const video = isolation.findVideosDeep().find(candidate => candidate.dataset.anime4kVideoId === message.videoId);
       const enhancer = video ? getEnhancer(video) : undefined;
@@ -195,8 +157,6 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
 
     case 'NATIVE_PREPARE_FULLSCREEN': {
       const video = isolation.selectVideo(message.videoId);
-      // In strict WebGPU mode the page must still be able to use the native
-      // session seam, but prepare is only meaningful for native capture.
       if (!video || !isVideoInFullscreenContext(video)) {
         return { ok: false, message: 'The selected video is not in player fullscreen.' };
       }
@@ -298,7 +258,6 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
   }
 }
 
-/** The display host of an origin, or the origin itself when it is malformed. */
 function displayHost(origin: string): string {
   try {
     return new URL(origin).hostname;
@@ -311,11 +270,6 @@ if (!contentGlobal[CONTENT_INSTANCE_KEY]) {
   contentGlobal[CONTENT_INSTANCE_KEY] = true;
 
   let settingsApplyTimer: ReturnType<typeof setTimeout> | null = null;
-  /**
-   * Coalesce storage.onChanged bursts into a single settings re-apply. A save
-   * writes several keys and fires once per key; without this the renderer
-   * would rebuild once per key.
-   */
   function scheduleSettingsApply(): void {
     if (settingsApplyTimer !== null) return;
     settingsApplyTimer = setTimeout(() => {
@@ -339,19 +293,12 @@ if (!contentGlobal[CONTENT_INSTANCE_KEY]) {
       setVerboseLogging(changes.verboseLogging.newValue === true);
     }
     if (!shouldApplySettingsChange(changes, areaName)) return;
-    // A single settings save writes several keys; storage.onChanged fires once
-    // per key. Coalesce the burst into one re-apply so the renderer is not
-    // rebuilt once per key.
     scheduleSettingsApply();
   });
 
   void initDebugLogging();
   if (__ANIME4K_E2E__) installLogForwarder();
   if (__ANIME4K_E2E__) installLocalE2ETestBridge();
-  // Build stamp: proves which bundle the browser actually loaded. Bump the
-  // git/package version whenever diagnosing "is the new build live? doubts."
-  // Logged AFTER installLogForwarder so the stamp lands in the E2E log ring;
-  // before the reorder it never reached the clip runner's assertions.
   console.info('[AniWebScale] content build 1.0.14 (realesrgan freeDimensionOverrides, fp16 disabled)');
   void initializeOnPage();
   installIframeSiteAccessProbe();
@@ -362,9 +309,6 @@ if (!contentGlobal[CONTENT_INSTANCE_KEY]) {
     }
   });
 
-  // pagehide also fires when the page is frozen for the back/forward cache.
-  // Keep this listener installed (no `once`) so a later real unload still
-  // stops a session rebuilt in the meantime.
   window.addEventListener('pagehide', () => {
     const isolationSessionId = isolation.isolationSessionId;
     if (isolationSessionId) {
@@ -376,9 +320,6 @@ if (!contentGlobal[CONTENT_INSTANCE_KEY]) {
     }
   });
 
-  // Restore messages delivered while the document was frozen cannot reach it.
-  // Clear the local isolation state so a page restored from the back/forward
-  // cache is usable again instead of staying black with a nonce title.
   window.addEventListener('pageshow', event => {
     if (!(event as PageTransitionEvent).persisted) return;
     const isolationSessionId = isolation.isolationSessionId;

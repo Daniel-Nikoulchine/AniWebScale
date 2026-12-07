@@ -1,14 +1,17 @@
 import '../common-vars.css';
 import '../form-controls.css';
 import './popup.css';
-import { getSettings } from '../../utils/settings';
+import { getSiteProfile, getSiteSettings } from '../../utils/site-settings';
+import { parseHttpOrigin } from '../../shared/native-session-messages';
+import { subscribeRenderSettings } from '../../utils/settings-change';
+import { applySiteProfileToggle } from '../../utils/apply-settings';
 import {
   describeSiteAccess,
   getPlayerFrameOrigins,
   grantSiteAccess,
   revokeSiteAccess,
 } from '../../site-access';
-import { renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
+import { syncQuickProfile, renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { themeManager } from '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
@@ -46,17 +49,14 @@ async function initPopup(): Promise<void> {
   const siteAccessSummary = document.getElementById('site-access-summary') as HTMLElement;
   const siteAccessButton = document.getElementById('site-access') as HTMLButtonElement;
   const nativeWarning = document.getElementById('native-warning') as HTMLElement;
+  const rememberSite = renderToggle(document.getElementById('site-profile-toggle') as HTMLElement, {
+    id: 'remember-site-profile', titleKey: 'rememberSiteProfile',
+    titleFallback: 'Remember settings for this website', compact: true,
+  });
+  const scopeSummary = document.getElementById('site-profile-scope') as HTMLElement;
+  let editingOrigin: string | null = null;
 
-  // Site access is approved per origin: the popup offers the active tab's
-  // site only, never a blanket grant. The one exception is a broad grant
-  // carried over from the blanket-permissions era, which the user must be
-  // able to see and revoke as a whole. All grant/revoke sequencing lives in
-  // the site-access service; this file only renders and invokes it.
-  //
-  // playerPatterns are collected here (before the click) so that
-  // grantSiteAccess can call permissions.request synchronously inside the
-  // click handler. Firefox rejects permissions.request if any await runs
-  // between the user gesture and the call.
+
   let activeSite: { tabId: number; url: string; access: 'own' | 'broad' | 'none'; playerPatterns: string[] } | null = null;
 
   const refreshSiteAccess = async (): Promise<void> => {
@@ -72,8 +72,6 @@ async function initPopup(): Promise<void> {
       return;
     }
 
-    // Pre-collect cross-origin player frame patterns so the grant click can
-    // call permissions.request without an intervening await.
     const playerPatterns = status.access === 'none'
       ? await getPlayerFrameOrigins(tab.id)
       : [];
@@ -140,16 +138,9 @@ async function initPopup(): Promise<void> {
   });
 
   version.textContent = chrome.runtime.getManifest().version;
-  const settings = await getSettings();
-  extensionEnabled.checked = settings.extensionEnabled;
-  mode.value = settings.mode;
-  quality.value = settings.quality;
-  backend.value = settings.backend;
-  if (realesrganCap) realesrganCap.value = String(settings.realesrganCapHeight);
-  statistics.checked = settings.statsEnabled;
-  frameGeneration.checked = settings.frameGenerationEnabled;
-
-  const updateModeUi = () => refreshModeUi({
+  const updateModeUi = () => {
+    syncQuickProfile(controls);
+    refreshModeUi({
     mode,
     quality,
     backend,
@@ -157,26 +148,42 @@ async function initPopup(): Promise<void> {
     frameGeneration,
     description: modeDescription,
     nativeWarning,
-  });
+    });
+  };
 
   mode.addEventListener('change', updateModeUi);
   quality.addEventListener('change', updateModeUi);
   frameGeneration.addEventListener('change', updateModeUi);
   backend.addEventListener('change', updateModeUi);
-  updateModeUi();
 
-  // Live sync with other surfaces (options page, other popups): without this
-  // a change made elsewhere leaves this popup showing stale controls.
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local') return;
-    if (syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration })) updateModeUi();
-    if (typeof changes.extensionEnabled?.newValue === 'boolean'
-      && extensionEnabled.checked !== changes.extensionEnabled.newValue) {
-      extensionEnabled.checked = changes.extensionEnabled.newValue;
-    }
+  let refreshRevision = 0;
+  async function refreshPopupSettings(): Promise<void> {
+    const revision = ++refreshRevision;
+    const origin = parseHttpOrigin(activeSite?.url);
+    const [profile, settings] = await Promise.all([
+      origin ? getSiteProfile(origin) : Promise.resolve(null),
+      getSiteSettings(origin),
+    ]);
+    if (revision !== refreshRevision) return;
+    editingOrigin = profile ? origin : null;
+    rememberSite.checked = !!editingOrigin;
+    rememberSite.disabled = !origin;
+    scopeSummary.textContent = !origin
+      ? message('siteProfileUnavailable', 'Website profiles are available on http(s) pages.')
+      : editingOrigin
+        ? message('siteProfileLocal', 'Changes apply only to {site}.', { site: new URL(origin).host })
+        : message('siteProfileGlobal', 'Using global defaults. Changes apply to all websites.');
+    const changes = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, { newValue: value }]));
+    syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { extensionEnabled });
+    updateModeUi();
+  }
+
+  subscribeRenderSettings(() => {
+    void refreshPopupSettings().catch(error => console.warn('[AniWebScale] Could not refresh settings.', error));
   });
 
-  // ── Autosave ─────────────────────────────────────────────────────────────
+  await refreshPopupSettings();
+
 
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   const showStatus = (text: string): void => {
@@ -184,18 +191,16 @@ async function initPopup(): Promise<void> {
     clearTimeout(statusTimer);
     statusTimer = setTimeout(() => { status.textContent = ''; }, 3000);
   };
-  // The extension toggle reports its own status ("Extension enabled/disabled.")
-  // instead of the generic settings message. Recorded on change so a render
-  // control change still shows the generic message.
   let pendingToggleStatus: string | undefined;
   extensionEnabled.addEventListener('change', () => {
     pendingToggleStatus = extensionEnabled.checked
       ? message('extensionEnabledStatus', 'Extension enabled.')
       : message('extensionDisabledStatus', 'Extension disabled.');
   });
-  createSettingsController({
+  const settingsController = createSettingsController({
     controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
     additionalControls: [extensionEnabled],
+    getSiteOrigin: () => editingOrigin,
     collectSettings: () => ({
       ...collectRenderSettings({ mode, quality, backend, realesrganCap, statistics, frameGeneration }),
       extensionEnabled: extensionEnabled.checked,
@@ -214,13 +219,36 @@ async function initPopup(): Promise<void> {
     },
   });
 
+  rememberSite.addEventListener('change', async () => {
+    const origin = parseHttpOrigin(activeSite?.url);
+    if (!origin) return;
+    const enable = rememberSite.checked;
+    rememberSite.disabled = true;
+    const fields = document.getElementById('enhancement-controls') as HTMLElement;
+    fields.inert = true;
+    try {
+      const saved = await settingsController.saveNow();
+      if (saved === 'failed') { await refreshPopupSettings(); return; }
+      const result = await applySiteProfileToggle(origin, enable, collectRenderSettings({ mode, quality, backend, realesrganCap, statistics, frameGeneration }));
+      await refreshPopupSettings();
+      showStatus(result === 'failed'
+        ? message('settingsSaveFailed', 'Could not save settings.')
+        : result === 'applied'
+          ? message('settingsSaved', 'Settings saved.')
+          : message('settingsSavedNotApplied', 'Settings saved, but could not be applied.'));
+    } catch {
+      await refreshPopupSettings().catch(() => undefined);
+      showStatus(message('settingsSaveFailed', 'Could not save settings.'));
+    } finally {
+      fields.inert = false;
+      rememberSite.disabled = !parseHttpOrigin(activeSite?.url);
+    }
+  });
+
   openOptions.addEventListener('click', () => chrome.runtime.openOptionsPage());
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  // An unguarded rejection here (extension context invalidated after an
-  // update while the popup is open) would kill the initializer silently and
-  // leave a blank, dead page.
   initPopup().catch(error => {
     console.error('[Anime4K] popup init failed:', error);
     const status = document.getElementById('status');

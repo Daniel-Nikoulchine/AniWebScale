@@ -17,8 +17,6 @@ namespace anime4k::capture {
   return active && is_current_generation(dispatched_generation, current_generation);
 }
 
-// The caller must hold the lifecycle lock that protects the output target until
-// PostMessage returns. This helper validates the snapshot acquired by that lease.
 [[nodiscard]] constexpr bool should_dispatch_capture_window_message(
     bool active,
     std::uint64_t callback_generation,
@@ -35,4 +33,4 @@ namespace anime4k::capture {
   return active && is_current_generation(message_generation, current_generation);
 }
 
-}  // namespace anime4k::capture
+}

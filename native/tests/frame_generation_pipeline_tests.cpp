@@ -100,7 +100,7 @@ std::uint32_t render_factor(
   return pixel;
 }
 
-}  // namespace
+}
 
 int main() {
   D3D_FEATURE_LEVEL selected{};

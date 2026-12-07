@@ -1,13 +1,3 @@
-/**
- * Canonical names of the lazy renderer chunks emitted into each dist dir's
- * `chunks` subdirectory.
- *
- * NOTE: the source of truth for these names is the `webpackChunkName` magic
- * comment on every dynamic `import()` in `src/core/pipeline-loader.ts` (that
- * file is owned elsewhere). This module only mirrors them for the bundle-size
- * gate; when a loader chunk is added or renamed, update this list and the
- * quality gate in the same change.
- */
 export const REQUIRED_LAZY_CHUNKS = [
   'anime4k-common.js',
   'anime4k-quality-m.js',

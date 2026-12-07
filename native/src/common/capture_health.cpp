@@ -6,8 +6,6 @@ namespace anime4k::capture {
 
 bool is_effectively_black(std::uint32_t black_pixels, std::uint32_t total_pixels) noexcept {
   if (total_pixels == 0 || black_pixels > total_pixels) return false;
-  // Allow sparse browser chrome, subtitles, compression noise, or a cursor in
-  // the probe while still detecting a protected all-black video surface.
   return static_cast<std::uint64_t>(black_pixels) * 100ULL >= static_cast<std::uint64_t>(total_pixels) * 95ULL;
 }
 
@@ -93,4 +91,4 @@ void HealthDetector::reset() noexcept {
   frozen_media_since_seconds_ = 0.0;
 }
 
-}  // namespace anime4k::capture
+}

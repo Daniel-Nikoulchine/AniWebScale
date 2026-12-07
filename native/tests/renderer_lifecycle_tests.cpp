@@ -59,7 +59,7 @@ void test_capture_window_dispatch_generation() {
       "an untagged frame or resize message is never accepted");
 }
 
-}  // namespace
+}
 
 int main() {
   test_device_status();

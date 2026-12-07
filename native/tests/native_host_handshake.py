@@ -66,7 +66,7 @@ def main() -> int:
     def receive() -> None:
         try:
             result.append(read_message(process.stdout))
-        except BaseException as exception:  # propagate from worker after timeout handling
+        except BaseException as exception:
             failure.append(exception)
 
     reader = threading.Thread(target=receive, daemon=True)

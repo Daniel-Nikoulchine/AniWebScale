@@ -1,20 +1,11 @@
 import { parseStatusResponse, siteAccessSyncMessage } from './shared/runtime-messages';
 import { parseHttpOrigin } from './shared/native-session-messages';
 import { SiteAccessRegistration } from './site-access-registration';
-export { SiteAccessRegistration } from './site-access-registration';
 
 function isHttpMatchPattern(pattern: string): boolean {
   return /^https?:\/\/[^/]+\/\*$/.test(pattern);
 }
 
-/**
- * Reduce a URL to the origin pattern used for site-access grants. Origin
- * validation goes through the shared `parseHttpOrigin` parser; the pattern is
- * then always portless: Firefox rejects port numbers in match patterns
- * (MDN: match patterns, "Port numbers"), which would make every permissions
- * call for ported origins throw, while Chrome reads a portless host as
- * matching any port.
- */
 export function sitePatternForUrl(input: string | undefined): string | null {
   const origin = parseHttpOrigin(input);
   if (!origin) return null;
@@ -22,17 +13,10 @@ export function sitePatternForUrl(input: string | undefined): string | null {
   return `${url.protocol}//${url.hostname}/*`;
 }
 
-/** Broad wildcard grants whose host is a bare `*`, covering every site. */
 export function isBroadSitePattern(pattern: string): boolean {
   return /^https?:\/\/\*\/\*$/.test(pattern);
 }
 
-/**
- * Every granted http(s) origin pattern, broad wildcards and per-site origins
- * alike. Broad grants carried over from the blanket-permissions era stay
- * functional: silently stripping them would leave the extension inert on
- * every site the user never explicitly re-approved.
- */
 export async function getGrantedSitePatterns(): Promise<string[]> {
   const granted = await chrome.permissions.getAll();
   return [...new Set((granted.origins ?? []).filter(isHttpMatchPattern))].sort();
@@ -48,28 +32,20 @@ export async function removeSiteAccessPatterns(patterns: string[]): Promise<bool
   return origins.length > 0 ? chrome.permissions.remove({ origins }) : false;
 }
 
-// ── The operations: one home per user-visible verb ───────────────────────
 
 export type SiteAccessClassification = 'own' | 'broad' | 'none';
 
 export interface SiteAccessStatus {
   access: SiteAccessClassification;
-  /** The broad wildcard grants covering every site, when access is 'broad'. */
   covering: string[];
 }
 
-/**
- * Classify how a URL may be enhanced today: an own per-origin grant, a
- * wildcard grant carried over from the blanket-permissions era, or nothing.
- * Returns null for URLs site access cannot apply to at all.
- */
 export async function describeSiteAccess(input: string | undefined): Promise<SiteAccessStatus | null> {
   const pattern = sitePatternForUrl(input);
   if (!pattern) return null;
   const granted = await getGrantedSitePatterns();
-  const covering = granted.filter(isBroadSitePattern);
-  // `pattern` comes from sitePatternForUrl and can never itself be broad, so
-  // only a covering wildcard grant classifies as 'broad'.
+  const protocol = new URL(pattern).protocol;
+  const covering = granted.filter(grant => isBroadSitePattern(grant) && grant.startsWith(`${protocol}//`));
   return {
     access: covering.length > 0 ? 'broad'
       : granted.includes(pattern) ? 'own' : 'none',
@@ -77,11 +53,6 @@ export async function describeSiteAccess(input: string | undefined): Promise<Sit
   };
 }
 
-/**
- * Ask the background to mirror granted origins into the persistent content
- * script registration. The background's siteAccessChain serializes these
- * requests; callers never register on their own.
- */
 async function synchronizeSiteAccess(): Promise<void> {
   const response = await chrome.runtime.sendMessage(siteAccessSyncMessage());
   const status = parseStatusResponse(response);
@@ -90,12 +61,6 @@ async function synchronizeSiteAccess(): Promise<void> {
 
 export type SiteAccessGrantOutcome = 'injected' | 'reload-required' | 'denied';
 
-/**
- * Enumerate the frames in a tab and return the site-access patterns of every
- * cross-origin http(s) frame. These are player-host origins that should be
- * auto-granted alongside the main site so the user does not need to approve
- * each hoster origin separately.
- */
 export async function getPlayerFrameOrigins(tabId: number): Promise<string[]> {
   try {
     const frames = await chrome.webNavigation.getAllFrames({ tabId });
@@ -115,33 +80,14 @@ export async function getPlayerFrameOrigins(tabId: number): Promise<string[]> {
           const pattern = sitePatternForUrl(frame.url);
           if (pattern) patterns.add(pattern);
         }
-      } catch {
-        // Invalid URL in this frame; skip.
-      }
+      } catch { void 0; }
     }
     return [...patterns];
   } catch {
-    // Frame enumeration unavailable (tab closed, missing permission, etc.).
     return [];
   }
 }
 
-/**
- * Grant access for a tab's origin (must run inside a user gesture) and make
- * it effective on the current navigation. After granting the main origin,
- * also auto-grants every cross-origin player frame in the tab so the user
- * does not need to approve each hoster separately.
- *
- * All origins are collected into one `chrome.permissions.request` call so
- * the browser shows a single combined prompt. The user's click on "Allow
- * this site" implies consent for the player iframes it embeds.
- *
- * IMPORTANT: `playerPatterns` must be collected BEFORE the user gesture
- * (e.g. during popup open). Calling `getPlayerFrameOrigins` inside this
- * function would introduce an `await` before `permissions.request`, which
- * causes Firefox to reject the request with "may only be called from a
- * user input handler".
- */
 export async function grantSiteAccess(
   tab: { id?: number; url?: string },
   playerPatterns?: string[],
@@ -151,9 +97,6 @@ export async function grantSiteAccess(
   const mainPattern = sitePatternForUrl(tab.url);
   if (!mainPattern) return 'denied';
 
-  // Collect all origins into one request: the main site plus any cross-origin
-  // player frames visible in the tab. Use pre-collected patterns when provided
-  // to avoid an await before permissions.request (Firefox gesture requirement).
   const allPatterns = [mainPattern];
   const collected = playerPatterns ?? await getPlayerFrameOrigins(tab.id);
   for (const pattern of collected) {
@@ -167,10 +110,6 @@ export async function grantSiteAccess(
   return await injectSiteScripts(tab.id) ? 'injected' : 'reload-required';
 }
 
-/**
- * Revoke a URL's access: its own per-origin grant, or — when the origin is
- * only covered by wildcard grants — those wildcard grants as a whole.
- */
 export async function revokeSiteAccess(input: string | undefined): Promise<boolean> {
   const status = await describeSiteAccess(input);
   if (!status || status.access === 'none') return false;
@@ -182,36 +121,18 @@ export async function revokeSiteAccess(input: string | undefined): Promise<boole
   return true;
 }
 
-/** Revoke explicit origin patterns and re-sync the registration. */
 export async function revokeSiteAccessPatterns(patterns: string[]): Promise<boolean> {
   const changed = await removeSiteAccessPatterns(patterns);
   if (changed) await synchronizeSiteAccess();
   return changed;
 }
 
-/**
- * Owns browser-side script registration and immediate injection. Site Access
- * callers provide origins and tab IDs; the Chrome scripting details stay at
- * this seam.
- */
 const siteAccessRegistration = new SiteAccessRegistration(getGrantedSitePatterns);
 
 export function synchronizeRegisteredContentScripts(): Promise<void> {
   return siteAccessRegistration.synchronize();
 }
 
-/**
- * Immediately inject the site scripts into a tab. One frame the extension
- * may not script (a cross-origin iframe without its own grant, such as an
- * ad or analytics frame) rejects the whole all-frames call on both engines,
- * so the call falls back to per-frame injection: every http(s) frame is
- * attempted individually and unscriptable ones are skipped. Streaming sites
- * nearly always have a few unscriptable frames, and without this fallback
- * the player frame would silently never receive the scripts even though its
- * own origin is granted. The persistent registration covers every future
- * navigation either way. Returns whether at least one frame was scripted.
- */
 export function injectSiteScripts(tabId: number): Promise<boolean> {
   return siteAccessRegistration.inject(tabId);
 }
-

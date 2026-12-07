@@ -1,8 +1,3 @@
-/**
- * NativeSessionStore.loadPersistedSession: identity fields are load-bearing
- * (host stop carries the sessionId, recovery nonce-matches tab titles), so
- * a partial/corrupt record must not load with undefined ids.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NativeSessionStore } from '../src/background/session-store';
 import { NATIVE_SESSION_VERSION } from '../src/shared/session-recovery';

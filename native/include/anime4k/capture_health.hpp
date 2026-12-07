@@ -45,4 +45,4 @@ class HealthDetector {
   double frozen_media_since_seconds_{};
 };
 
-}  // namespace anime4k::capture
+}

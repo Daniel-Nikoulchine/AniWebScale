@@ -6,8 +6,9 @@ export interface EnhancementSelects {
   mode: HTMLSelectElement;
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
-  /** Only present when renderEnhancementSelects ran with the cap select. */
   realesrganCap?: HTMLSelectElement;
+  profile: HTMLSelectElement;
+  advanced: HTMLDetailsElement;
 }
 
 export interface ToggleSpec {
@@ -33,23 +34,40 @@ const BACKEND_OPTIONS: readonly SelectOption[] = [
   { value: 'native', key: 'backendNative', fallback: 'Native Windows renderer (hardware acceleration off)' },
 ];
 
-// RealESRGAN-Cap-Presets, gemessene Leiter vom 2.9. (Cap-Leiter im Report).
-// 360 ist die Auto-Cap-Notfallstufe (REALESRGAN_CAP_LADDER): als Option drin,
-// damit ein gespeicherter 360-Wert (E2E/manuelle Edits validieren ihn) kein
-// leeres Select erzeugt — Init- und Live-Sync-Pfad stimmen dann überein.
 const REALESRGAN_CAP_OPTIONS: readonly SelectOption[] = [
-  { value: '480', key: 'realesrganCap480', fallback: '480p · Max detail (~16 fps)' },
-  { value: '432', key: 'realesrganCap432', fallback: '432p · Balanced (~21 fps)' },
-  { value: '405', key: 'realesrganCap405', fallback: '405p · Max speed (~26 fps)' },
-  { value: '360', key: 'realesrganCap360', fallback: '360p · Emergency (~30 fps)' },
+  { value: '480', key: 'realesrganCap480', fallback: '480p · Maximum detail' },
+  { value: '432', key: 'realesrganCap432', fallback: '432p · Balanced' },
+  { value: '405', key: 'realesrganCap405', fallback: '405p · Faster' },
+  { value: '360', key: 'realesrganCap360', fallback: '360p · Lowest load' },
 ];
+
+const QUICK_PROFILES = {
+  standard: { mode: 'A', quality: 'M' },
+  soft: { mode: 'B', quality: 'M' },
+  denoise: { mode: 'C', quality: 'M' },
+} as const;
+
+const PROFILE_OPTIONS: readonly SelectOption[] = [
+  { value: 'standard', key: 'profileStandard', fallback: 'Standard' },
+  { value: 'soft', key: 'profileSoft', fallback: 'Soft contours' },
+  { value: 'denoise', key: 'profileDenoise', fallback: 'Denoise' },
+  { value: 'custom', key: 'profileCustom', fallback: 'Custom / advanced' },
+];
+
+export function syncQuickProfile(controls: Pick<EnhancementSelects, 'mode' | 'quality' | 'profile' | 'advanced'>): void {
+  const match = Object.entries(QUICK_PROFILES).find(([, preset]) => (
+    preset.mode === controls.mode.value && preset.quality === controls.quality.value
+  ));
+  controls.profile.value = match?.[0] ?? 'custom';
+  if (!match) controls.advanced.open = true;
+}
 
 function createSelectField(
   labelKey: string,
   labelFallback: string,
   id: string,
   options: readonly SelectOption[],
-): HTMLLabelElement {
+): { label: HTMLLabelElement; select: HTMLSelectElement } {
   const label = document.createElement('label');
   const title = document.createElement('span');
   title.dataset.i18n = labelKey;
@@ -67,7 +85,7 @@ function createSelectField(
   }
 
   label.append(title, select);
-  return label;
+  return { label, select };
 }
 
 function updateSelectLabels(select: HTMLSelectElement): void {
@@ -79,6 +97,7 @@ function updateSelectLabels(select: HTMLSelectElement): void {
 }
 
 export function refreshEnhancementControlLabels(controls: EnhancementSelects): void {
+  updateSelectLabels(controls.profile);
   updateSelectLabels(controls.quality);
   updateSelectLabels(controls.backend);
   if (controls.realesrganCap) updateSelectLabels(controls.realesrganCap);
@@ -92,6 +111,18 @@ export function renderEnhancementSelects(
 ): EnhancementSelects {
   root.replaceChildren();
 
+  const { label: profileLabel, select: profile } = createSelectField('quickProfile', 'Profile', 'quick-profile', PROFILE_OPTIONS);
+  profileLabel.className = 'quick-profile-field';
+  const advanced = document.createElement('details');
+  advanced.className = 'enhancement-advanced';
+  const summary = document.createElement('summary');
+  summary.dataset.i18n = 'advancedControls';
+  summary.textContent = message('advancedControls', 'Advanced');
+  const advancedFields = document.createElement('div');
+  advancedFields.className = 'enhancement-advanced-grid';
+  advanced.append(summary, advancedFields);
+  root.append(profileLabel, advanced);
+
   const modeLabel = document.createElement('label');
   modeLabel.className = 'mode-select-field';
   const modeTitle = document.createElement('span');
@@ -103,19 +134,27 @@ export function renderEnhancementSelects(
   modeLabel.append(modeTitle, mode);
   populateModeSelect(mode, requestedMode);
 
-  const qualityLabel = createSelectField('quality', 'Quality', 'quality', QUALITY_OPTIONS);
-  const backendLabel = createSelectField('backend', 'Backend', 'backend', BACKEND_OPTIONS);
-  const quality = qualityLabel.querySelector('select') as HTMLSelectElement;
-  const backend = backendLabel.querySelector('select') as HTMLSelectElement;
+  const { label: qualityLabel, select: quality } = createSelectField('quality', 'Quality', 'quality', QUALITY_OPTIONS);
+  const { label: backendLabel, select: backend } = createSelectField('backend', 'Backend', 'backend', BACKEND_OPTIONS);
 
-  root.append(modeLabel, qualityLabel, backendLabel);
-  if (options.includeRealEsrganCap === false) return { mode, quality, backend };
-  const capLabel = createSelectField(
+  advancedFields.append(modeLabel, qualityLabel, backendLabel);
+  const controls: EnhancementSelects = { mode, quality, backend, profile, advanced };
+  const sync = () => syncQuickProfile(controls);
+  mode.addEventListener('change', sync);
+  quality.addEventListener('change', sync);
+  profile.addEventListener('change', () => {
+    const preset = Object.entries(QUICK_PROFILES).find(([key]) => key === profile.value)?.[1];
+    if (!preset) { advanced.open = true; return; }
+    mode.value = preset.mode;
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  sync();
+  if (options.includeRealEsrganCap === false) return controls;
+  const { label: capLabel, select: realesrganCap } = createSelectField(
     'realesrganCap', 'Real-ESRGAN detail', 'realesrgan-cap', REALESRGAN_CAP_OPTIONS,
   );
-  const realesrganCap = capLabel.querySelector('select') as HTMLSelectElement;
-  root.append(capLabel);
-  return { mode, quality, backend, realesrganCap };
+  advancedFields.append(capLabel);
+  return { ...controls, realesrganCap };
 }
 
 export function renderToggle(root: HTMLElement, spec: ToggleSpec): HTMLInputElement {

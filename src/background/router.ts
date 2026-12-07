@@ -3,12 +3,13 @@ import { parseRuntimeRequest } from '../shared/runtime-messages';
 import type { NativeFallbackRequest } from '../shared/native-fallback-request';
 import type { FrameAccessReply } from './iframe-site-access';
 import type { RealEsrganHttpEndpoint } from './realesrgan-http-info';
+import { parseHttpOrigin } from '../shared/native-session-messages';
+import type { SiteProfileChange } from '../shared/site-profile';
 import type {
   NativeSessionControlMessage,
   NativeSessionIdentity,
 } from '../shared/native-session-messages';
 
-/** The enhancement claim and durable record operations used by the router. */
 export interface BackgroundEnhancementOperations {
   claim(videoId: string, sender: chrome.runtime.MessageSender): Promise<unknown>;
   release(videoId: string, sender: chrome.runtime.MessageSender): Promise<void>;
@@ -16,7 +17,6 @@ export interface BackgroundEnhancementOperations {
   clearActive(): Promise<void>;
 }
 
-/** The native-session operations used by the router. */
 export interface BackgroundNativeOperations {
   startFallback(request: NativeFallbackRequest, sender: chrome.runtime.MessageSender): Promise<unknown>;
   activeSession(): NativeSessionIdentity | null;
@@ -27,26 +27,19 @@ export interface BackgroundNativeOperations {
   updateConfiguration(configuration: NativeConfiguration): Promise<void>;
   stopSession(reason: string, notify: boolean, restoreTab?: boolean, sessionId?: string): Promise<void>;
   sendPlaybackState(sessionId: string, playbackActive: boolean, mediaTime: number): Promise<void>;
-  /** The persisted configuration, or null when the stored value is not a valid one. */
   readConfiguration(): Promise<NativeConfiguration | null>;
 }
 
-/** Browser and user-facing operations kept outside request policy. */
 export interface BackgroundPlatformOperations {
   serialized<T>(task: () => Promise<T>): Promise<T>;
   isExtensionEnabled(): Promise<boolean>;
   updateSiteAccess(): Promise<void>;
   requestFrameSiteAccess(origin: string, sender: chrome.runtime.MessageSender): Promise<FrameAccessReply>;
   resetConsent(origin?: string): Promise<void>;
-  /** Loopback HTTP endpoint (port/token) of the ncnn native host, or a failure. */
   realEsrganHttpInfo(): Promise<RealEsrganHttpEndpoint>;
+  changeSiteProfile(change: SiteProfileChange, sender: chrome.runtime.MessageSender): Promise<unknown>;
 }
 
-/**
- * The router now depends on three cohesive adapters rather than mirroring
- * every implementation method. Request policy stays here; enhancement,
- * Native-Session, and platform details remain behind their own seams.
- */
 export interface BackgroundRouterDependencies {
   enhancement: BackgroundEnhancementOperations;
   native: BackgroundNativeOperations;
@@ -68,6 +61,10 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
     const message = parsed.message;
 
     switch (message.type) {
+      case 'SITE_PROFILE_CHANGE':
+        return deps.platform.changeSiteProfile(message.change, sender);
+      case 'SETTINGS_CONTEXT':
+        return { origin: parseHttpOrigin(sender.tab?.url) };
       case 'ENHANCEMENT_CLAIM':
         return deps.enhancement.claim(message.videoId, sender);
 
@@ -84,8 +81,6 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
         return deps.native.startFallback(message, sender);
 
       case 'NATIVE_UPDATE_CONFIGURATION': {
-        // Match NATIVE_FALLBACK_REQUEST: a disabled extension must not reach
-        // the native host even when a session is still mirrored.
         if (!await deps.platform.isExtensionEnabled()) {
           return { ok: false, message: 'AniWebScale is disabled.' };
         }
@@ -113,8 +108,6 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
         });
 
       case 'NATIVE_PLAYBACK_STATE':
-        // Re-validate inside the serialized section: a session swap between
-        // the check and the forward would otherwise target the replacement.
         return deps.platform.serialized(async () => {
           const session = deps.native.activeSession();
           if (!session || !deps.native.isPlaybackStateAuthorized(message, sender)) {
@@ -129,10 +122,6 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
         return { ok: true };
 
       case 'SETTINGS_UPDATED': {
-        // Content scripts watch storage.onChanged and re-apply their own
-        // renderers; this handler only (a) stops the active native session
-        // when the extension was disabled and (b) pushes the configuration
-        // to an orphaned native host that would otherwise keep the old one.
         const extensionEnabled = await deps.platform.isExtensionEnabled();
         const current = await deps.enhancement.loadActive();
         if (!extensionEnabled) {
@@ -141,10 +130,11 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
           return { ok: true };
         }
         if (current && deps.native.hasActiveSession()) {
-          const configuration = await deps.native.readConfiguration();
-          if (configuration) {
-            await deps.platform.serialized(() => deps.native.updateConfiguration(configuration));
-          }
+          await deps.platform.serialized(async () => {
+            if (!deps.native.hasActiveSession()) return;
+            const configuration = await deps.native.readConfiguration();
+            if (configuration) await deps.native.updateConfiguration(configuration);
+          });
         }
         return { ok: true };
       }

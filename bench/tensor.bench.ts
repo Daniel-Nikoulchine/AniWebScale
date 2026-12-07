@@ -21,7 +21,6 @@ function makePlanar(w: number, h: number): Float32Array {
   return p;
 }
 
-// Prebuilt fixtures (shared across iterations — callees allocate new outputs)
 const rgba640 = makeRgba(640, 360);
 const planar640 = makePlanar(640, 360);
 const rgba720 = makeRgba(1280, 720);
@@ -29,7 +28,6 @@ const planar720 = makePlanar(1280, 720);
 const rgba1080 = makeRgba(1920, 1080);
 const planar1080 = makePlanar(1920, 1080);
 
-// Small fixture for tile extract: 1280x720 source, extract 512x512 tile
 const largePlanar720 = makePlanar(1280, 720);
 
 describe('rgbaToPlanarRgb', () => {
@@ -39,7 +37,6 @@ describe('rgbaToPlanarRgb', () => {
   bench('1280x720', () => {
     rgbaToPlanarRgb(rgba720, 1280, 720);
   });
-  // 1920x1080 is heavy (~2M pixels => 6M floats). Keep one sample for regression.
   bench('1920x1080', () => {
     rgbaToPlanarRgb(rgba1080, 1920, 1080);
   });
@@ -58,7 +55,6 @@ describe('rgbPlanarToRgba', () => {
 });
 
 describe('rgbPlanarToPaddedRgba (fused pad)', () => {
-  // Tight row (no pad) should be identity to rgbPlanarToRgba
   bench('640x360 tight (bytesPerRow = w*4)', () => {
     rgbPlanarToPaddedRgba(planar640, 640, 360, 640 * 4);
   });

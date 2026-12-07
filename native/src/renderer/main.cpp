@@ -338,7 +338,7 @@ class RendererApplication {
   anime4k::renderer::CaptureRenderer capture_;
 };
 
-}  // namespace
+}
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);

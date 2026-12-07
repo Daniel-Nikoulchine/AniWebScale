@@ -1,11 +1,3 @@
-/**
- * Native-host error-code drift guard: the Linux host emits these codes on the
- * framed JSON replies (and in HTTP error text), and the TS client treats them
- * as an opaque taxonomy. The C++ literals live in
- * native/include/anime4k/native_error_codes.hpp; the TS mirror is
- * NATIVE_HOST_ERROR_CODES. Parse the header and assert the two sets match so a
- * renamed/added code cannot silently diverge on one side only.
- */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -17,7 +9,6 @@ function headerCodes(): string[] {
     join(dirname(fileURLToPath(import.meta.url)), '../native/include/anime4k/native_error_codes.hpp'),
     'utf8',
   );
-  // Every code is declared as an inline constexpr char array literal.
   const matches = [...header.matchAll(/inline constexpr char\s+\w+\[\]\s*=\s*"([a-z0-9_]+)"/g)].map(match => match[1]!);
   return [...new Set(matches)].sort();
 }

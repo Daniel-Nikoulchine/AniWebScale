@@ -8,9 +8,6 @@ import type { NativeMessagingClient } from '../src/native/client';
 import type { NativeSessionTransport, NativeEventHandler } from '../src/background/native-session-transport';
 import { createAsyncSerializer } from '../src/shared/async-serializer';
 
-// ---------------------------------------------------------------------------
-// Chrome fake (storage.local is used by the session store)
-// ---------------------------------------------------------------------------
 
 function installChromeStorageMock() {
   const store = new Map<string, unknown>();
@@ -58,9 +55,6 @@ beforeEach(() => {
   installChromeStorageMock();
 });
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 function config(overrides: Partial<NativeConfiguration> = {}): NativeConfiguration {
   return { mode: 'A', quality: 'M', frameGenerationEnabled: false, ...overrides };
@@ -109,9 +103,6 @@ function pointerEvent(sessionId: string): NativeEvent {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Machine factory
-// ---------------------------------------------------------------------------
 
 type SendToFrame = <T = unknown>(tabId: number, frameId: number, message: unknown) => Promise<T>;
 
@@ -215,7 +206,6 @@ describe('NativeSession state machine', () => {
       });
       await machine.store.persistSession(sessionRecord());
 
-      // A stale client object that is not the bridge's current client.
       const staleClient = {} as unknown as Parameters<typeof machine.routeNativeEvent>[1];
       await machine.routeNativeEvent(pointerEvent('session-1'), staleClient);
       expect(sent).toHaveLength(0);
@@ -225,7 +215,6 @@ describe('NativeSession state machine', () => {
       const sent: unknown[] = [];
       const fakeClient = {} as unknown as NativeMessagingClient;
       const machine = createMachine({
-        // Use the transport injection instead of patching bridge.currentClient.
         createTransport: () => ({
           connect: async () => fakeClient,
           disconnect: () => undefined,
@@ -240,11 +229,9 @@ describe('NativeSession state machine', () => {
       });
       await machine.store.persistSession(sessionRecord({ frameId: 2 }));
 
-      // Wrong session: dropped.
       await machine.routeNativeEvent(pointerEvent('session-other'), fakeClient);
       expect(sent).toHaveLength(0);
 
-      // Correct session: forwarded to source frame + top frame.
       await machine.routeNativeEvent(pointerEvent('session-1'), fakeClient);
       expect(sent.length).toBe(2);
       expect(sent[0]).toMatchObject({ type: 'NATIVE_POINTER_EVENT', event: 'move', x: 0.5, y: 0.5 });
@@ -305,9 +292,12 @@ describe('NativeSession state machine', () => {
 
   describe('injected transport', () => {
     it('starts a fallback through the injected transport connect', async () => {
+      const request = vi.fn(async (message: { sessionId?: string }) => ({
+        type: 'status', sessionId: message.sessionId, state: 'capturing',
+      }));
       const connect = vi.fn(async () => ({
         connected: true,
-        request: async () => ({ type: 'status', sessionId: 'session-1', state: 'capturing' }),
+        request,
         post: () => undefined,
         disconnect: () => undefined,
       } as unknown as NativeMessagingClient));
@@ -345,16 +335,28 @@ describe('NativeSession state machine', () => {
           return undefined as never;
         },
       });
+      vi.spyOn(machine.bridge, 'assertSupportsConfiguration').mockImplementation(() => {});
       chrome.tabs.get = async () => ({ windowId: 10, url: 'https://example.com/watch/1' } as chrome.tabs.Tab);
       await machine.store.persistActiveEnhancement({ tabId: 1, frameId: 0, videoId: 'video-1' });
 
-      await machine.startNativeFallback({
+      const result = await machine.startNativeFallback({
         type: 'NATIVE_FALLBACK_REQUEST',
         videoId: 'video-1',
         configuration: config(),
         videoRect: { x: 0, y: 0, width: 640, height: 360, devicePixelRatio: 1 },
       }, sender());
 
+      const active = machine.store.activeSession;
+      expect(result).toEqual({ ok: true, status: 'started', sessionId: active?.sessionId });
+      expect(active).toMatchObject({
+        phase: 'active', videoId: 'video-1', tabId: 1,
+        captureWidth: 1920, captureHeight: 1080, targetWidth: 1920, targetHeight: 1080,
+      });
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'start', sessionId: active?.sessionId,
+        mode: 'A', quality: 'M', frameGenerationEnabled: false,
+        targetWidth: 1920, targetHeight: 1080,
+      }), 15_000);
       expect(createTransport).toHaveBeenCalledTimes(1);
       expect(connect).toHaveBeenCalled();
     });
@@ -389,7 +391,6 @@ describe('NativeSession state machine', () => {
         playbackActive: true,
         mediaTime: 12.5,
       });
-      // No `playback-` prefix: the reply is identified by the tracked request id.
       expect(String(posted[0]!.requestId).startsWith('playback-')).toBe(false);
     });
   });
@@ -422,8 +423,6 @@ describe('NativeSession state machine', () => {
         events.push('second-start');
       });
 
-      // The first op is running and blocked on its gate. The second op must
-      // not start until the first finishes.
       await new Promise<void>(resolve => setTimeout(resolve, 10));
       expect(events).toEqual(['first-start']);
       releaseFirst();

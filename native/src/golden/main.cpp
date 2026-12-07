@@ -117,7 +117,7 @@ bool write_texture(
   return true;
 }
 
-}  // namespace
+}
 
 int wmain(int count, wchar_t** values) {
   const auto options = parse_options(count, values);

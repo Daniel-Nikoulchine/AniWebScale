@@ -179,11 +179,13 @@ describe('parseFrameMessage', () => {
 describe('frame message builders round-trip through parseFrameMessage', () => {
   it('builds an ANIME4K_FORCE_STOP message', () => {
     const built = anime4kForceStopMessage('v1');
+    expect(built).toEqual({ type: 'ANIME4K_FORCE_STOP', videoId: 'v1' });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
   it('builds a NATIVE_PREPARE_FULLSCREEN message', () => {
     const built = nativePrepareFullscreenMessage({ sessionId: 's1', nonce: 'n1', videoId: 'v1' });
+    expect(built).toEqual({ type: 'NATIVE_PREPARE_FULLSCREEN', sessionId: 's1', nonce: 'n1', videoId: 'v1' });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
@@ -195,6 +197,7 @@ describe('frame message builders round-trip through parseFrameMessage', () => {
 
   it('builds a NATIVE_SET_TITLE_NONCE message', () => {
     const built = nativeSetTitleNonceMessage({ sessionId: 's1', nonce: 'n1', captureKind: 'direct-fullscreen' });
+    expect(built).toEqual({ type: 'NATIVE_SET_TITLE_NONCE', sessionId: 's1', nonce: 'n1', captureKind: 'direct-fullscreen' });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
@@ -206,6 +209,7 @@ describe('frame message builders round-trip through parseFrameMessage', () => {
 
   it('builds a NATIVE_RESTORE_TITLE message', () => {
     const built = nativeRestoreTitleMessage({ sessionId: 's1', nonce: 'n1', originalTitle: 'Title' });
+    expect(built).toEqual({ type: 'NATIVE_RESTORE_TITLE', sessionId: 's1', nonce: 'n1', originalTitle: 'Title' });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
@@ -217,16 +221,19 @@ describe('frame message builders round-trip through parseFrameMessage', () => {
       state: 'capturing' as const,
     };
     const built = nativeSessionEventMessage(event);
+    expect(built).toEqual({ type: 'NATIVE_SESSION_EVENT', event: { type: 'status', protocolVersion: 3, sessionId: 's1', state: 'capturing' } });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
   it('builds a NATIVE_POINTER_EVENT message', () => {
     const built = nativePointerEventMessage({ event: 'down', x: 0.25, y: 0.75, button: 0, buttons: 1 });
+    expect(built).toEqual({ type: 'NATIVE_POINTER_EVENT', event: 'down', x: 0.25, y: 0.75, button: 0, buttons: 1 });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
   it('builds a NATIVE_MEDIA_COMMAND_EVENT message', () => {
     const built = nativeMediaCommandEventMessage('seekBy', 10);
+    expect(built).toEqual({ type: 'NATIVE_MEDIA_COMMAND_EVENT', command: 'seekBy', value: 10 });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
     expect(parseFrameMessage(nativeMediaCommandEventMessage('playPause')))
       .toEqual({ kind: 'message', message: { type: 'NATIVE_MEDIA_COMMAND_EVENT', command: 'playPause', value: undefined } });
@@ -249,6 +256,21 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
       siteAccessIframeRequestMessage('https://voe.sx'),
       realEsrganHttpInfoMessage(),
     ];
+    const expectedMessages = [
+      { type: 'ENHANCEMENT_CLAIM', videoId: 'v1' },
+      { type: 'ENHANCEMENT_RELEASE', videoId: 'v1' },
+      { type: 'ENHANCEMENT_RELEASE' },
+      { type: 'NATIVE_STOP', sessionId: 's1', videoId: 'v1' },
+      { type: 'NATIVE_UPDATE_CONFIGURATION', configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false } },
+      { type: 'NATIVE_PLAYBACK_STATE', sessionId: 's1', videoId: 'v1', playbackActive: true, mediaTime: 1.5 },
+      { type: 'NATIVE_RESET_CONSENT', origin: 'https://a.example' },
+      { type: 'NATIVE_RESET_CONSENT' },
+      { type: 'SETTINGS_UPDATED' },
+      { type: 'SITE_ACCESS_SYNC' },
+      { type: 'SITE_ACCESS_IFRAME_REQUEST', origin: 'https://voe.sx' },
+      { type: 'REALESRGAN_HTTP_INFO' },
+    ];
+    expect(requests).toEqual(expectedMessages);
     for (const request of requests) {
       const parsed = parseRuntimeRequest(request);
       expect(parsed.kind).toBe('message');
@@ -262,6 +284,11 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
       configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
       videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
+    expect(request).toEqual({
+      type: 'NATIVE_FALLBACK_REQUEST', videoId: 'v1',
+      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
+    });
     const parsed = parseRuntimeRequest(request);
     expect(parsed.kind).toBe('message');
     if (parsed.kind === 'message') expect(parsed.message).toEqual(request);
@@ -269,6 +296,7 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
 
   it('round-trips a site-access-result frame builder', () => {
     const built = siteAccessResultMessage({ origin: 'https://voe.sx', outcome: 'granted', applied: true });
+    expect(built).toEqual({ type: 'SITE_ACCESS_RESULT', origin: 'https://voe.sx', outcome: 'granted', applied: true });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 });

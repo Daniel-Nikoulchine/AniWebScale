@@ -10,7 +10,6 @@ import {
   isNativePointerEventPayload,
   isNativePointerEventType,
   clampNativePointerCoords,
-  type NativePointerEventType,
   type NativePointerPayload,
 } from '../shared/native-pointer';
 
@@ -20,15 +19,8 @@ export {
   isNativePointerEventType,
   clampNativePointerCoords,
 };
-export type { NativePointerEventType, NativePointerPayload };
+export type { NativePointerPayload };
 
-/**
- * Wire protocol shared with the Windows Native Messaging host.
- *
- * Keep this surface deliberately small: the host locates the browser window by
- * a short-lived nonce in its title and never accepts arbitrary window handles,
- * executable paths, or URLs from the extension.
- */
 export const NATIVE_HOST_NAME = 'io.github.anime4k_browser.native';
 export const NATIVE_PROTOCOL_VERSION = 3 as const;
 
@@ -136,16 +128,11 @@ export interface NativeCapabilitiesEvent {
   requestId: string;
   windowsCapture: boolean;
   d3d11: boolean;
-  /**
-   * Advertised host modes. Deliberately NOT narrowed to NativeEnhancementMode:
-   * an older or newer host may advertise modes this extension no longer (or
-   * not yet) knows — e.g. the removed CNN/ArtCNN/ACNet/ARNet upscalers. The
-   * handshake must survive that; per-request support is enforced separately
-   * by assertSupportsConfiguration() before anything is started.
-   */
   modes: string[];
   qualities: NativeQuality[];
   frameGeneration: boolean;
+  realesrganVulkan?: boolean;
+  realesrganHttp?: boolean;
 }
 
 export interface NativeStatusEvent {
@@ -184,7 +171,6 @@ interface NativeStoppedEvent {
   reason: string;
 }
 
-/** The native renderer may forward input using the same strict wire shape. */
 export type NativeEvent =
   | NativeReadyEvent
   | NativeCapabilitiesEvent
@@ -244,7 +230,9 @@ export function isNativeEvent(value: unknown): value is NativeEvent {
         && event.modes.every(mode => typeof mode === 'string')
         && Array.isArray(event.qualities)
         && event.qualities.every(isNativeQuality)
-        && typeof event.frameGeneration === 'boolean';
+        && typeof event.frameGeneration === 'boolean'
+        && (event.realesrganVulkan === undefined || typeof event.realesrganVulkan === 'boolean')
+        && (event.realesrganHttp === undefined || typeof event.realesrganHttp === 'boolean');
     case 'status':
       return hasRequestId && hasSessionId
         && typeof event.state === 'string'
@@ -269,8 +257,6 @@ export function isNativeEvent(value: unknown): value is NativeEvent {
         && isNativeMediaCommandName(event.command)
         && (event.value === undefined || (typeof event.value === 'number' && Number.isFinite(event.value)));
     case 'pointer':
-      // Delegate the payload gate to the canonical pointer validator so both
-      // wire directions share one definition of a valid pointer.
       return hasSessionId && typeof event.requestId === 'string'
         && isNativePointerEventPayload(event);
     default:

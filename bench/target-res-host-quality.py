@@ -24,8 +24,8 @@ spec.loader.exec_module(m)
 
 CLIP = os.path.join(_HERE, "..", "tests", "fixtures", "one_piece_clip.mp4")
 STAMPS = ["5", "25", "45"]
-W, H = 640, 480  # Clip-Nativ
-TW, TH = 640, 480  # 1x Presentation
+W, H = 640, 480
+TW, TH = 640, 480
 DIVS = [(1, "voll"), (2, "div2"), (4, "div4")]
 GATE_DB = 30.0
 

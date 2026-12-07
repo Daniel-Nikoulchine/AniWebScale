@@ -80,7 +80,6 @@ function Read-NativePayloadManifest {
         throw "Unsupported native payload manifest version: $($manifest.version)"
     }
     $entries = @($manifest.files)
-    # An empty payload is valid (no loose files to verify or copy).
     foreach ($entry in $entries) {
         if ([string]::IsNullOrWhiteSpace([string] $entry.destination)) {
             throw 'A native payload manifest entry is missing its destination.'
@@ -142,8 +141,6 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 
 if ($PSCmdlet.ShouldProcess($installRoot, 'Install AniWebScale native host')) {
     New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
-    # Write ownership first so any later copy/registry failure remains safely
-    # repairable by rerunning this installer or the uninstaller.
     [IO.File]::WriteAllText($marker, $hostName, $utf8)
     Copy-Item -LiteralPath (Join-Path $binaryRoot 'Anime4K.NativeHost.exe') -Destination $installRoot -Force
     Copy-Item -LiteralPath (Join-Path $binaryRoot 'Anime4K.Renderer.exe') -Destination $installRoot -Force

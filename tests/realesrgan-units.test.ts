@@ -30,7 +30,6 @@ describe('RealEsrganBufferPool', () => {
     const bufs = [new ArrayBuffer(64), new ArrayBuffer(64), new ArrayBuffer(64)];
     for (const b of bufs) pool.release(b);
     expect(pool.pooledCount).toBe(2);
-    // Different size is tracked separately
     pool.release(new ArrayBuffer(128));
     expect(pool.pooledCount).toBe(3);
   });
@@ -61,8 +60,6 @@ describe('RealEsrganBufferPool', () => {
     const first = pool.acquire(1024);
     const second = pool.acquire(1024);
     expect(first).toBe(a);
-    // The duplicate release must not have pooled the same buffer twice:
-    // the second acquire allocates fresh instead of aliasing `a`.
     expect(second).not.toBe(a);
     expect(second.byteLength).toBe(1024);
   });
@@ -81,9 +78,6 @@ describe('adaptiveRealEsrganTiling', () => {
   });
 
   it('keeps the pipeline default on the safe 512 gate (main-thread fallback)', () => {
-    // The worker takes Hebel 1.2's bounded 576 gate; the pipeline default
-    // feeds the MAIN-THREAD fallback (weakest devices), so tile size and
-    // overlap match the adaptive geometry but the single-tile gate stays 512.
     expect(DEFAULT_REALESRGAN_TILING.maxTileSize).toBe(adaptiveRealEsrganTiling(640, 480).maxTileSize);
     expect(DEFAULT_REALESRGAN_TILING.overlap).toBe(adaptiveRealEsrganTiling(640, 480).overlap);
     expect(DEFAULT_REALESRGAN_TILING.singleTileMaxHeight).toBe(512);
@@ -96,15 +90,11 @@ describe('adaptiveRealEsrganTiling', () => {
   });
 
   it('Hebel 1.2: bounded 576 gate for small frames, tile-size gate beyond', () => {
-    // 960x540 (518k px): single-tile instead of two ~fully-overlapping tiles.
     expect(adaptiveRealEsrganTiling(960, 540).singleTileMaxHeight).toBe(576);
     expect(defaultSingleTileMaxHeight(960, 540, 512)).toBe(576);
-    // 1920x540 ultrawide (1M px): keeps tiling, transient budget bounded.
     expect(adaptiveRealEsrganTiling(1920, 540).singleTileMaxHeight).toBe(512);
     expect(defaultSingleTileMaxHeight(1920, 540, 512)).toBe(512);
-    // 384 geometry (huge inputs): unchanged.
     expect(defaultSingleTileMaxHeight(1920, 1080, 384)).toBe(384);
-    // The promoted frame actually plans single-tile end to end.
     const plan = planRealEsrganTiles(960, 540, adaptiveRealEsrganTiling(960, 540));
     expect(plan.tiles).toEqual([{ x: 0, y: 0, width: 960, height: 540 }]);
   });
@@ -131,7 +121,6 @@ describe('planRealEsrganTiles', () => {
       expect(tile.width).toBeLessThanOrEqual(512);
       expect(tile.height).toBeLessThanOrEqual(512);
     }
-    // Last row should touch bottom
     const maxY = Math.max(...plan.tiles.map(t => t.y));
     const maxYTile = plan.tiles.find(t => t.y === maxY)!;
     expect(maxYTile.y + maxYTile.height).toBe(900);
@@ -149,31 +138,23 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     const plan = planReadback(640, 480, 'rgba8unorm');
     expect(plan.bytesPerRow % 256).toBe(0);
     expect(plan.byteLength).toBe(plan.bytesPerRow * 480);
-    // Tight 640*4=2560 -> already 256 aligned -> stays 2560
     expect(plan.bytesPerRow).toBe(2560);
     const plan2 = planReadback(641, 480, 'rgba8unorm');
-    expect(plan2.bytesPerRow).toBe(2816); // next multiple of 256 after 2564
+    expect(plan2.bytesPerRow).toBe(2816);
   });
 
   it('decodes f16 special values', () => {
-    // 1.0 in f16 is 0x3c00
     expect(decodeFloat16(0x3c00)).toBeCloseTo(1.0, 5);
-    // 0.5 is 0x3800
     expect(decodeFloat16(0x3800)).toBeCloseTo(0.5, 5);
-    // +inf
     expect(decodeFloat16(0x7c00)).toBe(Infinity);
-    // NaN
     expect(Number.isNaN(decodeFloat16(0x7e00))).toBe(true);
-    // subnormal
     expect(decodeFloat16(0x0001)).toBeGreaterThan(0);
   });
 
   it('strips padding for rgba8unorm', () => {
     const width = 2, height = 2;
     const plan = planReadback(width, height, 'rgba8unorm');
-    // bytesPerRow = 256, each row has 8 tight bytes + 248 padding
     const padded = new Uint8Array(plan.byteLength).fill(0xcc);
-    // Fill tight pixels with known pattern
     const pixels = new Uint8Array([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255]);
     for (let row = 0; row < height; row += 1) {
       padded.set(pixels.subarray(row * width * 4, (row + 1) * width * 4), row * plan.bytesPerRow);
@@ -200,8 +181,6 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     const width = 64, height = 3;
     const plan = planReadback(width, height, 'rgba8unorm');
     expect(plan.bytesPerRow).toBe(width * 4);
-    // A leading offset checks that the bulk copy reads from the view's own
-    // origin, not from the start of its backing ArrayBuffer.
     const backing = new Uint8Array(4 + plan.byteLength);
     const padded = backing.subarray(4);
     for (let i = 0; i < padded.length; i += 1) padded[i] = i % 251;
@@ -216,9 +195,6 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
   });
 
   it('rejects a truncated padded buffer instead of unpacking zeros', () => {
-    // A short readback must fail loudly on every path: silent zeros would
-    // feed black rows into the model (rgba8 row loop, Uint16 table path)
-    // while only the DataView path used to throw.
     const plan8 = planReadback(2, 2, 'rgba8unorm');
     const short8 = new Uint8Array(plan8.byteLength - 1);
     expect(() => unpackReadback(short8, 2, 2, 'rgba8unorm')).toThrow();
@@ -235,7 +211,6 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     expect(bytesPerRow).toBe(256);
     const padded = new Uint8Array(byteLength);
     const view = new DataView(padded.buffer);
-    // R = 1.0, G = 0.5, B = 0.0, A = 1.0 per pixel (0x3c00/0x3800/0x0000).
     for (let col = 0; col < width; col += 1) {
       const base = col * 8;
       view.setUint16(base, 0x3c00, true);
@@ -248,8 +223,6 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     );
     const planar = unpackReadbackToPlanarRgb(padded, width, height, 'rgba16float');
     expect(planar.channels).toBe(3);
-    // Channel-major; the expectation goes through Float32Array so the
-    // comparison is f32-exact (a bare 128/255 literal is float64).
     expect([...planar.data]).toEqual([...new Float32Array([1, 1, 128 / 255, 128 / 255, 0, 0])]);
   });
 
@@ -280,10 +253,10 @@ describe('RealEsrganFrameScheduler', () => {
     const s = new RealEsrganFrameScheduler();
     expect(s.shouldProcess(1)).toBe(true);
     s.markStarted(1);
-    expect(s.shouldProcess(2)).toBe(false); // in flight
+    expect(s.shouldProcess(2)).toBe(false);
     s.markCompleted(1);
     expect(s.shouldProcess(2)).toBe(true);
-    expect(s.shouldProcess(1)).toBe(false); // not newer
+    expect(s.shouldProcess(1)).toBe(false);
   });
 
   it('Hebel 2.4: depth 2 admits a second frame while one is in flight', () => {
@@ -292,7 +265,7 @@ describe('RealEsrganFrameScheduler', () => {
     expect(s.shouldProcess(2, 1)).toBe(false);
     expect(s.shouldProcess(2, 2)).toBe(true);
     s.markStarted(2);
-    expect(s.shouldProcess(3, 2)).toBe(false); // both slots busy
+    expect(s.shouldProcess(3, 2)).toBe(false);
     s.markCompleted(1);
     expect(s.shouldProcess(3, 2)).toBe(true);
   });
@@ -304,7 +277,6 @@ describe('RealEsrganFrameScheduler', () => {
     s.noteSkipped(3);
     s.noteSkipped(4);
     expect(s.skippedFrames).toBe(3);
-    // Unrelated older frame does not increment
     s.noteSkipped(2);
     expect(s.skippedFrames).toBe(3);
   });
@@ -344,19 +316,16 @@ describe('RealEsrganFrameJobRunner', () => {
     const scheduler = new RealEsrganFrameScheduler();
     const runner = new RealEsrganFrameJobRunner(scheduler);
     const inferred: number[] = [];
-    // Start job 1 (slow)
     const slowInfer = () => new Promise<string>(resolve => setTimeout(() => {
       inferred.push(1);
       resolve('1');
     }, 30));
     runner.submit({ frame: 1, capture: async () => 'c1', infer: slowInfer });
-    // Submit newer frames while busy: they should be skipped, not run
     expect(runner.submit({ frame: 2, capture: async () => 'c2', infer: async () => { inferred.push(2); return '2'; } })).toBe(false);
     expect(runner.submit({ frame: 3, capture: async () => 'c3', infer: async () => { inferred.push(3); return '3'; } })).toBe(false);
     await new Promise(r => setTimeout(r, 50));
     expect(inferred).toEqual([1]);
     expect(scheduler.skippedFrames).toBe(2);
-    // Now the slot is free, the next frame runs.
     expect(runner.submit({ frame: 4, capture: async () => 'c4', infer: async () => { inferred.push(4); return '4'; } })).toBe(true);
     await new Promise(r => setTimeout(r, 10));
     expect(inferred).toEqual([1, 4]);
@@ -391,7 +360,6 @@ describe('RealEsrganFrameJobRunner', () => {
     }, 30));
     expect(runner.submit({ frame: 1, capture: async () => 'c1', infer: slowInfer('1') }, 2)).toBe(true);
     expect(runner.submit({ frame: 2, capture: async () => 'c2', infer: slowInfer('2') }, 2)).toBe(true);
-    // Both slots busy: third frame is skipped, not run.
     expect(runner.submit({ frame: 3, capture: async () => 'c3', infer: async () => { inferred.push(3); return '3'; } }, 2)).toBe(false);
     await new Promise(r => setTimeout(r, 50));
     expect(inferred.sort((a, b) => a - b)).toEqual([1, 2]);
@@ -401,13 +369,9 @@ describe('RealEsrganFrameJobRunner', () => {
   it('claimPresentation is the monotonic watermark for out-of-band presenters', () => {
     const scheduler = new RealEsrganFrameScheduler();
     const runner = new RealEsrganFrameJobRunner(scheduler);
-    // Newest completed presents first; an older latecomer keeps its bytes
-    // off the canvas.
     expect(runner.claimPresentation(2)).toBe(true);
     expect(runner.claimPresentation(1)).toBe(false);
-    // A newer frame still presents (newest-completed wins, not newest-seen).
     expect(runner.claimPresentation(3)).toBe(true);
-    // Same frame twice: the second write must not interleave.
     expect(runner.claimPresentation(3)).toBe(false);
   });
 
@@ -476,7 +440,6 @@ describe('RealEsrganSessionFactory precision selection', () => {
     await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
     expect(create).toHaveBeenCalledTimes(1);
     await factory.createSession('RealEsrganX4', 64, 64, 'fp16');
-    // fp16 is a different model file and must not reuse the fp32 session.
     expect(create).toHaveBeenCalledTimes(2);
     const urls = create.mock.calls.map(call => call[0] as string);
     expect(urls[1]).toContain('.fp16.onnx');
@@ -511,8 +474,6 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
       createBindGroup: vi.fn(() => ({})),
       createPipelineLayout: vi.fn(() => ({})),
       createRenderPipeline: vi.fn(() => ({})),
-      // Throwing here makes RealEsrganGpuComposer.tryCreate fail closed to
-      // null, so this fake exercises the CPU-only path.
       createComputePipeline: vi.fn(() => { throw new Error('no compute support'); }),
       createShaderModule: vi.fn(() => ({})),
       createSampler: vi.fn(() => ({})),
@@ -523,8 +484,6 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
       createBuffer: vi.fn((descriptor: GPUBufferDescriptor) => {
         const buffer = {
           label: descriptor.label,
-          // Never resolves: the first drain parks here, holding its slot, so
-          // the second submission exercises the scheduler's busy-skip path.
           mapAsync: vi.fn(() => new Promise<never>(() => undefined)),
           getMappedRange: vi.fn(() => new ArrayBuffer(descriptor.size)),
           unmap: vi.fn(),
@@ -589,9 +548,7 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
     const copy = vi.fn();
     pipeline.pass(makeEncoder(copy));
     expect(copy).toHaveBeenCalledOnce();
-    // The copy carries the inference (== input here) dimensions.
     expect(copy.mock.calls[0][2]).toEqual([32, 32, 1]);
-    // The prime pass ran through the output writer's fake device port.
     expect(device.pushErrorScope).toHaveBeenCalledOnce();
     pipeline.destroy?.();
   });
@@ -605,7 +562,6 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
     const copy = vi.fn();
     expect(() => pipeline.pass(makeEncoder(copy))).not.toThrow();
     expect(copy).toHaveBeenCalledOnce();
-    // 8 staging slots were allocated once; no extra allocation on recovery.
     expect(buffers.filter(buffer => buffer.label?.includes('staging'))).toHaveLength(8);
     pipeline.destroy?.();
   });
@@ -615,7 +571,6 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
     const pipeline = buildPipeline(device);
     pipeline.pass(makeEncoder());
     pipeline.afterSubmit?.();
-    // Flush microtasks so the first drain parks on mapAsync, holding its slot.
     await vi.advanceTimersByTimeAsync(0);
 
     pipeline.pass(makeEncoder());

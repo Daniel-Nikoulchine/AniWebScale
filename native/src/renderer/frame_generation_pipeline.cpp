@@ -28,7 +28,7 @@ bool history_matches(const D3D11_TEXTURE2D_DESC& left, const D3D11_TEXTURE2D_DES
       && left.SampleDesc.Quality == right.SampleDesc.Quality;
 }
 
-}  // namespace
+}
 
 FrameGenerationPipeline::FrameGenerationPipeline(ID3D11Device* device, ID3D11DeviceContext* context)
     : device_(device), context_(context) {}
@@ -155,4 +155,4 @@ void FrameGenerationPipeline::clear_resources() noexcept {
   pair_ready_ = false;
 }
 
-}  // namespace anime4k::renderer
+}

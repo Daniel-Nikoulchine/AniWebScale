@@ -1,7 +1,3 @@
-/**
- * Runner broker: preference order, health retry and E2E override, driven
- * through injected fakes (no browser, no storage, no timers).
- */
 import { describe, expect, it, vi } from 'vitest';
 import {
   NATIVE_RUNNER_RETRY_COOLDOWN_MS,
@@ -28,7 +24,10 @@ describe('shouldRetryNativeRunner', () => {
 });
 
 function fakeRunner(tag: string): RealEsrganInferenceRunner {
-  return { runFrame: async () => ({ tag }) } as unknown as RealEsrganInferenceRunner;
+  return {
+    kind: tag.startsWith('native') ? 'native' : 'worker',
+    runFrame: async () => ({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 }),
+  };
 }
 
 interface Harness {
@@ -36,6 +35,8 @@ interface Harness {
   nativeCalls: string[];
   storage: Map<string, unknown>;
   now: { t: number };
+  worker: RealEsrganInferenceRunner | null;
+  native: RealEsrganInferenceRunner | null;
 }
 
 function makeHarness(options: {
@@ -44,9 +45,12 @@ function makeHarness(options: {
   e2eOverrides?: boolean;
 } = {}): Harness {
   const nativeQueue = [...(options.native ?? [fakeRunner('native')])];
+  const native = nativeQueue[0] ?? null;
+  const worker = 'worker' in options ? options.worker! : fakeRunner('worker');
   const nativeCalls: string[] = [];
   const storage = new Map<string, unknown>();
   const now = { t: 1_000_000 };
+  let workerCreated = false;
   const broker = new RealEsrganRunnerBroker(
     {
       readStorageKey: async (key: string) => storage.get(key),
@@ -55,11 +59,15 @@ function makeHarness(options: {
         nativeCalls.push(engine);
         return nativeQueue.length > 0 ? nativeQueue.shift()! : null;
       },
-      createWorkerRunner: async () => ('worker' in options ? options.worker! : fakeRunner('worker')),
+      createWorkerRunner: async () => {
+        if (workerCreated) return worker === null ? null : { ...worker };
+        workerCreated = true;
+        return worker;
+      },
     },
     options.e2eOverrides ?? false,
   );
-  return { broker, nativeCalls, storage, now };
+  return { broker, nativeCalls, storage, now, native, worker };
 }
 
 describe('RealEsrganRunnerBroker', () => {
@@ -67,7 +75,7 @@ describe('RealEsrganRunnerBroker', () => {
     const h = makeHarness();
     const first = await h.broker.resolveRunner();
     const second = await h.broker.resolveRunner();
-    expect(first).not.toBeNull();
+    expect(first).toBe(h.native);
     expect(second).toBe(first);
     expect(h.nativeCalls).toEqual(['ncnn']);
   });
@@ -75,42 +83,37 @@ describe('RealEsrganRunnerBroker', () => {
   it('falls back to the worker when native is missing', async () => {
     const h = makeHarness({ native: [null] });
     const runner = await h.broker.resolveRunner();
-    expect(runner).not.toBeNull();
+    expect(runner).toBe(h.worker);
   });
 
   it('pins the miss inside the cooldown, retries after it', async () => {
-    const h = makeHarness({ native: [null, fakeRunner('native-warm')] });
-    await h.broker.resolveRunner();
+    const recovered = fakeRunner('native-warm');
+    const h = makeHarness({ native: [null, recovered] });
+    expect(await h.broker.resolveRunner()).toBe(h.worker);
     expect(h.nativeCalls).toEqual(['ncnn']);
     h.now.t += NATIVE_RUNNER_RETRY_COOLDOWN_MS - 1;
-    await h.broker.resolveRunner();
+    expect(await h.broker.resolveRunner()).toBe(h.worker);
     expect(h.nativeCalls).toEqual(['ncnn']);
     h.now.t += 1;
     const runner = await h.broker.resolveRunner();
-    expect(runner).not.toBeNull();
+    expect(runner).toBe(recovered);
     expect(h.nativeCalls).toEqual(['ncnn', 'ncnn']);
   });
 
   it('markRunnerDead drops the cached native runner; worker serves, then native retries after cooldown', async () => {
     const native = fakeRunner('native');
-    const h = makeHarness({ native: [native, fakeRunner('native-2')] });
+    const recovered = fakeRunner('native-2');
+    const h = makeHarness({ native: [native, recovered] });
     const first = await h.broker.resolveRunner();
     expect(first).toBe(native);
 
-    // Cooldown active: the next resolve falls through to the worker instead
-    // of re-serving the runner the guard just buried. (Await the drop: the
-    // escalation compares cached promises before forgetting them.)
     await h.broker.markRunnerDead(native);
     const duringCooldown = await h.broker.resolveRunner();
-    expect(duringCooldown).not.toBeNull();
-    expect(duringCooldown).not.toBe(native);
-    // The native path is parked for the whole cooldown: no second handshake
-    // before the cooldown elapses.
+    expect(duringCooldown).toBe(h.worker);
     expect(h.nativeCalls).toEqual(['ncnn']);
 
-    // After the cooldown the native path is probed again (fresh adapter).
     h.now.t += NATIVE_RUNNER_RETRY_COOLDOWN_MS;
-    await h.broker.resolveRunner();
+    expect(await h.broker.resolveRunner()).toBe(recovered);
     expect(h.nativeCalls).toEqual(['ncnn', 'ncnn']);
   });
 
@@ -119,8 +122,10 @@ describe('RealEsrganRunnerBroker', () => {
     const first = await h.broker.resolveRunner();
     await h.broker.markRunnerDead(first!);
     const second = await h.broker.resolveRunner();
-    expect(second).not.toBeNull();
+    expect(first).toBe(h.worker);
     expect(second).not.toBe(first);
+    expect(await second!.runFrame('model', null, 1, 1, new Float32Array(3)))
+      .toEqual({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 });
   });
 
   it('resolves null when neither runner exists', async () => {
@@ -139,7 +144,7 @@ describe('RealEsrganRunnerBroker', () => {
     const h = makeHarness({ e2eOverrides: true });
     h.storage.set('e2eForceWorker', true);
     const runner = await h.broker.resolveRunner();
-    expect(runner).not.toBeNull();
+    expect(runner).toBe(h.worker);
     expect(h.nativeCalls).toEqual([]);
   });
 
@@ -151,19 +156,21 @@ describe('RealEsrganRunnerBroker', () => {
   });
 
   it('survives throwing storage', async () => {
+    const native = fakeRunner('native');
     const broker = new RealEsrganRunnerBroker({
       readStorageKey: async () => { throw new Error('no storage'); },
-      createNativeRunner: async () => fakeRunner('native'),
+      createNativeRunner: async () => native,
       createWorkerRunner: async () => fakeRunner('worker'),
     }, false);
-    expect(await broker.resolveRunner()).not.toBeNull();
+    expect(await broker.resolveRunner()).toBe(native);
   });
 
   it('surfaces worker creation through the seam', async () => {
-    const createWorkerRunner = vi.fn(async () => fakeRunner('worker'));
-    const broker = new RealEsrganRunnerBroker({ createWorkerRunner }, false);
-    await broker.resolveRunner();
-    await broker.resolveRunner();
+    const worker = fakeRunner('worker');
+    const createWorkerRunner = vi.fn(async () => worker);
+    const broker = new RealEsrganRunnerBroker({ createWorkerRunner, createNativeRunner: async () => null }, false);
+    expect(await broker.resolveRunner()).toBe(worker);
+    expect(await broker.resolveRunner()).toBe(worker);
     expect(createWorkerRunner).toHaveBeenCalledTimes(1);
     expect(createWorkerRunner).toHaveBeenCalledWith(expect.stringContaining('pixels.wasm'));
   });

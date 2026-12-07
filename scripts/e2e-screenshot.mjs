@@ -54,7 +54,6 @@ try {
   const page = await context.newPage();
   await page.goto(`${PRIMARY_ORIGIN}/media.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-anime4k-overlay-host]', { state: 'attached', timeout: 12000 });
-  // small wait for video decode
   await page.waitForTimeout(500);
   const count = await page.locator('[data-anime4k-overlay-host]').count();
   const videoCount = await page.locator('video[data-anime4k-video-id]').count();
@@ -64,7 +63,6 @@ try {
   await page.screenshot({ path: mediaShot, fullPage: true });
   console.log(`[e2e-screenshot] saved ${mediaShot}`);
 
-  // popup
   const EXT_ID = 'dlomjcbmgkfaebhplgoihbjfclaagike';
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${EXT_ID}/popup.html`, { waitUntil: 'domcontentloaded' });
@@ -75,7 +73,6 @@ try {
   console.log(`[e2e-screenshot] saved ${popupShot}`);
   await popup.close();
 
-  // options
   const opts = await context.newPage();
   await opts.goto(`chrome-extension://${EXT_ID}/options.html`, { waitUntil: 'domcontentloaded' });
   await opts.waitForLoadState('domcontentloaded');

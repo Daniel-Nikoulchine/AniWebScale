@@ -39,14 +39,11 @@ def diff_stats(small, ref, src_w, src_h, tw, th):
     D = np.abs(A - B).max(axis=2)
     print(f"    max={D.max()}  >1: {(D > 1).mean() * 100:.2f}%  >2: {(D > 2).mean() * 100:.2f}%  "
           f">5: {(D > 5).mean() * 100:.3f}%")
-    # Where are the worst pixels?
     ys, xs = np.unravel_index(np.argsort(D, axis=None)[::-1][:2000], D.shape)
     xs_u = np.unique(xs)
     ys_u = np.unique(ys)
     print(f"    worst-pixel x range: {xs_u.min()}..{xs_u.max()}  (unique {len(xs_u)})")
     print(f"    worst-pixel y range: {ys_u.min()}..{ys_u.max()}  (unique {len(ys_u)})")
-    # Wrap columns in the SOURCE are at src_x where (src_x*3)&0xFF wraps,
-    # i.e. src_x = 85, 170, ... ; output columns x map to src [x*src_w/tw, ...)
     scale = src_w / tw
     wrap_src = np.array([85 * k for k in range(1, src_w // 85)])
     near_wrap = np.zeros(len(xs), dtype=bool)
@@ -54,7 +51,6 @@ def diff_stats(small, ref, src_w, src_h, tw, th):
         sx = x * scale
         near_wrap[i] = np.any((wrap_src >= sx - 3) & (wrap_src <= sx + scale + 3))
     print(f"    worst pixels near src-wrap columns: {near_wrap.mean() * 100:.0f}%")
-    # Border proximity
     border = (xs < 8) | (xs > tw - 9) | (ys < 8) | (ys > th - 9)
     print(f"    worst pixels at frame border: {border.mean() * 100:.0f}%")
 

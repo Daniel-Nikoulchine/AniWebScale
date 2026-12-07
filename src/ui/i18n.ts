@@ -2,10 +2,6 @@ import enCatalogJson from '../../public/_locales/en/messages.json';
 import deCatalogJson from '../../public/_locales/de/messages.json';
 import { isUiLanguage, type UiLanguage } from '../utils/local-settings';
 
-// NOTE: the native-capture prompt string lives in src/shared/native-consent.ts
-// (not owned by this module). Its catalog key `nativeConsentPrompt` is already
-// published here so that file can switch to message('nativeConsentPrompt', ...)
-// once it moves onto the shared i18n seam.
 
 export type { UiLanguage };
 
@@ -37,41 +33,24 @@ function applyLanguage(value: unknown): void {
   resolvedLanguage = uiLanguage === 'auto' ? browserUiLanguage() : uiLanguage;
 }
 
-/**
- * The stored preference as chosen in the UI. 'auto' means "follow the
- * browser UI language"; used to prefill the language selector.
- */
 export function getUiLanguage(): UiLanguage {
   return uiLanguage;
 }
 
-/**
- * Load the stored preference before the first localizeDocument() call.
- * Called once at page start; resolveLanguage falls back to the browser UI
- * language when chrome.storage is unavailable.
- */
 export async function initI18n(): Promise<void> {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
   try {
     const result = await chrome.storage.local.get([STORAGE_KEY]);
     applyLanguage(result[STORAGE_KEY]);
-  } catch {
-    // Storage unavailable: keep the browser default.
-  }
+  } catch { void 0; }
 }
 
-/**
- * Persist the choice and switch the catalog immediately, so the current
- * page can re-localize without a reload.
- */
 export async function setUiLanguage(language: UiLanguage): Promise<void> {
   applyLanguage(language);
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
   try {
     await chrome.storage.local.set({ [STORAGE_KEY]: language });
-  } catch {
-    // Only the in-memory override sticks. Good enough for this session.
-  }
+  } catch { void 0; }
 }
 
 export function message(
@@ -87,18 +66,12 @@ export function message(
   );
 }
 
-/**
- * The declared localized-attribute set. `localizeDocument` is data-driven over
- * it, so a new binding is one table row rather than a new query loop.
- */
 type LocalizedApplier = (element: HTMLElement, value: string) => void;
 
 const LOCALIZED_ATTRIBUTES: ReadonlyArray<{ attribute: string; apply: LocalizedApplier }> = [
   {
     attribute: 'data-i18n',
     apply: (element, value) => {
-      // Setting textContent on an <optgroup> would drop its options; its
-      // label is the localizable surface instead.
       if (element instanceof HTMLOptGroupElement) element.label = value;
       else element.textContent = value;
     },
@@ -119,10 +92,6 @@ export function localizeDocument(root: ParentNode = document): void {
   }
 }
 
-/**
- * Re-apply the current catalog to the live DOM, including dynamically rebuilt
- * selects whose options carry the declared data attributes.
- */
 export function relocalize(root: ParentNode = document): void {
   localizeDocument(root);
 }

@@ -48,5 +48,5 @@ struct Preset {
 [[nodiscard]] const Effect* find_effect(std::string_view id) noexcept;
 [[nodiscard]] const Preset* find_preset(std::string_view mode, std::string_view quality) noexcept;
 
-}  // namespace anime4k::models
+}
 

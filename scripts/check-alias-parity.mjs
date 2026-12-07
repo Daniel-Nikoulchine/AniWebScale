@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// Alias parity gate: the shared anime4k-webgpu / anime4k-model alias map must
-// cover exactly the bundles the generators emit. Mirrors:
-//   scripts/prune-anime4k-webgpu.mjs   -> bundles {}
-//   scripts/generate-model-shards.mjs  -> names {}
-// If a generator gains/loses a bundle, this gate fails until the shared map
-// and the loader magic comments are updated together.
 import path from 'node:path';
 import { GENERATED_ALIASES } from './webpack-aliases.cjs';
 

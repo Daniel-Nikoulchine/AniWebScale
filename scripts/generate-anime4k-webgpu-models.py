@@ -27,7 +27,6 @@ OUTPUT = ROOT / ".tmp" / "anime4k-bench" / "generated-anime4k-webgpu-models.ts"
 NATIVE_GENERATOR = ROOT / "native" / "tools" / "generate_anime4k_models.py"
 VENDOR = ROOT / "native" / "third_party" / "anime4k"
 
-# className -> (model_id, relative GLSL path)
 MODEL_SPECS = (
     ("CNNM", "restore-cnn-m", "glsl/Restore/Anime4K_Restore_CNN_M.glsl"),
     ("CNNVL", "restore-cnn-vl", "glsl/Restore/Anime4K_Restore_CNN_VL.glsl"),
@@ -68,11 +67,11 @@ def choose_workgroup_size(input_count: int) -> int:
     maxComputeWorkgroupStorageSize budget (16384 bytes): (WG+2)^2 tiles of
     16 bytes (vec4f f32) per input texture."""
     if input_count <= 3:
-        return 16  # 18x18 = 324 entries -> 5184 B/input
+        return 16
     if input_count <= 5:
-        return 12  # 14x14 = 196 entries -> 3136 B/input
+        return 12
     if input_count <= 10:
-        return 8  # 10x10 = 100 entries -> 1600 B/input
+        return 8
     raise RuntimeError(f"no workgroup size fits {input_count} tiled inputs")
 
 
@@ -154,15 +153,10 @@ def translate_hook(body: str, bindings: tuple[str, ...], description: str) -> tu
         "  @builtin(local_invocation_id) local: vec3u,",
         ") {",
         "  let dimensions = textureDimensions(output_texture);",
-        # The halo origin is one texel before the workgroup block; the
-        # clamp in loadTile makes the negative edge a clamped border read,
-        # identical to the per-tap clamped textureLoad it replaces.
         f"  origin = vec2i(invocation.xy / {workgroup_size}u) * {workgroup_size} - 1;",
         f"  let tid = i32(local.x) + i32(local.y) * {workgroup_size};",
     ]
     for slot in range(input_count):
-        # Each textureDimensions is hoisted once per workgroup instead of
-        # once per tap per pixel (9 x input-count reads per pixel before).
         compute_lines.append(f"  let maximum_{slot} = vec2i(textureDimensions(input_{slot})) - vec2i(1);")
         compute_lines.append(
             f"  if (tid < {tile_count}) {{ tile_{slot}[tid] = loadTile(input_{slot}, origin, maximum_{slot}, tid); }}"
@@ -172,8 +166,6 @@ def translate_hook(body: str, bindings: tuple[str, ...], description: str) -> tu
         )
     compute_lines.extend([
         "  workgroupBarrier();",
-        # The bounds check runs after the barrier so every invocation of a
-        # partially out-of-bounds workgroup still reaches the barrier.
         "  if (invocation.x >= dimensions.x || invocation.y >= dimensions.y) { return; }",
         "  let pixel = vec2i(invocation.xy);",
         "  textureStore(output_texture, invocation.xy, model(pixel));",

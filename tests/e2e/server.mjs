@@ -8,8 +8,6 @@ const CROSS_ORIGIN_PORT = Number(process.env.E2E_CROSS_ORIGIN_PORT || 4174);
 export const PRIMARY_ORIGIN = `http://127.0.0.1:${PRIMARY_PORT}`;
 const CROSS_ORIGIN = `http://127.0.0.1:${CROSS_ORIGIN_PORT}`;
 
-// Two seconds of a deterministic 320x180 VP9/WebM frame sequence, checked in
-// at tests/fixtures/fixture.webm so the harness stays independent of ffmpeg.
 const VIDEO = readFileSync(fileURLToPath(new URL('../fixtures/fixture.webm', import.meta.url)));
 
 const commonStyles = `
@@ -181,9 +179,9 @@ function emptyPage(url) {
       previous.push({ name: 'navigation cleanup', pass: document.querySelectorAll('[data-anime4k-overlay-host]').length === 0 });
       await fetch('/__result/${encodeURIComponent(token)}', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ pass: previous.every(item => item.pass), checks: previous }),
+        body: JSON.stringify({ pass: previous.every(item => item.skipped || item.pass), checks: previous }),
       });
-      document.title = previous.every(item => item.pass) ? 'Anime4K E2E PASS' : 'Anime4K E2E FAIL';
+      document.title = previous.every(item => item.skipped || item.pass) ? 'Anime4K E2E PASS' : 'Anime4K E2E FAIL';
     }, 250);
   ` : '';
   return shell('Anime4K E2E empty', '<h1>No video on this page</h1>', continuation);
@@ -210,13 +208,14 @@ function selfTestPage(url) {
   `, `
     (async () => {
       const checks = [];
-      const check = (name, pass, detail) => {
-        const value = { name, pass: Boolean(pass), detail: detail || '' };
+      const report = value => {
         checks.push(value);
         void fetch('/__progress/${encodeURIComponent(token)}', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(value),
         });
       };
+      const check = (name, pass, detail) => report({ name, pass: Boolean(pass), detail: detail || '' });
+      const skip = (name, detail) => report({ name, skipped: true, detail });
       const waitFor = async (predicate, timeout = 10000) => {
         const deadline = performance.now() + timeout;
         while (performance.now() < deadline) {
@@ -297,8 +296,8 @@ function selfTestPage(url) {
             document.querySelector('#self-player > canvas')?.style.visibility === 'visible'
             && document.querySelector('#self-layer').style.opacity === '0');
         } else {
-          check('WebGPU adapter unavailable gate', true,
-            'No adapter on this runner; validating fail-open source visibility instead.');
+          skip('automatic direct-video fullscreen output',
+            'No WebGPU adapter on this runner; source visibility fallback is checked separately.');
           await new Promise(resolve => setTimeout(resolve, 2000));
           check('no-adapter fallback keeps source visible',
             !document.querySelector('#self-layer').dataset.anime4kApplied
@@ -323,6 +322,23 @@ function selfTestPage(url) {
         const rect = subtitle.getBoundingClientRect();
         check('DOM subtitles remain topmost', document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === subtitle);
         check('website controls remain intact', document.querySelector('#self-controls').textContent === 'Controls');
+
+        const unwrapped = document.querySelector('#self-same');
+        const originalParent = unwrapped.parentElement;
+        document.body.append(unwrapped);
+        await unwrapped.play();
+        await unwrapped.requestFullscreen();
+        await waitFor(() => document.fullscreenElement?.hasAttribute('data-anime4k-player-surface'));
+        check('unwrapped video fullscreen isolates page content',
+          document.fullscreenElement.contains(unwrapped)
+          && !document.fullscreenElement.contains(document.querySelector('h1')));
+        await waitFor(() => !unwrapped.paused);
+        check('unwrapped video fullscreen preserves playback', !unwrapped.paused);
+        await document.exitFullscreen();
+        await waitFor(() => !document.querySelector('[data-anime4k-player-surface]'));
+        check('unwrapped video fullscreen restores parent', unwrapped.parentElement === document.body);
+        originalParent.append(unwrapped);
+
       } catch (error) {
         check('self-test completed', false, String(error?.message || error) + '\\n' + String(error?.stack || ''));
       }
@@ -398,7 +414,7 @@ export async function startFixtureServers() {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       try {
         const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        console.log(`${value.pass ? 'PASS' : 'FAIL'}  ${value.name}${value.detail ? `: ${value.detail}` : ''}`);
+        console.log(`${value.skipped ? 'SKIP' : value.pass ? 'PASS' : 'FAIL'}  ${value.name}${value.detail ? `: ${value.detail}` : ''}`);
       } catch {
         console.log('FAIL  invalid Firefox progress payload');
       }

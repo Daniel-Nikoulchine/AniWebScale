@@ -29,20 +29,12 @@ interface SettingField<T> {
   readonly is: (value: unknown) => boolean;
 }
 
-/**
- * The single field -> { guard, default } table behind every settings read and
- * write. `DEFAULT_SETTINGS` is derived from it; `saveSettings` filters through
- * the same guards, so a new field cannot drift between the two paths.
- */
 export const SETTINGS_SCHEMA: {
   readonly [K in keyof Anime4KWebExtSettings]: SettingField<Anime4KWebExtSettings[K]>;
 } = {
   extensionEnabled: { default: true, is: isBoolean },
   mode: { default: 'A' as EnhancementMode, is: isEnhancementMode },
   quality: { default: 'M' as QualityTier, is: isQualityTier },
-  // Auto prefers WebGPU and falls back to the native host (protected
-  // playback, missing WebGPU). A forced 'webgpu' default would strand those
-  // cases with an error instead of falling back; migration uses the same.
   backend: { default: 'auto' as RenderBackend, is: isBackend },
   statsEnabled: { default: false, is: isBoolean },
   autoFullscreenEnabled: { default: true, is: isBoolean },
@@ -61,7 +53,6 @@ export const DEFAULT_SETTINGS: Anime4KWebExtSettings = {
   realesrganCapHeight: SETTINGS_SCHEMA.realesrganCapHeight.default,
 };
 
-/** Read one guarded field from an arbitrary storage-shaped record. */
 export function readSetting<K extends keyof Anime4KWebExtSettings>(
   data: Record<string, unknown>,
   key: K,
@@ -71,7 +62,6 @@ export function readSetting<K extends keyof Anime4KWebExtSettings>(
   return (field.is(raw) ? raw : field.default) as Anime4KWebExtSettings[K];
 }
 
-/** The stored default for a render/local key, used when storage drops it. */
 export function defaultForSettingKey(key: string): string | number | boolean | undefined {
   if (key in SETTINGS_SCHEMA) {
     return SETTINGS_SCHEMA[key as keyof Anime4KWebExtSettings].default;
@@ -80,11 +70,6 @@ export function defaultForSettingKey(key: string): string | number | boolean | u
   return undefined;
 }
 
-/**
- * Read the render settings from local storage. `selectedModeId` is read only
- * so a content script opened during a 0.x → 1.x update can still choose the
- * user's former built-in mode before migration.
- */
 export async function getSettings(): Promise<Anime4KWebExtSettings> {
   const data = await chrome.storage.local.get([...RENDER_SETTING_KEYS, 'selectedModeId']);
   const mode: EnhancementMode = isEnhancementMode(data.mode)

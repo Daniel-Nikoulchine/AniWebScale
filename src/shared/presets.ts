@@ -21,10 +21,6 @@ export const ENHANCEMENT_MODES: readonly EnhancementMode[] = [
   ...AI_UPSCALE_MODES,
 ];
 
-/**
- * The default RealESRGAN inference cap. Derived from the ladder's top rung so
- * settings, migration, scheduling and effects share one number.
- */
 export const DEFAULT_REALESRGAN_CAP_HEIGHT: RealEsrganCapHeight = REALESRGAN_CAP_LADDER[0];
 
 export const MODE_TO_ID: Record<EnhancementMode, string> = {
@@ -102,10 +98,6 @@ export function calculateAutoTargetSize(input: AutoTargetInput): Dimensions {
   };
 }
 
-/**
- * Resolve Auto output to physical player pixels while preserving the source
- * aspect ratio and never exceeding the current monitor's reported bounds.
- */
 export function calculateAutoTargetDimensions(video: HTMLVideoElement): Dimensions {
   const rect = video.getBoundingClientRect();
   return calculateAutoTargetSize({

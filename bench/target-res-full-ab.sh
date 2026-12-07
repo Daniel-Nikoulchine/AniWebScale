@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Stufe 1 Voll-A/B alle 4 Cases, n=30. Je ein JSON vorher (div1) / nachher (div2).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/native/linux-host/build/aniwebscale-ncnn-benchmark"

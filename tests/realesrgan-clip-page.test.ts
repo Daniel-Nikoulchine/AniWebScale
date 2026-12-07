@@ -1,8 +1,3 @@
-/**
- * Clip page driver: the rendered page carries registry data, never logic.
- * A new knob or message type must flow through the embedded E2E JSON;
- * hardcoded protocol strings in the output fail this gate.
- */
 import { describe, expect, it } from 'vitest';
 import { renderClipPage } from './e2e/realesrgan-clip-page.mjs';
 import {

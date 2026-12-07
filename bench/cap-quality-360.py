@@ -21,9 +21,7 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 CLIP = os.path.join(_HERE, "..", "tests", "fixtures", "one_piece_clip.mp4")
-# Diverse timestamps: bright, action, dark.
 STAMPS = ["5", "25", "45"]
-# (infer W,H) for cap heights on the 4:3 clip + presentation target.
 CAPS = [(640, 480, "480"), (540, 405, "405"), (480, 360, "360")]
 TW, TH = 1280, 960
 
@@ -37,7 +35,6 @@ def extract_frame(stamp):
 
 
 def downscale_rgba(frame, w, h):
-    # Area-ish downscale via PIL if present, else nearest (rank-preserving).
     try:
         from PIL import Image
         img = Image.fromarray(frame, "RGBA").resize((w, h), Image.BILINEAR)

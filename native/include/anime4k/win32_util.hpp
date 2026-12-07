@@ -17,4 +17,4 @@ namespace anime4k::win32 {
 [[nodiscard]] bool is_process_running(DWORD process_id) noexcept;
 void debug_log(std::string_view component, std::string_view message) noexcept;
 
-}  // namespace anime4k::win32
+}

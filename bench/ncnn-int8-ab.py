@@ -48,7 +48,6 @@ def psnr_db(ref: bytes, got: bytes) -> float:
     b = np.frombuffer(got, dtype=np.uint8).astype(np.float64)
     if a.shape != b.shape:
         raise SystemExit(f"dump size mismatch: {a.shape} vs {b.shape}")
-    # Nur RGB; Alpha ist konstant 255 und würde das Ergebnis schönen.
     a = a.reshape(-1, 4)[:, :3]
     b = b.reshape(-1, 4)[:, :3]
     mse = float(((a - b) ** 2).mean())

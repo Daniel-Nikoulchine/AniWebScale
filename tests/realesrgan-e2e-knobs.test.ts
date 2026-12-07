@@ -1,11 +1,5 @@
-/**
- * Knob registry: every knob round-trips env -> query -> bridge -> storage
- * with the exact rules the hand-written code had. A new knob must arrive
- * as one table row; this matrix fails when a hop forgets it.
- */
 import { describe, expect, it } from 'vitest';
 import {
-  E2E_BRIDGE_ACTIONS,
   E2E_KNOBS,
   e2eKnobQueryKeys,
   knobBridgeFromQuery,
@@ -36,16 +30,6 @@ describe('knob registry shape', () => {
       E2E_KNOBS.map(knob => knob.query).sort(),
     );
   });
-
-  it('freezes the bridge action names the page posts', () => {
-    expect(E2E_BRIDGE_ACTIONS).toEqual({
-      CONFIGURE: 'configure',
-      CONFIGURE_REALESRGAN: 'configure-realesrgan',
-      GET_LOGS: 'get-logs',
-      FORCE_OVERLOAD: 'force-overload',
-      GET_STATS: 'get-stats',
-    });
-  });
 });
 
 describe('knob roundtrips (legacy rules pinned)', () => {
@@ -56,8 +40,6 @@ describe('knob roundtrips (legacy rules pinned)', () => {
     expect(roundtrip('webgpu', 'backend')).toEqual({
       query: 'webgpu', bridge: 'webgpu', storage: { backend: 'webgpu' },
     });
-    // A typo must not silently run the webgpu leg: unknown values drop
-    // out like every other knob's invalid input (capHeight).
     expect(roundtrip('nativ', 'backend').bridge).toBeUndefined();
     expect(roundtrip(undefined, 'backend').query).toBeUndefined();
   });
@@ -70,9 +52,6 @@ describe('knob roundtrips (legacy rules pinned)', () => {
   });
 
   it('capHeight bridge accepts exactly the Auto-Cap ladder rungs (drift guard)', () => {
-    // The ladder lives in realesrgan-auto-cap.ts while the bridge validates
-    // hardcoded literals — this cross-check makes a rung added/removed on
-    // one side fail here instead of silently breaking the E2E gates.
     const knob = byQuery['cap']!;
     for (const rung of REALESRGAN_CAP_LADDER) {
       expect(knobBridgeFromQuery(knob, String(rung))).toBe(rung);
@@ -93,7 +72,6 @@ describe('knob roundtrips (legacy rules pinned)', () => {
     }
     expect(roundtrip('1', 'srvggVulkan').storage).toEqual({ vulkanSrvgg: true });
     expect(roundtrip('1', 'forceWorker').storage).toEqual({ e2eForceWorker: true });
-    // Page-only knob: bridge value exists, storage stays empty.
     expect(roundtrip('1', 'forceOverload')).toEqual({
       query: '1', bridge: true, storage: null,
     });

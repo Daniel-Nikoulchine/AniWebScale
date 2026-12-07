@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('NativeBridge connection lifecycle', () => {
-  it('shares one in-flight handshake between concurrent callers', async () => {
+  it('shares one handshake and enforces the negotiated capabilities', async () => {
     const harness = installPortHarness();
     const bridge = new NativeBridge();
     const first = bridge.connectAndHandshake(vi.fn());
@@ -66,5 +66,22 @@ describe('NativeBridge connection lifecycle', () => {
 
     await expect(Promise.all([first, second])).resolves.toSatisfy(([left, right]) => left === right);
     expect(bridge.currentClient).toBe(await first);
+    expect(() => bridge.assertSupportsConfiguration({
+      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+    })).not.toThrow();
+    expect(() => bridge.assertSupportsConfiguration({
+      mode: 'B', quality: 'M', frameGenerationEnabled: false,
+    })).toThrow('The installed native renderer does not support B.');
+    expect(() => bridge.assertSupportsConfiguration({
+      mode: 'A', quality: 'UL', frameGenerationEnabled: false,
+    })).toThrow('The installed native renderer does not support quality UL.');
+    expect(() => bridge.assertSupportsConfiguration({
+      mode: 'A', quality: 'M', frameGenerationEnabled: true,
+    })).toThrow('The installed native renderer does not support frame generation.');
+    bridge.disconnect();
+    expect(bridge.currentClient).toBeNull();
+    expect(() => bridge.assertSupportsConfiguration({
+      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+    })).toThrow('The installed native renderer does not support A.');
   });
 });

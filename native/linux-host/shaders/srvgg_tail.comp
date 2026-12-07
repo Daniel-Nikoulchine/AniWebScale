@@ -1,15 +1,8 @@
 #version 450
 #extension GL_EXT_shader_16bit_storage : require
-// E4 phase 1: fused tail — DepthToSpace-CRD + nearest residual + add + clip,
-// straight to fp16 planar for the existing postproc shader (which packs and
-// optionally box-downscales). Indexing matches srvggTailAddClip exactly:
-//   out[c,oy,ox] = body[(c*16+ry*4+rx)][iy][ix] + frame[c][iy][ix],
-// with (ix,rx) = divmod(ox,4) (non-negative: GLSL / and % are floor here).
 layout (binding = 0) readonly buffer Body { float body_data[]; };
 layout (binding = 1) readonly buffer Frame { float16_t frame_data[]; };
 layout (binding = 2) writeonly buffer Out { float16_t out_data[]; };
-// Tiled path (phase 1b): body activations are fp16 storage like everything
-// else there. Uniform-selected, never divergent within a dispatch.
 layout (binding = 3) readonly buffer Body16 { float16_t body_data16[]; };
 
 layout (push_constant) uniform parameter

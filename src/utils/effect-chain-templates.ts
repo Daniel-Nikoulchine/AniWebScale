@@ -36,5 +36,5 @@ export function resolveEnhancementGraph(
   if (mode === 'OFF') return [];
   return isAnime4KMode(mode)
     ? resolvePresetGraph(mode, quality)
-    : [resolveAiUpscaleEffect(mode, quality, realesrganCapHeight)];
+    : [resolveAiUpscaleEffect(mode, realesrganCapHeight)];
 }

@@ -402,7 +402,7 @@
     "message": "Aus"
   },
   "nativeHostStatusLabel": {
-    "message": "Nativer Renderer"
+    "message": "Nativer Host"
   },
   "nativeRendererPermissions": {
     "message": "Berechtigungen des nativen Renderers"
@@ -903,16 +903,16 @@
     "message": "Real-ESRGAN-Details"
   },
   "realesrganCap480": {
-    "message": "480p · Max. Details (~16 fps)"
+    "message": "480p · Maximale Details"
   },
   "realesrganCap432": {
-    "message": "432p · Ausgewogen (~21 fps)"
+    "message": "432p · Ausgewogen"
   },
   "realesrganCap405": {
-    "message": "405p · Max. Tempo (~26 fps)"
+    "message": "405p · Schneller"
   },
   "realesrganCap360": {
-    "message": "360p · Notfall (~30 fps)"
+    "message": "360p · Geringste Last"
   },
   "grantTitle": {
     "message": "Diesen Videoplayer aktivieren"
@@ -952,5 +952,68 @@
   },
   "nativeConsentPrompt": {
     "message": "AniWebScale erlauben, diesen Browser-Tab mit dem lokalen Windows-Renderer für {origin} aufzuzeichnen?\n\nDRM-Wiedergabe erfordert, dass die Hardwarebeschleunigung des Browsers deaktiviert und der Browser neu gestartet wird. Andernfalls kann geschütztes Video schwarz erscheinen. Der Renderer empfängt nur zusammengesetzte Pixel und umgeht DRM nicht."
+  },
+  "quickProfile": {
+    "message": "Profil"
+  },
+  "profileStandard": {
+    "message": "Standard"
+  },
+  "profileSoft": {
+    "message": "Weiche Konturen"
+  },
+  "profileDenoise": {
+    "message": "Entrauschen"
+  },
+  "profileCustom": {
+    "message": "Benutzerdefiniert / erweitert"
+  },
+  "advancedControls": {
+    "message": "Erweitert"
+  },
+  "nativeWindowsAvailable": {
+    "message": "Windows-Aufnahme verfügbar"
+  },
+  "nativeVulkanAvailable": {
+    "message": "Linux-Vulkan-Inferenz verfügbar"
+  },
+  "rememberSiteProfile": {
+    "message": "Einstellungen für diese Website merken"
+  },
+  "siteProfileGlobal": {
+    "message": "Globale Einstellungen aktiv. Änderungen gelten für alle Websites."
+  },
+  "siteProfileLocal": {
+    "message": "Änderungen gelten nur für {site}."
+  },
+  "siteProfileUnavailable": {
+    "message": "Website-Profile sind auf HTTP(S)-Seiten verfügbar."
+  },
+  "siteProfiles": {
+    "message": "Website-Profile"
+  },
+  "siteProfilesDescription": {
+    "message": "Gespeicherte Bildeinstellungen überschreiben die globalen Vorgaben für die jeweilige Website."
+  },
+  "noSiteProfiles": {
+    "message": "Keine Website-Profile gespeichert."
+  },
+  "clearSiteProfiles": {
+    "message": "Auf allen Websites globale Vorgaben verwenden"
+  },
+  "siteProfileRemoved": {
+    "message": "Website-Profil entfernt. Es gelten die globalen Vorgaben."
+  },
+  "siteProfileSaved": {
+    "message": "Website-Einstellungen gespeichert."
+  },
+  "diagnosticsTarget": {
+    "message": "Video-Tab für die Diagnose"
+  },
+  "diagnosticsNoTabs": {
+    "message": "Kein erreichbarer Video-Tab"
+  },
+  "siteProfileChangeFailed": {
+    "message": "Website-Profile konnten nicht geändert werden. Bitte erneut versuchen."
   }
 }

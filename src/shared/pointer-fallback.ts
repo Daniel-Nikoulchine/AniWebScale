@@ -1,6 +1,5 @@
 import type { NativeMediaCommandName } from '../native/protocol';
 
-/** Direct media commands that can be issued without a native session. */
 export type DirectMediaCommand = Exclude<NativeMediaCommandName, 'play' | 'pause'>;
 
 export interface PointerFallbackInput {
@@ -20,8 +19,6 @@ export interface PointerFallbackCommand {
   value?: number;
 }
 
-/** Maps common player surfaces to a direct media operation used only when the
- * corresponding synthetic pointer event did not change media state. */
 export function selectPointerMediaFallback(input: PointerFallbackInput): PointerFallbackCommand | null {
   if (input.event === 'wheel') {
     if (!Number.isFinite(input.deltaY) || input.deltaY === 0) return null;

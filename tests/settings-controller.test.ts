@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   collectRenderSettings,
@@ -79,6 +78,20 @@ describe('syncRenderSettings', () => {
     expect(changed).toBe(true);
     expect(controls.mode.value).toBe('A');
     expect(controls.statistics.checked).toBe(false);
+  });
+
+  it('restores defaults when removal events omit newValue', () => {
+    const controls = makeControls();
+    controls.mode.value = 'B';
+    controls.statistics.checked = true;
+    const extensionEnabled = document.createElement('input');
+    extensionEnabled.checked = false;
+    syncRenderSettings({
+      mode: { oldValue: 'B' }, statsEnabled: { oldValue: true }, extensionEnabled: { oldValue: false },
+    }, controls, { extensionEnabled });
+    expect(controls.mode.value).toBe('A');
+    expect(controls.statistics.checked).toBe(false);
+    expect(extensionEnabled.checked).toBe(true);
   });
 
   it('skips a corrupt value that matches no option instead of blanking the select', () => {

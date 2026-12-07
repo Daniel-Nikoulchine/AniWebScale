@@ -1,8 +1,3 @@
-/**
- * Worker protocol seam: reply guard, message builders and the code literals
- * the import-free worker inlines. The builders are the only sanctioned way to
- * construct messages, so malformed inputs must be handled predictably here.
- */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';

@@ -24,7 +24,7 @@ N = 12
 
 
 def seq(port, token, frame):
-    m.http_upscale(port, token, frame, W, H, TW, TH)  # warmup
+    m.http_upscale(port, token, frame, W, H, TW, TH)
     times = []
     for _ in range(N):
         t0 = time.perf_counter()
@@ -34,7 +34,7 @@ def seq(port, token, frame):
 
 
 def conc(port, token, frame, workers):
-    m.http_upscale(port, token, frame, W, H, TW, TH)  # warmup
+    m.http_upscale(port, token, frame, W, H, TW, TH)
     def one(_):
         t0 = time.perf_counter()
         m.http_upscale(port, token, frame, W, H, TW, TH)
@@ -57,7 +57,6 @@ def main():
               f"p90 {sorted(s)[int(N * 0.9) - 1]:6.1f} ms")
         for workers in (2, 3, 4):
             c = conc(port, token, frame, workers)
-            # Throughput view: N requests, makespan-equivalent per completion.
             print(f"concurrent x{workers}:    per-req median {statistics.median(c):6.1f} ms "
                   f"p90 {c[int(N * 0.9) - 1]:6.1f} ms  "
                   f"-> max {1000.0 / statistics.median(c) * workers:5.1f} fps iff parallel")

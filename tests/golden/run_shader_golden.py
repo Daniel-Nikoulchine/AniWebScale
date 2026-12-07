@@ -38,9 +38,6 @@ DEFAULT_THRESHOLDS = {
     "official": {"minimum_ssim": 0.985, "maximum_rmse": 0.035, "maximum_p99_absolute": 0.135},
     "cross_backend": {"minimum_ssim": 0.995, "maximum_rmse": 0.015, "maximum_p99_absolute": 0.07},
 }
-# Fixed regression budgets. They cover the documented half-float storage and
-# cross-API sampler-rounding boundary without permitting the rejected FP16 CNN
-# arithmetic experiment (which fell as low as 0.888 SSIM against the oracle).
 
 
 def parse_args() -> argparse.Namespace:
@@ -76,8 +73,6 @@ def make_fixture() -> bytes:
     for y in range(SOURCE_HEIGHT):
         for x in range(SOURCE_WIDTH):
             offset = (y * SOURCE_WIDTH + x) * 4
-            # Anime-like fixture: flat fills, smooth gradients, high-contrast
-            # one-pixel line art, a curved outline, and a small texture patch.
             red = 38 + x * 150 // (SOURCE_WIDTH - 1)
             green = 34 + y * 130 // (SOURCE_HEIGHT - 1)
             blue = 142 - x * 72 // (SOURCE_WIDTH - 1) + y * 24 // (SOURCE_HEIGHT - 1)
@@ -102,8 +97,6 @@ def make_fixture() -> bytes:
 
 
 def ffmpeg_filter_path(path: Path) -> str:
-    # FFmpeg filtergraphs interpret the Windows drive colon even when argv is
-    # passed without a shell. Forward slashes plus an escaped colon are stable.
     value = path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
     return f"'{value}'"
 
@@ -125,8 +118,6 @@ def generate_official_references(ffmpeg: str, work_dir: Path) -> dict[str, str]:
     input_path.write_bytes(make_fixture())
     shader_hashes: dict[str, str] = {}
 
-    # Prove that FFmpeg/libplacebo is not silently applying a transfer function,
-    # range conversion, or RGBA channel reorder before it acts as the oracle.
     identity_path = reference_dir / "identity-transport.rgba16unorm"
     identity_filter = (
         f"hwupload,libplacebo=w={SOURCE_WIDTH}:h={SOURCE_HEIGHT}:format=rgba64le:"
@@ -217,8 +208,6 @@ def generate_official_references(ffmpeg: str, work_dir: Path) -> dict[str, str]:
             shader_hashes[f"{key}_4x"] = shader_hashes[key]
             print(f"Official GLSL {mode}/{quality} 4x")
 
-    # Repeated hooks must not be deduplicated by the oracle. A+A/B+B add a
-    # second restore invocation; C+A adds restore after denoise-upscale.
     for quality in QUALITIES:
         for single, repeated in (("A", "AA"), ("B", "BB"), ("C", "CA")):
             first = (reference_dir / f"{single}_{quality}.rgba16unorm").read_bytes()
@@ -318,8 +307,6 @@ def windowed_ssim(
     width: int,
     height: int,
 ) -> float:
-    # 7x7 normalized Gaussian windows, sigma=1.5. Only complete windows are
-    # evaluated so an implementation cannot hide border errors through padding.
     radius = 3
     sigma = 1.5
     one_dimensional = [math.exp(-(offset * offset) / (2.0 * sigma * sigma)) for offset in range(-radius, radius + 1)]
@@ -501,6 +488,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as error:  # Integration failures should stay concise in CI.
+    except Exception as error:
         print(f"shader-golden: {error}", file=sys.stderr)
         raise SystemExit(2)

@@ -248,7 +248,7 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await expect(mode.locator('option[value="GANX4"]')).toHaveCount(0);
     await expect(mode.locator('option[value="REALESRGANX4"]')).toHaveCount(0);
 
-    // RealESRGAN is a valid browser-only mode and must appear in the selector.
+    await popup.locator('.enhancement-advanced > summary').click();
     await expect(mode.locator('option[value="REALESRGAN"]')).toHaveCount(1);
     await mode.selectOption('REALESRGAN');
     await expect(mode.locator('option:checked')).toHaveText('Real-ESRGAN · Max detail');
@@ -423,11 +423,6 @@ test('starts only in player fullscreen, remains stable, and stops after exit', a
   test.setTimeout(90_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
   requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-  // SwiftShader (headless default) reports WebGPU but never settles queue
-  // completions for real work, so no frame ever completes and no canvas
-  // appears (measured: submits ok, onSubmittedWorkDone never resolves).
-  // The canvas path needs real GPU completions (verified headed on RX 6750
-  // XT). AdapterInfo is empty in both modes, so gate on the headed flag.
   requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
   await setExtensionSettings(extensionContext);
   await page.goto('/layers.html');
@@ -460,9 +455,6 @@ for (const mode of ['A', 'B', 'C', 'AA', 'BB', 'CA'] as const) {
     test.setTimeout(90_000);
     const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
     requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-    // First-frame presentation needs real GPU queue completions: headless
-    // SwiftShader submits work but never resolves onSubmittedWorkDone, so no
-    // canvas appears, opacity never drops and the watchdog churns the session.
     requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
     await setExtensionSettings(extensionContext, true, {
       mode,
@@ -489,9 +481,6 @@ test('redirects a direct video fullscreen request before automatic WebGPU startu
   test.setTimeout(90_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
   requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-  // First-frame presentation needs real GPU queue completions: headless
-  // SwiftShader submits work but never resolves onSubmittedWorkDone, so no
-  // canvas appears, opacity never drops and the watchdog churns the session.
   requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
   await setExtensionSettings(extensionContext);
   await page.goto('/layers.html');
@@ -515,10 +504,6 @@ test('normalizes a broad page fullscreen to the compact player surface', async (
   test.setTimeout(90_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
   requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-  // A stable enhanced session needs real GPU queue completions: headless
-  // SwiftShader submits work but never resolves onSubmittedWorkDone, so no
-  // frame presents and the watchdog keeps restarting the session (and its
-  // fullscreen layout) instead of settling it.
   requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
   await setExtensionSettings(extensionContext);
   await page.goto('/layers.html');
@@ -526,9 +511,6 @@ test('normalizes a broad page fullscreen to the compact player surface', async (
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
   await expect(page.locator('#layer-video')).toHaveAttribute('data-anime4k-applied', 'true', { timeout: 60_000 });
   await expect(page.locator('#player')).toHaveAttribute('data-anime4k-fullscreen-root', 'true');
-  // The rendered canvas hides the source video with opacity: 0. Exercise the
-  // delayed resize reconcile that previously mistook that for a page-hidden
-  // video and removed the fullscreen layout again.
   await page.evaluate(() => window.dispatchEvent(new Event('resize')));
   await page.waitForTimeout(250);
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.tagName)).toBe('HTML');
@@ -545,13 +527,48 @@ test('normalizes a broad page fullscreen to the compact player surface', async (
   await expect(page.locator('h1')).toHaveCSS('visibility', 'visible');
 });
 
+for (const scenario of [
+  { name: 'direct video fullscreen in body', parent: 'body', button: '#enter-video-fullscreen' },
+  { name: 'document fullscreen with a video in body', parent: 'body', button: '#enter-page-fullscreen' },
+  { name: 'document fullscreen with a broad main container', parent: 'main', button: '#enter-page-fullscreen' },
+] as const) {
+  test(`isolates and restores an unwrapped video during ${scenario.name}`, async ({ extensionContext, extensionPage: page }) => {
+    test.setTimeout(90_000);
+    requireOrSkipCapability(await page.evaluate(() => Boolean(navigator.gpu)), 'WebGPU is unavailable.');
+    requireOrSkipCapability(process.env.E2E_HEADED === '1', 'Canvas presentation requires headed Chromium with a real GPU.');
+    await setExtensionSettings(extensionContext);
+    await page.goto('/layers.html');
+    requireOrSkipCapability(await page.evaluate(() => document.fullscreenEnabled), 'The Fullscreen API is unavailable.');
+    await expect(page.locator('#layer-video')).toHaveAttribute('data-anime4k-auto-fullscreen', 'true');
+    await page.evaluate(async parentTag => {
+      const video = document.querySelector<HTMLVideoElement>('#layer-video')!;
+      const parent = parentTag === 'main' ? document.body.appendChild(document.createElement('main')) : document.body;
+      if (parentTag === 'main') Object.assign(parent.style, { width: '100%', height: '900px' });
+      parent.appendChild(video);
+      document.querySelector('#player')!.remove();
+      await video.play();
+    }, scenario.parent);
+    await page.locator(scenario.button).click();
+    const surface = page.locator('[data-anime4k-player-surface]');
+    await expect(surface).toHaveCount(1);
+    await expect(surface).toHaveAttribute('data-anime4k-fullscreen-root', 'true');
+    await expect(page.locator('#layer-video')).toHaveAttribute('data-anime4k-applied', 'true', { timeout: 60_000 });
+    await expect(surface.locator(':scope > canvas')).toHaveCSS('visibility', 'visible');
+    await expect(surface.locator(OVERLAY_SELECTOR)).toHaveCSS('display', 'block');
+    await expect(page.locator('h1')).toHaveCSS('visibility', 'hidden');
+    await expect.poll(() => page.locator('#layer-video').evaluate((video: HTMLVideoElement) => video.paused)).toBe(false);
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(surface).toHaveCount(0);
+    await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-applied', 'true');
+    await expect(page.locator('h1')).toHaveCSS('visibility', 'visible');
+    expect(await page.locator('#layer-video').evaluate(video => video.parentElement?.tagName.toLowerCase())).toBe(scenario.parent);
+  });
+}
+
 test('enforces one automatic renderer while fullscreen moves between videos', async ({ extensionContext, extensionPage: page }) => {
   test.setTimeout(90_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
   requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-  // First-frame presentation needs real GPU queue completions: headless
-  // SwiftShader submits work but never resolves onSubmittedWorkDone, so no
-  // canvas appears and opacity never drops.
   requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
   await setExtensionSettings(extensionContext);
   await page.goto('/media.html');
@@ -573,6 +590,7 @@ test('releases WebGPU and overlay state across twenty real start-stop cycles', a
   test.setTimeout(240_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
   requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
+  requireOrSkipCapability(process.env.E2E_HEADED === '1', 'GPU start-stop cycles require headed Chromium with a real GPU.');
   await setExtensionSettings(extensionContext);
   await page.goto('/layers.html');
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(1);
@@ -610,9 +628,6 @@ test('runs frame generation without enhancement effects when mode is Off', async
   await page.goto('/layers.html');
   const enabled = await page.evaluate(() => document.fullscreenEnabled);
   requireOrSkipCapability(enabled, 'This Chromium build does not expose the Fullscreen API in the current mode.');
-  // First-frame presentation needs real GPU queue completions: headless
-  // SwiftShader submits work but never resolves onSubmittedWorkDone, so no
-  // canvas appears and opacity never drops.
   requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
 
   await page.locator('#enter-fullscreen').click();
@@ -639,4 +654,48 @@ test('reinjects after navigation without leaving overlay hosts on an empty page'
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(0);
   await page.goBack();
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(3);
+});
+
+
+test('website profiles preserve global defaults and survive popup reload', async ({ extensionContext, extensionPage }) => {
+  await setExtensionSettings(extensionContext, true, { mode: 'A', quality: 'M' });
+  const worker = extensionContext.serviceWorkers().find(item => item.url().startsWith(`chrome-extension://${EXTENSION_ID}/`))!;
+  const tabId = await worker.evaluate(async () => {
+    const tabs = await chrome.tabs.query({});
+    return tabs.find(tab => tab.url === 'http://127.0.0.1:4173/media.html')?.id;
+  });
+  expect(tabId).toBeDefined();
+  const popup = await extensionContext.newPage();
+  await popup.addInitScript(({ sourceTabId }) => {
+    const query = chrome.tabs.query.bind(chrome.tabs);
+    chrome.tabs.query = async queryInfo => queryInfo.active
+      ? [await chrome.tabs.get(sourceTabId)] : query(queryInfo);
+  }, { sourceTabId: tabId! });
+  const options = await extensionContext.newPage();
+  try {
+    await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html`);
+    await expect(popup.locator('#remember-site-profile')).toBeEnabled();
+    await expect(popup.locator('#quick-profile')).toHaveValue('standard');
+    await popup.locator('#site-profile-toggle label').click();
+    await expect(popup.locator('#remember-site-profile')).toBeChecked();
+    await expect(popup.locator('#enhancement-controls')).not.toHaveAttribute('inert');
+    await popup.locator('#quick-profile').selectOption('denoise');
+    await expect.poll(() => worker.evaluate(async () => (await chrome.storage.local.get<Record<string, { mode?: string }>>('aniwebscaleSiteProfileV1:http://127.0.0.1:4173'))['aniwebscaleSiteProfileV1:http://127.0.0.1:4173']?.mode)).toBe('C');
+    expect(await worker.evaluate(async () => (await chrome.storage.local.get('mode')).mode)).toBe('A');
+    await popup.reload();
+    await expect(popup.locator('#quick-profile')).toHaveValue('denoise');
+    await expect(popup.locator('#remember-site-profile')).toBeChecked();
+
+    await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
+    await expect(options.locator('#quick-profile')).toHaveValue('standard');
+    const row = options.locator('#site-profiles .site-row').filter({ hasText: 'http://127.0.0.1:4173' });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(popup.locator('#remember-site-profile')).not.toBeChecked();
+    await expect(popup.locator('#quick-profile')).toHaveValue('standard');
+    await expect(extensionPage.locator('video[data-anime4k-video-id]')).toHaveCount(3);
+  } finally {
+    await options.close();
+    await popup.close();
+  }
 });

@@ -1,10 +1,3 @@
-// Shared GPU-preproc body for the RealESRGAN host.
-//
-// RGBA8 interleaved -> planar RGB [0,1]. Included by both
-// realesrgan_spike_preproc.comp (CHANNEL_TYPE=float16_t) and
-// realesrgan_spike_preproc_f32.comp (CHANNEL_TYPE=float); the only difference
-// between the two is the destination channel type. CHANNEL_TYPE is supplied
-// by the build (-DCHANNEL_TYPE=...) together with the -I include path.
 layout (constant_id = 0) const int bgr = 0;
 
 layout (binding = 0) readonly buffer bottom_blob { uint bottom_blob_data[]; };
@@ -25,7 +18,6 @@ void main()
         return;
     const int idx = gy * p.w + gx;
     const uint rgba = bottom_blob_data[idx];
-    // rgba is little-endian: R in bits 0..7, G 8..15, B 16..23, A 24..31
     uint r_u = (rgba >> 0)  & 0xFFu;
     uint g_u = (rgba >> 8)  & 0xFFu;
     uint b_u = (rgba >> 16) & 0xFFu;

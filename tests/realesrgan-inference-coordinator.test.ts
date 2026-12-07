@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InferenceSession } from 'onnxruntime-web';
 import { RealEsrganInferenceCoordinator, type RealEsrganInferenceHost } from '../src/core/realesrgan-inference-coordinator';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from '../src/core/realesrgan-runner';
@@ -39,6 +39,10 @@ function fakeSession(): InferenceSession {
 }
 
 describe('RealEsrganInferenceCoordinator', () => {
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
   describe('runner wrappers', () => {
     it('runWorkerInference delegates to the runner and the guard', async () => {
       const runFrame = vi.fn(async () => RESULT);
@@ -77,31 +81,25 @@ describe('RealEsrganInferenceCoordinator', () => {
     });
   });
 
-  describe('fallback session memo', () => {
-    it('memoizes per shape and keys the full-shape warmup handle', async () => {
+  describe('fallback session access', () => {
+    it('delegates the requested shape and keys the full-shape warmup handle', async () => {
       const session = fakeSession();
       const getSession = vi.fn(async () => session);
       const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), getSession);
 
-      const a = coordinator.ensureFallbackSessionFor(8, 8);
-      const b = coordinator.ensureFallbackSessionFor(8, 8);
-      expect(a).toBe(b);
-      await expect(a).resolves.toBe(session);
-      expect(getSession).toHaveBeenCalledTimes(1);
+      await expect(coordinator.ensureFallbackSessionFor(8, 8)).resolves.toBe(session);
+      expect(getSession).toHaveBeenCalledWith(8, 8);
 
-      // The full-shape warmup asks for the host's inference dimensions.
       await expect(coordinator.ensureFallbackSession()).resolves.toBe(session);
       expect(getSession).toHaveBeenLastCalledWith(64, 64);
-      expect(getSession).toHaveBeenCalledTimes(2);
     });
 
-    it('drops a rejected build so the next call retries', async () => {
+    it('passes a rejected build through so the next call retries', async () => {
       const session = fakeSession();
       const getSession = vi.fn()
         .mockRejectedValueOnce(new Error('build failed'))
         .mockResolvedValueOnce(session);
       const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), getSession);
-
       await expect(coordinator.ensureFallbackSessionFor(8, 8)).rejects.toThrow('build failed');
       await expect(coordinator.ensureFallbackSessionFor(8, 8)).resolves.toBe(session);
       expect(getSession).toHaveBeenCalledTimes(2);
@@ -115,6 +113,65 @@ describe('RealEsrganInferenceCoordinator', () => {
   });
 
   describe('runSessionInference', () => {
+    it('clears both deadlines after a successful frame', async () => {
+      vi.useFakeTimers();
+      const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), async () => fakeSession());
+      await expect(coordinator.runSessionInference(new Float32Array(3 * 4 * 4), 4, 4))
+        .resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('clears the build deadline when session creation rejects', async () => {
+      vi.useFakeTimers();
+      const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), async () => {
+        throw new Error('session creation failed');
+      });
+      await expect(coordinator.runSessionInference(new Float32Array(3), 1, 1))
+        .rejects.toThrow('session creation failed');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('clears both deadlines when inference rejects', async () => {
+      vi.useFakeTimers();
+      const session = fakeSession();
+      vi.mocked(session.run).mockRejectedValueOnce(new Error('inference failed'));
+      const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), async () => session);
+      await expect(coordinator.runSessionInference(new Float32Array(3), 1, 1))
+        .rejects.toThrow('inference failed');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still bounds a hung session build and retries on the next frame', async () => {
+      vi.useFakeTimers();
+      const getSession = vi.fn<() => Promise<InferenceSession>>()
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValue(fakeSession());
+      const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), getSession);
+      const first = coordinator.runSessionInference(new Float32Array(3), 1, 1).catch(error => error);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await first).toMatchObject({
+        message: 'RealESRGAN fallback session build timed out after 30000ms',
+        code: 'infer-retry',
+      });
+      await expect(coordinator.runSessionInference(new Float32Array(3), 1, 1))
+        .resolves.toEqual(new Float32Array([1, 2, 3, 4]));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still bounds a hung inference with a transient timeout', async () => {
+      vi.useFakeTimers();
+      const session = fakeSession();
+      vi.mocked(session.run).mockImplementationOnce(() => new Promise(() => undefined));
+      const coordinator = new RealEsrganInferenceCoordinator(makeHost(null), async () => session);
+      const failed = coordinator.runSessionInference(new Float32Array(3), 1, 1).catch(error => error);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await failed).toMatchObject({
+        message: 'RealESRGAN session run timed out after 30000ms',
+        code: 'infer-retry',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('builds a float32 tensor, runs the session and returns the output data', async () => {
       const session = fakeSession();
       const getSession = vi.fn(async () => session);

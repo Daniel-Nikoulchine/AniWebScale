@@ -183,7 +183,6 @@ h1 em, h2 em { color: var(--primary); font-style: normal; }
   .site-header { background: var(--paper); }
 }
 
-/* Keep functional copy comfortably readable across the landing page. */
 .site-header nav a,
 .button-small,
 .text-link,
@@ -201,7 +200,6 @@ h1 em, h2 em { color: var(--primary); font-style: normal; }
 .footer-bottom,
 .toast { font-size: 12px; }
 
-/* Compact badges and labels remain smaller than body copy, but no longer tiny. */
 .eyebrow,
 .window-bar p,
 .preview-label,
@@ -216,7 +214,6 @@ h1 em, h2 em { color: var(--primary); font-style: normal; }
 
 .availability-note { font-size: 12px !important; }
 
-/* Coming-soon store badges: gentle pulse so the placeholder reads as intentional. */
 .store-status { animation: store-badge-pulse 2.6s ease-in-out infinite; }
 @keyframes store-badge-pulse {
   0%, 100% { opacity: 1; }

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IframeSiteAccessManager, type IframeSiteAccessDeps } from '../src/background/iframe-site-access';
 import { iframeOriginForAccess, looksLikeEmbeddedPlayer } from '../src/core/iframe-site-access';
 
-// ── iframeOriginForAccess ────────────────────────────────────────────────
 
 function fakeIframe(src: string | null): HTMLIFrameElement {
   return {
@@ -37,7 +36,6 @@ describe('iframeOriginForAccess', () => {
   });
 });
 
-// ── looksLikeEmbeddedPlayer ──────────────────────────────────────────────
 
 interface Rect {
   width: number;
@@ -97,7 +95,6 @@ describe('looksLikeEmbeddedPlayer', () => {
   });
 });
 
-// ── IframeSiteAccessManager ──────────────────────────────────────────────
 
 function installDeps(overrides: Partial<IframeSiteAccessDeps> = {}) {
   let clock = 1000;
@@ -220,7 +217,6 @@ describe('IframeSiteAccessManager', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    // The late first response must not clear the second prompt's pending token.
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({
       ok: true,
       outcome: 'suppressed',
@@ -249,10 +245,6 @@ describe('IframeSiteAccessManager', () => {
   });
 });
 
-// ── installIframeSiteAccessProbe ─────────────────────────────────────────
-//
-// The probe guards itself with a module-level install flag, so every test
-// re-imports a fresh module copy via vi.resetModules() and dynamic import.
 
 interface ProbeHarness {
   handlers: Record<string, () => void>;
@@ -353,12 +345,6 @@ describe('installIframeSiteAccessProbe', () => {
   });
 });
 
-// ── installIframeSiteAccessProbe — embedded player appearance ────────────
-//
-// AniWorld leaves the player iframe empty at load and points it at the
-// hoster (VOE, Doodstream, Filemoon, Vidmoly) only after a hoster button
-// was clicked. The probe must pick that up from DOM mutations, without any
-// fullscreen involvement.
 
 interface AppearanceHarness {
   triggerMutation: () => void;
@@ -415,7 +401,6 @@ describe('installIframeSiteAccessProbe (embedded player appearance)', () => {
     vi.useRealTimers();
   });
 
-  /** Let the probe's async settings read settle before asserting a no-send. */
   async function settle(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
@@ -434,7 +419,6 @@ describe('installIframeSiteAccessProbe (embedded player appearance)', () => {
       type: 'SITE_ACCESS_IFRAME_REQUEST',
       origin: 'https://voe.sx',
     }));
-    // Embedded reporting never leaves fullscreen: there is none.
     expect(harness.exitFullscreen).not.toHaveBeenCalled();
   });
 
@@ -508,7 +492,6 @@ describe('installIframeSiteAccessProbe (embedded player appearance)', () => {
       () => [iframe],
       { ok: true, outcome: 'injected' },
     );
-    // Install-time scan sees the 0x0 pre-layout box and schedules a re-check.
     await vi.advanceTimersByTimeAsync(1_000);
     expect(harness.sendMessage).not.toHaveBeenCalled();
     sized = true;

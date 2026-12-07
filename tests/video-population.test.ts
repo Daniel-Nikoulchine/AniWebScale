@@ -11,8 +11,6 @@ import {
 } from '../src/core/video-population';
 import type { VideoEnhancer } from '../src/core/video-enhancer';
 
-// The map is keyed by the video element identity, so plain objects work as
-// stand-ins for HTMLVideoElement in a node environment.
 function fakeVideo(id: string): HTMLVideoElement {
   return { dataset: { id } } as unknown as HTMLVideoElement;
 }
@@ -23,7 +21,6 @@ function fakeEnhancer(id: string): VideoEnhancer {
 
 describe('enhancer-map', () => {
   beforeEach(() => {
-    // Reset the module-level map between tests.
     for (const video of getAllManagedVideos()) dissociateEnhancer(video);
   });
 
@@ -70,7 +67,12 @@ describe('enhancer-map', () => {
   });
 
   it('treats dissociating an unknown video as a no-op', () => {
-    expect(() => dissociateEnhancer(fakeVideo('ghost'))).not.toThrow();
+    const video = fakeVideo('managed');
+    const enhancer = fakeEnhancer('kept');
+    associateEnhancer(video, enhancer);
+    dissociateEnhancer(fakeVideo('ghost'));
+    expect(getEnhancer(video)).toBe(enhancer);
+    expect(getAllManagedVideos()).toEqual([video]);
   });
 });
 
@@ -92,8 +94,6 @@ function fakeStashedEnhancer(src: string): FakeStashedEnhancer {
 
 describe('enhancer-stash', () => {
   beforeEach(() => {
-    // The module uses window.setTimeout / window.clearTimeout; expose the
-    // node timer functions under a window stub so fake timers can drive them.
     vi.useFakeTimers();
     vi.stubGlobal('window', {
       setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),

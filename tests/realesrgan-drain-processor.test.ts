@@ -27,7 +27,6 @@ function makeRunner(runFrame: RealEsrganInferenceRunner['runFrame']): RealEsrgan
   return { runFrame };
 }
 
-/** A claim whose readback buffer maps synchronously to a fresh backing array. */
 function makeClaim(byteLength: number): RealEsrganStagingClaim {
   const bytes = new Uint8Array(byteLength);
   for (let i = 0; i < bytes.length; i += 1) bytes[i] = (i * 7) % 251;
@@ -161,17 +160,14 @@ describe('RealEsrganDrainProcessor', () => {
     expect(h.host.claimPresentation).toHaveBeenCalledWith(1);
     expect(h.state.firstResultLanded).toBe(true);
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
-    expect(h.recordPhaseSample.mock.calls[0][7]).toBe(false); // servedNative
-    expect(h.recordPhaseSample.mock.calls[0][6]).toBe(true);  // inferUsedRunner
+    expect(h.recordPhaseSample.mock.calls[0][7]).toBe(false);
+    expect(h.recordPhaseSample.mock.calls[0][6]).toBe(true);
 
-    // A different frame number makes claimPresentation accept; the identical
-    // bytes build the still-run. The 3rd identical arrival holds.
     await h.processor.drain(makeClaim(h.host.readbackByteLength), 2);
     await h.processor.drain(makeClaim(h.host.readbackByteLength), 3);
 
     expect(runFrame).toHaveBeenCalledTimes(2);
     expect(h.outputWriter.writeRgbaResult).toHaveBeenCalledTimes(2);
-    // Held frame records no phase sample: only frames 1 and 2 did.
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(2);
   });
 
@@ -184,7 +180,6 @@ describe('RealEsrganDrainProcessor', () => {
     expect(h.host.notePresentedDropped).toHaveBeenCalledOnce();
     expect(h.outputWriter.writeRgbaResult).not.toHaveBeenCalled();
     expect(h.state.firstResultLanded).toBe(false);
-    // Timings still record for the completed frame.
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
   });
 
@@ -197,7 +192,6 @@ describe('RealEsrganDrainProcessor', () => {
 
     expect(h.host.handleInferenceError).toHaveBeenCalledWith(failure, 'infer');
     expect(h.host.releaseStagingClaim).toHaveBeenCalledWith(claim);
-    // A failed frame still records a (partial) phase sample, like before.
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
   });
 });

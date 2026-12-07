@@ -1,6 +1,3 @@
-/**
- * Hebel 1.4 tests: frame hashing and the 3-consecutive StillframeTracker rule.
- */
 import { describe, expect, it } from 'vitest';
 import {
   hashFrameBytes,
@@ -13,7 +10,7 @@ describe('hashFrameBytes', () => {
     const a = new Uint8Array(4096).fill(7);
     const b = new Uint8Array(4096).fill(7);
     b[1024] = 8;
-    expect(hashFrameBytes(a)).toBe(hashFrameBytes(a));
+    expect(hashFrameBytes(a.slice())).toBe(hashFrameBytes(a));
     expect(hashFrameBytes(a)).not.toBe(hashFrameBytes(b));
   });
 
@@ -23,16 +20,11 @@ describe('hashFrameBytes', () => {
     );
   });
 
-  it('sees sparse single-byte changes (stride coverage)', () => {
+  it.each([0, 16, 32, 2000, 4080])('detects a sampled-byte change at offset %i', offset => {
     const base = new Uint8Array(4096).fill(128);
-    for (const offset of [0, 15, 16, 17, 2000, 4095]) {
-      const changed = new Uint8Array(base);
-      changed[offset] = 129;
-      // Stride-16 sampling misses offsets that are not multiples of 16;
-      // the contract is detection of frame-level change, which always
-      // flips sampled bytes on real content (dither, noise, motion).
-      if (offset % 16 === 0) expect(hashFrameBytes(changed)).not.toBe(hashFrameBytes(base));
-    }
+    const changed = new Uint8Array(base);
+    changed[offset] = 129;
+    expect(hashFrameBytes(changed)).not.toBe(hashFrameBytes(base));
   });
 });
 
@@ -65,7 +57,6 @@ describe('StillframeTracker', () => {
     const tracker = new StillframeTracker();
     expect(tracker.observe(11, 'g')).toBe(1);
     expect(tracker.observe(11, 'g')).toBe(2);
-    // Different frame arrives before the third repeat: back to 1.
     expect(tracker.observe(12, 'g')).toBe(1);
     expect(tracker.observe(12, 'g')).toBe(2);
     expect(tracker.observe(12, 'g') >= STILLFRAME_HOLD_AFTER).toBe(true);

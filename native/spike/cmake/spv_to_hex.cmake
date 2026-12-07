@@ -1,8 +1,3 @@
-# must define SHADER_SRC (spv file), SHADER_COMP_HEADER (output), SHADER_SYMBOL (C symbol)
-#
-# Emits a uint32_t[] SPIR-V image. SPIR-V words are little-endian on disk, so
-# each word is assembled from 4 hex byte-pairs in reverse order: bytes
-# 03 02 23 07 form the word 0x07230203.
 
 file(READ ${SHADER_SRC} spv_bytes HEX)
 string(LENGTH "${spv_bytes}" spv_hex_len)

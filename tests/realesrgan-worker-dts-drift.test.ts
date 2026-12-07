@@ -1,12 +1,3 @@
-/**
- * Worker .d.ts drift guard.
- *
- * The worker is plain JS with no runtime types; the `.d.ts` mirror is the
- * only thing tests and tooling see. This parses the worker's module-scope
- * exports and the mirror's declarations and fails when they diverge — a new
- * worker export without a declaration (or a stale declaration) is caught here
- * instead of as an implicit `any` in a test.
- */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';

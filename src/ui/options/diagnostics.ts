@@ -1,4 +1,5 @@
-import { NATIVE_HOST_NAME } from '../../native/protocol';
+import { NATIVE_PROTOCOL_VERSION } from '../../native/protocol';
+import { NativeMessagingClient, createRequestId } from '../../native/client';
 import { message } from '../i18n';
 
 export type CapabilityStatus = 'available' | 'unavailable' | 'windows-only';
@@ -11,33 +12,31 @@ export function setBadge(el: HTMLElement, text: string, ok: boolean | null): voi
   else el.classList.add('checking');
 }
 
-function probeNativeHost(): Promise<boolean> {
-  return new Promise(resolve => {
-    let settled = false;
-    const settle = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    try {
-      const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
-      const timer = setTimeout(() => {
-        try { port.disconnect(); } catch { /* already disconnected */ }
-        settle(true);
-      }, 300);
-      port.onDisconnect.addListener(() => {
-        clearTimeout(timer);
-        settle(!chrome.runtime.lastError);
-      });
-    } catch {
-      settle(false);
-    }
-  });
+export type NativeHostKind = 'windows-capture' | 'linux-vulkan' | 'unavailable';
+
+export async function probeNativeHost(): Promise<NativeHostKind> {
+  const client = new NativeMessagingClient();
+  const requestBase = () => ({ requestId: createRequestId(), protocolVersion: NATIVE_PROTOCOL_VERSION });
+  try {
+    client.connect();
+    const ready = await client.request({ ...requestBase(), type: 'hello' }, 8000);
+    if (ready.type !== 'ready') return 'unavailable';
+    const capabilities = await client.request({ ...requestBase(), type: 'capabilities' }, 8000);
+    if (capabilities.type !== 'capabilities') return 'unavailable';
+    if (capabilities.windowsCapture && capabilities.d3d11) return 'windows-capture';
+    if (capabilities.realesrganVulkan && capabilities.realesrganHttp) return 'linux-vulkan';
+    return 'unavailable';
+  } catch {
+    return 'unavailable';
+  } finally {
+    client.disconnect();
+  }
 }
 
 export interface SystemStatus {
   webgpu: Exclude<CapabilityStatus, 'windows-only'>;
   native: CapabilityStatus;
+  nativeKind: NativeHostKind;
 }
 
 export async function renderSystemStatus(): Promise<SystemStatus> {
@@ -48,9 +47,7 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
   if (navigator.gpu) {
     try {
       webgpuOk = Boolean(await navigator.gpu.requestAdapter());
-    } catch {
-      // WebGPU exists but no adapter; stays unavailable.
-    }
+    } catch { void 0; }
   }
   setBadge(
     webgpuEl,
@@ -58,25 +55,21 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
     webgpuOk,
   );
 
-  const isWindows = /win/i.test(navigator.platform) || navigator.userAgent.includes('Windows');
-  if (!isWindows) {
-    setBadge(nativeEl, message('statusWindowsOnly', 'Windows only'), null);
-    return { webgpu: webgpuOk ? 'available' : 'unavailable', native: 'windows-only' };
-  }
-
-  const installed = await probeNativeHost();
-  setBadge(
-    nativeEl,
-    installed ? message('statusAvailable', 'Available') : message('statusUnavailable', 'Unavailable'),
-    installed,
-  );
+  const nativeKind = await probeNativeHost();
+  const installed = nativeKind !== 'unavailable';
+  const text = nativeKind === 'windows-capture'
+    ? message('nativeWindowsAvailable', 'Windows capture available')
+    : nativeKind === 'linux-vulkan'
+      ? message('nativeVulkanAvailable', 'Linux Vulkan inference available')
+      : message('statusUnavailable', 'Unavailable');
+  setBadge(nativeEl, text, installed);
   return {
     webgpu: webgpuOk ? 'available' : 'unavailable',
     native: installed ? 'available' : 'unavailable',
+    nativeKind,
   };
 }
 
-/** Boot a real WebGPU device and draw one triangle. */
 export async function runWebGpuTestRender(): Promise<boolean> {
   if (!navigator.gpu) return false;
   try {
@@ -137,9 +130,7 @@ export async function copyText(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fall through to the textarea fallback.
-    }
+    } catch { void 0; }
   }
   const textarea = document.createElement('textarea');
   textarea.value = text;

@@ -59,7 +59,6 @@ describe('RealEsrganStagingSlots', () => {
     slots.release(first);
     const foreign: RealEsrganStagingClaim = { index: 0, buffer: {} as GPUBuffer };
     slots.release(foreign);
-    // The foreign release must not have freed slot 0 out from under a claim.
     expect(slots.claim()).toBe(first);
     expect(slots.claim()).toBeNull();
     slots.release(second);
@@ -89,12 +88,9 @@ describe('RealEsrganStagingSlots', () => {
     const second = slots.claim()!;
     slots.markPending(first, 1);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    // A second markPending without an intervening take/release must not leak
-    // the first claim's slot: it is released, and the new claim is pending.
     slots.markPending(second, 2);
     expect(warn).toHaveBeenCalled();
     expect(slots.takePending()).toEqual({ claim: second, frame: 2 });
-    // The first slot is free again (third claim reuses it), the second is busy.
     expect(slots.claim()).toBe(first);
     expect(slots.claim()).toBeNull();
     warn.mockRestore();

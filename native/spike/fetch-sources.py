@@ -38,7 +38,7 @@ def extract_tar_gz(data: bytes, destination: Path, strip: int = 1) -> None:
         for member in archive.getmembers():
             parts = member.name.split("/", 1)
             if len(parts) != 2:
-                continue  # top-level directory entry itself
+                continue
             member.name = parts[1]
             archive.extract(member, destination)
 

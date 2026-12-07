@@ -1,15 +1,3 @@
-/**
- * Clip page driver for the RealESRGAN E2E gate (single source of truth).
- *
- * Renders the fixture page the extension enhances: video element, console
- * mirror, bridge driver, fullscreen handling. The runner serves this string
- * and asserts on the lines the page forwards. Driver data (knob payload,
- * query keys, bridge action names) arrives as e2eDataJson rendered by the
- * runner from the knob registry: the page carries data, never logic.
- *
- * @param {string} e2eDataJson JSON driver data (already angle-bracket safe)
- * @returns {string} complete clip.html document
- */
 export function renderClipPage(e2eDataJson) {
   return `<!doctype html><html><head><style>
       html,body{margin:0;background:#000;height:100%;overflow:hidden}

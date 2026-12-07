@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Build the WASM-SIMD pixel kernels for the RealESRGAN worker (Hebel E5).
- *
- * Runs `cargo build --release --target wasm32-unknown-unknown` in
- * native/wasm-pixels (plain cdylib, no wasm-pack/bindgen: the module owns
- * its memory and talks byte offsets) and copies the artifact to
- * wasm/pixels.wasm, from where webpack ships it verbatim to
- * chunks/pixels.wasm next to the worker.
- *
- * Idempotent by content hash: `native/wasm-pixels/source-hash.txt` pins the
- * sha256 of the crate source tree that the committed bytes were built from.
- * `--check` fails when that pinned hash no longer matches the source tree
- * (source drift) instead of comparing mtimes. The wasm artifact itself is a
- * git-ignored build output, so a missing artifact is reported but not fatal in
- * a fresh checkout; cargo-missing handling is unchanged.
- */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -30,7 +14,6 @@ const builtWasm = join(
   crateDir, 'target', 'wasm32-unknown-unknown', 'release', 'aniwebscale_pixels.wasm',
 );
 
-/** All crate source files except the cargo target directory, in stable order. */
 function crateSourceFiles(dir = crateDir) {
   const files = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -42,7 +25,6 @@ function crateSourceFiles(dir = crateDir) {
   return files.sort();
 }
 
-/** sha256 over "<repo-relative path>\0<contents>\0" for every crate source file. */
 function crateSourceHash() {
   const hash = createHash('sha256');
   for (const file of crateSourceFiles()) {
@@ -66,13 +48,6 @@ function haveCargo() {
   return spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 }
 
-/**
- * System toolchains (distro `rust`, no rustup) ship host-only std, so the
- * wasm32 target directory is absent and `cargo build --target …` fails with
- * a raw rustc dump. Treat that like the cargo-missing case: keep a
- * previously built artifact with a loud warning instead of aborting every
- * dev/prod build. `--check` still fails so CI can require a real rebuild.
- */
 function haveWasmTarget() {
   const sysroot = spawnSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' });
   if (sysroot.status !== 0 || !sysroot.stdout) return true;
@@ -80,7 +55,6 @@ function haveWasmTarget() {
   return existsSync(rustlib);
 }
 
-/** Actionable hint for a cargo without the wasm target. */
 function missingWasmTargetHint() {
   return haveWasmTarget()
     ? ''

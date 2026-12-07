@@ -36,12 +36,6 @@ function videoCandidate(videoId: string, rect: Rect, parentNode: Element | null 
   };
 }
 
-/**
- * The AniWorld hoster-frame scenario: the video lives in a cross-origin
- * player iframe whose viewport is much smaller than the physical screen, and
- * the top document denies every property read. isVideoInFullscreenContext
- * must be false there; only the own-viewport signal can elect the video.
- */
 function installCrossOriginHosterFrame(): void {
   const crossOriginTop: Record<string, unknown> = {};
   Object.defineProperty(crossOriginTop, 'document', {
@@ -122,8 +116,6 @@ describe('electFullscreenCandidate', () => {
 
   it('ignores zero-area candidates even when they are the only ones', () => {
     installCrossOriginHosterFrame();
-    // display:none video inside the fullscreen subtree: in-context but not
-    // enhanceable. Without the area guard it wins via !winner.
     const invisible = videoCandidate('video-1', { left: 0, top: 0, width: 0, height: 0 });
     expect(electFullscreenCandidate([invisible])).toBeNull();
   });

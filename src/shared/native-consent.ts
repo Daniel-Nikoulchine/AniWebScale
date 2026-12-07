@@ -4,14 +4,12 @@ import { nativeConsentRequestMessage } from './runtime-messages';
 
 const CONSENT_STORAGE_KEY = 'anime4kNativeConsentByOrigin';
 
-/** The question the user answers when a site first wants the native renderer. */
 export function nativeConsentPrompt(origin: string): string {
   return `Allow AniWebScale to capture this browser tab with the local Windows renderer for ${origin}?\n\n`
     + 'DRM playback requires browser hardware acceleration to be disabled and the browser restarted. '
     + 'Otherwise protected video may appear black. The renderer only receives composited pixels and does not bypass DRM.';
 }
 
-/** All recorded consents, ordered by origin for stable display. */
 export async function describeNativeConsents(): Promise<Array<{ origin: string; allowed: boolean }>> {
   const consentByOrigin = await loadConsents();
   return Object.entries(consentByOrigin)
@@ -27,7 +25,6 @@ export async function recordNativeConsent(origin: string, allowed: boolean): Pro
   });
 }
 
-/** Drop one origin's consent, or every consent when no origin is given. */
 export async function resetNativeConsent(origin?: string): Promise<void> {
   await serializeConsentWrite(async () => {
     if (origin === undefined) {
@@ -41,11 +38,6 @@ export async function resetNativeConsent(origin?: string): Promise<void> {
   });
 }
 
-/**
- * Resolve the native-capture consent for an origin: a recorded answer wins;
- * otherwise ask through the page frame (the ask callback sends the frame
- * message and resolves with its response) and record the answer.
- */
 export async function requestNativeConsent(
   origin: string,
   ask: (message: unknown) => Promise<unknown>,
@@ -73,9 +65,6 @@ async function loadConsents(): Promise<Record<string, boolean>> {
   const stored = await chrome.storage.local.get(CONSENT_STORAGE_KEY);
   const value = stored[CONSENT_STORAGE_KEY];
   if (!value || typeof value !== 'object') return {};
-  // Corrupt entries (non-boolean values) are dropped instead of flowing
-  // into describeNativeConsents() mistyped; requestNativeConsent re-asks
-  // for origins without a valid recorded answer.
   const clean: Record<string, boolean> = {};
   for (const [origin, allowed] of Object.entries(value)) {
     if (typeof allowed === 'boolean') clean[origin] = allowed;
@@ -83,10 +72,4 @@ async function loadConsents(): Promise<Record<string, boolean>> {
   return clean;
 }
 
-/**
- * Serialize consent writes: record/reset are load → mutate → set, so two
- * concurrent writes would both read the pre-write state and the second
- * would clobber the first. The shared serializer preserves call order and
- * lets each caller see its own write's error.
- */
 const serializeConsentWrite = createAsyncSerializer();

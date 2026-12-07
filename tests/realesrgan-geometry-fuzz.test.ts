@@ -1,9 +1,3 @@
-/**
- * Differential fuzz over the pure RealESRGAN geometry modules: tile plans
- * must cover every pixel with in-bounds uniform tiles, and a detected
- * letterbox rect must verify-hold on the frame it came from. Deterministic
- * PRNG (mulberry32, fixed seed) — no flakiness by construction.
- */
 import { describe, expect, it } from 'vitest';
 import {
   adaptiveRealEsrganTiling,
@@ -31,7 +25,6 @@ function mulberry32(seed: number): () => number {
 describe('tile plan coverage fuzz', () => {
   it('covers every pixel with in-bounds uniform tiles', () => {
     const rand = mulberry32(0xC0FFEE);
-    // Small frames: full per-pixel union check stays fast.
     for (let iter = 0; iter < 60; iter += 1) {
       const width = 1 + Math.floor(rand() * 160);
       const height = 1 + Math.floor(rand() * 160);
@@ -41,7 +34,6 @@ describe('tile plan coverage fuzz', () => {
       const first = plan.tiles[0]!;
       const covered = new Uint8Array(width * height);
       for (const tile of plan.tiles) {
-        // In bounds, positive, uniform with the first tile.
         expect(tile.width).toBe(first.width);
         expect(tile.height).toBe(first.height);
         expect(tile.width).toBeGreaterThan(0);
@@ -90,12 +82,10 @@ describe('letterbox detect/verify fuzz', () => {
       const left = Math.floor(rand() * (width / 4));
       const right = Math.floor(rand() * (width / 4));
       const data = new Uint8Array(width * height * 4);
-      // Content strictly above the black threshold: detection is exact.
       for (let i = 0; i < data.length; i += 1) {
         data[i] = LETTERBOX_BYTE_THRESHOLD + 1 + Math.floor(rand() * (255 - LETTERBOX_BYTE_THRESHOLD));
       }
       for (let i = 3; i < data.length; i += 4) data[i] = 255;
-      // Paint the bars black.
       for (let y = 0; y < top; y += 1) {
         for (let x = 0; x < width; x += 1) {
           const o = (y * width + x) * 4;
@@ -123,7 +113,6 @@ describe('letterbox detect/verify fuzz', () => {
         : { x: left, y: top, width: width - left - right, height: height - top - bottom };
       const detected = detectContentRectRgba(data, width, height);
       expect(detected).toEqual(expected);
-      // The adopted rect must verify-hold on the frame it came from.
       expect(verifyCropHoldsRgba(data, width, height, detected)).toBe(true);
     }
   });
@@ -142,7 +131,6 @@ describe('stillframe hash fuzz', () => {
       const bytes = new Uint8Array(len);
       for (let i = 0; i < len; i += 1) bytes[i] = Math.floor(rand() * 256);
       expect(hashFrameBytes(bytes)).toBe(hashFrameBytes(bytes.slice()));
-      // Same prefix but different length hashes differently (length mixed in).
       if (len > 64) {
         expect(hashFrameBytes(bytes)).not.toBe(hashFrameBytes(bytes.slice(0, len - 1)));
       }

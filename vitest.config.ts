@@ -1,22 +1,44 @@
 import { defineConfig } from 'vitest/config';
 import { GENERATED_ALIASES } from './scripts/webpack-aliases.cjs';
 
+const jsdomTests = [
+  'tests/diagnostics.test.ts',
+  'tests/enhancement-controls.test.ts',
+  'tests/fullscreen-bridge.test.ts',
+  'tests/fullscreen-layout-manager-document.test.ts',
+  'tests/settings-controller.test.ts',
+  'tests/temporary-player-surface.test.ts',
+  'tests/video-manager-replacement.test.ts',
+];
+const jsdomExcludes = jsdomTests.map((file) => `**/${file.split('/').pop()}`);
+
 export default defineConfig({
   resolve: {
-    // Same map webpack.config.js uses (webpack.config.js adds a trailing `$`
-    // to each key, which vitest also accepts).
     alias: { ...GENERATED_ALIASES },
   },
   test: {
-    environment: 'node',
-    include: ['tests/**/*.test.ts'],
-    passWithNoTests: false,
-    restoreMocks: true,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'jsdom',
+          environment: 'jsdom',
+          include: jsdomTests,
+          restoreMocks: true,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['tests/**/*.test.ts'],
+          exclude: jsdomExcludes,
+          restoreMocks: true,
+        },
+      },
+    ],
   },
-  // E2E-gated branches (typeof __ANIME4K_E2E__ guards) stay testable in unit
-  // tests. The default run sees the flag as true; `VITEST_E2E=false`
-  // (npm run test:prod) exercises the production branch. Production webpack
-  // builds keep the real flag from DefinePlugin.
   define: {
     __ANIME4K_E2E__: JSON.stringify(process.env.VITEST_E2E !== 'false'),
   },

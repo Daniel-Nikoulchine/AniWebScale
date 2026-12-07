@@ -51,9 +51,6 @@ def make_rgba(w, h):
 
 def main():
     host, warmup, samples, json_out = parse_args()
-    # The host confines shm transport to the shared-memory filesystem
-    # (is_safe_shm_path): fail fast where it is absent instead of falling
-    # back to a directory the host rejects with shm_path_rejected.
     if not os.path.isdir("/dev/shm"):
         raise SystemExit("host-tiled-bench needs /dev/shm (the host only accepts shm paths there)")
     tmp = "/dev/shm"
@@ -75,7 +72,6 @@ def main():
             times = []
             out_w = out_h = 0
             for i in range(warmup + samples):
-                # rewrite input each time (host only reads)
                 with open(shm_in, "wb") as f: f.write(rgba)
                 try: os.unlink(shm_out)
                 except FileNotFoundError: pass

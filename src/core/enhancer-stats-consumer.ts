@@ -1,19 +1,14 @@
 import type { Anime4KWebExtSettings, RenderStats } from '../types';
 import { calculateAutoTargetDimensions } from '../shared/presets';
 import { getEffectsForPreset } from '../utils/settings';
+import { pipelineSettingsChanged } from '../utils/settings-change';
 import { RealEsrganAutoCap, type RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 import { createRenderStatsTap } from './render-stats-tap';
 import type { Renderer } from './renderer';
 
-/** Delay of the late-player/video swap auto-target refresh. */
 export const AUTO_TARGET_REFRESH_DELAY_MS = 150;
 
-/**
- * The narrow host seam the stats consumer needs. The enhancer owns settings,
- * renderer resources and the serialized lifecycle; this collaborator only
- * consumes stats, fans them out and drives the ephemeral Auto-Cap ladder.
- */
 export interface StatsConsumerContext {
   isDestroyed(): boolean;
   getSettings(): Anime4KWebExtSettings | null;
@@ -22,16 +17,10 @@ export interface StatsConsumerContext {
   getVideo(): HTMLVideoElement;
   getCanvas(): HTMLCanvasElement;
   setOverlayStats(stats: RenderStats | null): void;
-  /** Serialize with the enhancer lifecycle (settings/switch/fullscreen). */
   enqueue(operation: () => Promise<void>): Promise<void>;
   onRendererError(error: Error): Promise<void>;
 }
 
-/**
- * Owns the stats fan-out (overlay + Auto-Cap) and the late auto-target
- * refresh. The tap keeps the producer cadence (renderer windows / native
- * metrics) while consumers subscribe instead of the producer hand-wiring.
- */
 export class EnhancerStatsConsumer {
   private readonly statsTap = createRenderStatsTap();
   private autoCap: RealEsrganAutoCap | null = null;
@@ -46,12 +35,10 @@ export class EnhancerStatsConsumer {
     this.statsTap.subscribe(stats => this.feedAutoCap(stats));
   }
 
-  /** Latest stats window (500 ms cadence); retained for E2E timing gates. */
   get lastRenderedStats(): RenderStats | null {
     return this.lastStats;
   }
 
-  /** Effective ephemeral Auto-Cap, or null when no policy is live. */
   get effectiveAutoCap(): RealEsrganCapHeight | null {
     return this.autoCap?.effectiveCap ?? null;
   }
@@ -61,15 +48,17 @@ export class EnhancerStatsConsumer {
     this.statsTap.emit(stats);
   }
 
-  /** Retarget (or drop) the ephemeral override after a settings change. */
-  applySettings(settings: Anime4KWebExtSettings): void {
-    if (settings.mode === 'REALESRGAN') this.autoCap?.reset(settings.realesrganCapHeight, performance.now());
-    else this.autoCap = null;
+  applySettings(settings: Anime4KWebExtSettings, previous: Anime4KWebExtSettings | null = null): void {
+    this.ctx.setOverlayStats(settings.statsEnabled ? this.lastStats : null);
+    if (pipelineSettingsChanged(previous, settings)) {
+      if (settings.mode === 'REALESRGAN') this.autoCap?.reset(settings.realesrganCapHeight, performance.now());
+      else this.autoCap = null;
+    }
   }
 
-  /** Drop the ephemeral override together with the renderer it configures. */
   releaseResources(): void {
     this.autoCap = null;
+    this.lastStats = null;
   }
 
   scheduleTargetUpdate(): void {
@@ -78,7 +67,6 @@ export class EnhancerStatsConsumer {
     this.targetUpdateTimer = window.setTimeout(() => void this.refreshAutoTarget(), AUTO_TARGET_REFRESH_DELAY_MS);
   }
 
-  /** Drop a queued auto-target refresh (detach/reattach/destroy). */
   clearTargetUpdate(): void {
     if (this.targetUpdateTimer) {
       window.clearTimeout(this.targetUpdateTimer);
@@ -99,12 +87,6 @@ export class EnhancerStatsConsumer {
     if (step !== null) void this.ctx.enqueue(() => this.applyAutoCapStep(step));
   }
 
-  /**
-   * Commit one Auto-Cap ladder step on the live renderer. Runs inside the
-   * serialized lifecycle so it can never interleave with a settings change or
-   * backend switch; stale steps (a newer step or a settings reset landed
-   * first) are dropped via the effective-cap check.
-   */
   private async applyAutoCapStep(cap: RealEsrganCapHeight): Promise<void> {
     const renderer = this.ctx.getRenderer();
     const settings = this.ctx.getSettings();
@@ -123,15 +105,12 @@ export class EnhancerStatsConsumer {
         frameGenerationEnabled: settings.frameGenerationEnabled,
       });
     } catch (error) {
-      // The policy's override no longer describes the live pipeline: drop it
-      // so the next overload verdict re-steps from the actual cap.
       this.autoCap?.reset(settings.realesrganCapHeight, performance.now());
       if (!this.ctx.isDestroyed() && this.ctx.getRenderer() === renderer) {
         await this.ctx.onRendererError(error as Error);
       }
       return;
     }
-    // Coded so the E2E gate counts ladder steps by code, not by prose.
     console.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.AUTO_CAP_STEP,
       `RealESRGAN auto-cap -> ${cap}p (sustained ${cap < settings.realesrganCapHeight ? 'overload' : 'headroom'})`));
   }
@@ -145,7 +124,7 @@ export class EnhancerStatsConsumer {
     if (canvas.width === targetDimensions.width && canvas.height === targetDimensions.height) return;
     try {
       await renderer.updateConfiguration({
-        effects: getEffectsForPreset(settings.mode, settings.quality, settings.realesrganCapHeight),
+        effects: getEffectsForPreset(settings.mode, settings.quality, this.effectiveAutoCap ?? settings.realesrganCapHeight),
         targetDimensions,
         frameGenerationEnabled: settings.frameGenerationEnabled,
       });

@@ -1,16 +1,10 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-// The worker assigns `self.onmessage` at module scope, so a `self` stub must
-// exist BEFORE the import. vi.hoisted() runs before the import is evaluated.
-// The reply array is NOT returned from the hoisted factory (vitest
-// structured-clones hoisted results, which would detach it from the
-// postMessage closure) - tests read the live array off the stub instead.
 vi.hoisted(() => {
   const replies: unknown[] = [];
   (globalThis as { self?: unknown }).self = {
     postMessage: (message: unknown) => {
       replies.push(message);
     },
-    // Live handle for tests (postMessage closes over this exact array).
     __replies: replies,
   };
 });
@@ -30,7 +24,7 @@ interface PlannedTile {
 
 interface WorkerExports {
   planUniformTiles: (width: number, height: number, maxTileSize: number, overlap: number, singleTileMaxHeight: number) => PlannedTile[];
-  singleTileMaxHeightForFrame: (width: number, height: number, maxTileSize: number) => number;
+  defaultSingleTileMaxHeight: (width: number, height: number, maxTileSize: number) => number;
   stackTilesToBatch: (inputRgb: Float32Array, sourceWidth: number, sourceHeight: number, tiles: PlannedTile[]) => Float32Array;
   splitBatchedOutput: (batched: Float32Array, tiles: PlannedTile[]) => Array<PlannedTile & { rgb: Float32Array }>;
   composeTilesToRgba8: (
@@ -68,9 +62,6 @@ interface WorkerExports {
   __setSessionCreateTimeoutForTests: (ms: number) => void;
 }
 
-// Vite may serve the typeless .js through CJS-ESM interop (namespace carries
-// the exports directly) or as an ESM module whose exports land on `default`
-// (namespace.default). Resolve both shapes.
 const workerNs = workerNamespace as unknown as Record<string, unknown>;
 const worker = (
   typeof workerNs.planUniformTiles === 'function' ? workerNs : workerNs.default
@@ -123,12 +114,6 @@ function getReplies(): Reply[] {
   return (globalThis as { self?: { __replies?: Reply[] } }).self?.__replies ?? [];
 }
 
-/**
- * A fake ORT with dims-driven I/O: batch and tile dims come from the input
- * tensor, the output is 4x with values = 2 * input. Session creation fails
- * the first `createFailures` times; `run` throws for batched inputs when
- * `failBatch` is set (downgrade test). Every run's dims are recorded.
- */
 function makeFakeOrt(overrides: { createFailures?: number; failBatch?: boolean } = {}): OrtStub {
   let createCalls = 0;
   const created: Array<{ url: string; options: Record<string, unknown> }> = [];
@@ -227,12 +212,11 @@ describe('planUniformTiles', () => {
   });
 
   it('Hebel 1.2: bounded 576 gate promotes 540p-class frames to single-tile', () => {
-    expect(worker.singleTileMaxHeightForFrame(960, 540, 512)).toBe(576);
-    expect(worker.singleTileMaxHeightForFrame(853, 480, 512)).toBe(576);
-    expect(worker.singleTileMaxHeightForFrame(1920, 540, 512)).toBe(512);
-    expect(worker.singleTileMaxHeightForFrame(1920, 1080, 384)).toBe(384);
-    // End to end through the planner: one tile, not two overlapping ones.
-    const gate = worker.singleTileMaxHeightForFrame(960, 540, 512);
+    expect(worker.defaultSingleTileMaxHeight(960, 540, 512)).toBe(576);
+    expect(worker.defaultSingleTileMaxHeight(853, 480, 512)).toBe(576);
+    expect(worker.defaultSingleTileMaxHeight(1920, 540, 512)).toBe(512);
+    expect(worker.defaultSingleTileMaxHeight(1920, 1080, 384)).toBe(384);
+    const gate = worker.defaultSingleTileMaxHeight(960, 540, 512);
     expect(worker.planUniformTiles(960, 540, 512, 24, gate)).toEqual([
       { x: 0, y: 0, width: 960, height: 540 },
     ]);
@@ -274,9 +258,6 @@ describe('composeTilesToRgba8', () => {
   });
 
   it('blends overlapping tiles strictly between the tile values', () => {
-    // Two 2x1-source tiles (8x4 output each) at source x=0 and x=1: A covers
-    // output columns 0..7, B covers 4..11, so columns 4..7 genuinely overlap
-    // and the feather ramp must blend them strictly between the tile values.
     const rgbA = new Float32Array(3 * 8 * 4).fill(0.2);
     const rgbB = new Float32Array(3 * 8 * 4).fill(0.8);
     const rgba = worker.composeTilesToRgba8(
@@ -295,7 +276,6 @@ describe('composeTilesToRgba8', () => {
       if (v === Math.round(0.2 * 255)) pureA += 1;
       if (v === Math.round(0.8 * 255)) pureB += 1;
     }
-    // Edge columns belong to one tile only; the overlap region must blend.
     expect(pureA).toBeGreaterThan(0);
     expect(pureB).toBeGreaterThan(0);
     expect(blended).toBeGreaterThan(0);
@@ -329,7 +309,6 @@ describe('downscaleRgba8Box', () => {
   });
 
   it('averages exact 2x2 quadrants without cross-talk', () => {
-    // 4x4 source, one flat value per quadrant -> 2x2 keeps each value.
     const src = new Uint8Array(4 * 4 * 4);
     const values = [0, 85, 170, 255];
     for (let y = 0; y < 4; y += 1) {
@@ -347,10 +326,6 @@ describe('downscaleRgba8Box', () => {
   });
 
   it('forces opaque alpha like the native host box pass', () => {
-    // Non-opaque input (never occurs in production — every writer sets
-    // alpha 255): RGB still averages, alpha is forced to 255 on both the
-    // integer and the float lane so worker and native agree by
-    // construction instead of by input luck.
     const src = new Uint8Array(4 * 4 * 4);
     for (let i = 0; i < src.length; i += 4) {
       src[i] = 100; src[i + 1] = 150; src[i + 2] = 200; src[i + 3] = 0;
@@ -402,7 +377,6 @@ describe('worker protocol', () => {
     expect(replies[1].height).toBe(8);
     expect(replies[1].data).toBeInstanceOf(Uint8Array);
     expect(replies[1].data!.length).toBe(8 * 8 * 4);
-    // Per-tile GPU-only: fp16 no-gpu-buffer fails -> fp32 no-gpu-buffer succeeds.
     expect(ort.__createCalls()).toBe(2);
     expect(ort.__created[1].url).toBe('fp32.onnx');
     expect(ort.__created[1].options.executionProviders).toContain('webgpu');
@@ -423,7 +397,6 @@ describe('worker protocol', () => {
     expect(replies[1].ok).toBe(true);
     const rgba = replies[1].data!;
     expect(rgba.length).toBe(8 * 8 * 4);
-    // Input 0.5 doubled -> 1.0 -> 255 everywhere, alpha opaque.
     expect(rgba[0]).toBe(255);
     expect(rgba[3]).toBe(255);
   });
@@ -445,9 +418,7 @@ describe('worker protocol', () => {
     expect(replies[1].height).toBe(4);
     const rgba = replies[1].data!;
     expect(rgba.length).toBe(4 * 4 * 4);
-    // The downscale suffix preserves the serving lane (single-tile here).
     expect(replies[1].path).toBe('cpu-single-gpu-downscaled');
-    // Uniform 8x8 white downscaled stays white.
     for (let i = 0; i < rgba.length; i += 4) {
       expect(rgba[i]).toBe(255);
       expect(rgba[i + 3]).toBe(255);
@@ -511,12 +482,10 @@ describe('worker protocol', () => {
       modelUrlFp16: 'fp16.onnx',
       width: 2, height: 2, data: frame,
     }));
-    // Same-frame fp32 fallback: reply ok despite the fp16 shader failure.
     expect(replies[1].ok).toBe(true);
     expect(replies[1].width).toBe(8);
     expect(created.filter(u => u.includes('fp16'))).toHaveLength(1);
 
-    // Sticky skip: the next frame reuses the cached fp32 session, no fp16 attempt.
     await worker.handleInfer(buildWorkerInferMessage({
       id: 21,
       modelUrl: 'fp32.onnx',
@@ -577,10 +546,8 @@ describe('worker protocol', () => {
       async run(feeds) {
         runCalls += 1;
         if (runCalls === 1) {
-          // First batched run hits the WebGPU EP's shape-pinned buffer bug
           throw new Error('Shape mismatch attempting to re-use buffer. {1,480,640,3} != {1,1920,2560,3}');
         }
-        // Retry after rebuild succeeds
         const input = feeds.input;
         const b = input.data.length / (3 * 2 * 2);
         const out = new Float32Array(b * 3 * 8 * 8).fill(0.7);
@@ -608,7 +575,6 @@ describe('worker protocol', () => {
       modelUrlFp16: null,
       width: 2, height: 2, data: frame,
     }));
-    // Should succeed after one rebuild, not report failure
     expect(replies[1].ok).toBe(true);
     expect(replies[1].data).toBeInstanceOf(Uint8Array);
     expect(createCount).toBeGreaterThan(1);
@@ -645,8 +611,6 @@ describe('worker protocol', () => {
       InferenceSession: {
         create: async (url: string) => {
           creates += 1;
-          // fp16 serves the first attempt, then flakes: the rebuild must
-          // fall through to fp32 and the reply must say so.
           if (url === 'fp16-test.onnx' && creates > 1) throw new Error('flaky fp16 device loss');
           return session;
         },
@@ -662,7 +626,6 @@ describe('worker protocol', () => {
     }));
     const reply = replies[replies.length - 1];
     expect(reply.ok).toBe(true);
-    // Stale probe.url (fp16) would mislabel this frame fp16.
     expect(reply.fp16).toBe(false);
   });
 });
@@ -687,10 +650,8 @@ describe('session cache management (purge boundary, LRU cap)', () => {
 
     worker.purgeModelSessions('https://cdn/m/x4.onnx');
 
-    // The x4.onnx2 entry survives: same dims hit the cache, no rebuild.
     await sessionFor(ort, 64, 'https://cdn/m/x4.onnx2');
     expect(ort.__createCalls()).toBe(2);
-    // The purged entry rebuilds on next use.
     await sessionFor(ort, 64, 'https://cdn/m/x4.onnx');
     expect(ort.__createCalls()).toBe(3);
   });
@@ -702,10 +663,8 @@ describe('session cache management (purge boundary, LRU cap)', () => {
     }
     expect(ort.__createCalls()).toBe(17);
 
-    // Width 64 was inserted first: evicted, so it rebuilds.
     await sessionFor(ort, 64);
     expect(ort.__createCalls()).toBe(18);
-    // The newest entry survived eviction: cache hit, no rebuild.
     await sessionFor(ort, 64 + 16);
     expect(ort.__createCalls()).toBe(18);
   });
@@ -728,11 +687,8 @@ describe('session cache management (purge boundary, LRU cap)', () => {
     await initWorker(ort);
     worker.__setSessionCreateTimeoutForTests(10);
 
-    // First call times out while creation is still pending.
     await expect(sessionFor(ort, 64)).rejects.toThrow('timed out');
     expect(creates).toBe(1);
-    // The late creation lands afterwards and is adopted for the key, so the
-    // next frame is served from it without a second creation.
     releaseCreate({ inputNames: ['input'], outputNames: ['output'], run: async () => ({}) });
     await new Promise(resolve => setTimeout(resolve, 0));
     await sessionFor(ort, 64);
@@ -757,7 +713,6 @@ describe('session cache management (purge boundary, LRU cap)', () => {
 
     await worker.getSession('fp32.onnx', 'fp16.onnx', 1, 64, 64, 256, 256, false);
     expect(created).toEqual(['fp16.onnx', 'fp32.onnx']);
-    // A new shape must not pay another doomed fp16 create.
     await worker.getSession('fp32.onnx', 'fp16.onnx', 1, 32, 32, 128, 128, false);
     expect(created).toEqual(['fp16.onnx', 'fp32.onnx', 'fp32.onnx']);
   });
@@ -769,8 +724,6 @@ describe('batched tile inference (Hebel 2.2)', () => {
     getReplies().length = 0;
   });
 
-  // 4x600 forces two uniform 4x512 tiles (gate 576 via
-  // singleTileMaxHeightForFrame, tileAxis spill [0, 88]).
   const W = 4;
   const H = 600;
   const gate = 576;
@@ -814,13 +767,10 @@ describe('batched tile inference (Hebel 2.2)', () => {
     };
     await initWorker(ort);
 
-    // First frame: batched attempt times out once, served sequentially —
-    // batching must stay armed for the next frame.
     await worker.handleInfer(buildWorkerInferMessage({
       id: 50, modelUrl: 'fp32.onnx', modelUrlFp16: null, width: W, height: H, data: tiledFrame(),
     }));
     expect(replies[replies.length - 1].ok).toBe(true);
-    // Second frame: still batched (batch dim 2 on the first run).
     await worker.handleInfer(buildWorkerInferMessage({
       id: 51, modelUrl: 'fp32.onnx', modelUrlFp16: null, width: W, height: H, data: tiledFrame(),
     }));
@@ -850,7 +800,6 @@ describe('batched tile inference (Hebel 2.2)', () => {
     expect(replies[1].width).toBe(W * 4);
     expect(replies[1].height).toBe(H * 4);
     expect(replies[1].data!.length).toBe(W * 4 * H * 4 * 4);
-    // Exactly one launch for the whole frame (was: one per tile).
     expect(ort.__runCalls()).toBe(1);
     expect(ort.__runDims()).toEqual([[2, 3, 512, 4]]);
     expect(replies[1].path).toBe('cpu-tiles-batched-gpu');
@@ -869,10 +818,6 @@ describe('batched tile inference (Hebel 2.2)', () => {
       modelUrlFp16: null,
       width: W, height: H, data: frame,
     }));
-    // Independent reference through the exported (unit-tested) helpers with
-    // the same per-tile fake math (out = min(1, 2 * in)): apply the fake's
-    // elementwise rule to the stacked batch, split, and compose — the same
-    // order the worker uses.
     const batch = worker.stackTilesToBatch(frame, W, H, tiles);
     const fakeOut = new Float32Array(batch.length * 16);
     for (let i = 0; i < fakeOut.length; i += 1) {
@@ -897,10 +842,8 @@ describe('batched tile inference (Hebel 2.2)', () => {
     }));
     expect(replies[1].ok).toBe(true);
     expect(replies[1].data!.length).toBe(W * 4 * H * 4 * 4);
-    // One failed batch attempt + two sequential tile runs.
     expect(ort.__runCalls()).toBe(3);
     expect(ort.__runDims()[0]).toEqual([2, 3, 512, 4]);
-    // Second frame skips the doomed batch attempt: two sequential runs only.
     await worker.handleInfer(buildWorkerInferMessage({
       id: 33,
       modelUrl: 'fp32.onnx',
@@ -910,7 +853,6 @@ describe('batched tile inference (Hebel 2.2)', () => {
     expect(replies[2].ok).toBe(true);
     expect(ort.__runCalls()).toBe(5);
     expect(ort.__runDims().slice(3)).toEqual([[1, 3, 512, 4], [1, 3, 512, 4]]);
-    // Sequential lanes report distinctly from the batched lane.
     expect(replies[1].path).toBe('cpu-tiles-sequential-gpu');
     expect(replies[2].path).toBe('cpu-tiles-sequential-gpu');
   });
@@ -941,9 +883,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
     const second = worker.handleInfer(buildWorkerInferMessage({
       id: 61, modelUrl: 'fp32.onnx', modelUrlFp16: null, width: 2, height: 2, data: frame,
     }));
-    // Both frames pile onto the same in-flight load (which then fails
-    // export validation and falls back to JS for both). Flush microtasks
-    // first: the frames reach the loader through the session/run chain.
     for (let i = 0; i < 1000 && loads === 0; i += 1) await Promise.resolve();
     expect(loads).toBe(1);
     releaseLoad({});
@@ -958,7 +897,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
     worker.__setOrtLoaderForTests(async () => ort);
     await worker.handleInit({ type: 'init', ortUrl: 'ort.mjs', wasmDir: 'ort/', pixelsUrl: 'pixels.wasm' });
     const pixels = makeFakePixels();
-    // Single-tile 8x8 compose output for the 2x2 frame's 4x result.
     pixels.setOutput(new Uint8Array(8 * 8 * 4).fill(0xab));
     let loads = 0;
     let releaseLoad!: (mod: unknown) => void;
@@ -977,8 +915,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
     releaseLoad(pixels);
     await Promise.all([first, second]);
     expect(loads).toBe(1);
-    // Old code served the second frame from JS (it saw the attempted flag
-    // and never awaited the load); shared loading serves wasm to both.
     expect(replies.filter(r => r.type === 'infer').map(r => r.path))
       .toEqual(['cpu-single-wasm', 'cpu-single-wasm']);
   });
@@ -1001,10 +937,8 @@ describe('wasm-simd compose (Hebel E5)', () => {
       }));
       await infer(62);
       expect(loads).toBe(1);
-      // Inside the cooldown: no refetch, JS serves.
       await infer(63);
       expect(loads).toBe(1);
-      // Past the cooldown: one retry, then quiet again.
       await vi.advanceTimersByTimeAsync(61_000);
       await infer(64);
       expect(loads).toBe(2);
@@ -1014,7 +948,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
     }
   });
 
-  /** Fake pixels module: serves canned bytes from its own memory. */
   function makeFakePixels() {
     const memory = new WebAssembly.Memory({ initial: 16 });
     const calls: string[] = [];
@@ -1080,7 +1013,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
     const pixels = makeFakePixels();
     worker.__setPixelsModuleForTests(pixels);
     const frame = new Float32Array(3 * 2 * 2).fill(0.5);
-    // Fake model output doubled to white; canned reply must pass through.
     const white = new Uint8Array(8 * 8 * 4).fill(255);
     pixels.setOutput(white);
     await worker.handleInfer(buildWorkerInferMessage({
@@ -1133,7 +1065,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
       modelUrlFp16: null,
       width: 2, height: 2, data: frame,
     }));
-    // Fake model doubles 0.5 to white; JS single lane serves it.
     expect(replies[1].ok).toBe(true);
     expect(replies[1].path).toBe('cpu-single-gpu');
     expect(replies[1].data![0]).toBe(255);
@@ -1145,7 +1076,6 @@ describe('wasm-simd compose (Hebel E5)', () => {
       width: 2, height: 2, data: frame,
     }));
     expect(replies[2].path).toBe('cpu-single-gpu');
-    // Sticky disable: no further wasm calls after the trap.
     expect(pixels.calls.length).toBe(callsAfterFirst);
   });
 });

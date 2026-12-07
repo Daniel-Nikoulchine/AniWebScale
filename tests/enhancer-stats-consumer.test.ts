@@ -108,6 +108,43 @@ describe('EnhancerStatsConsumer', () => {
     expect(consumer.effectiveAutoCap).toBe(405);
   });
 
+  it('preserves the effective cap when only statistics visibility changes', () => {
+    const { consumer, setSettings, updateConfiguration, setOverlayStats } = createHarness();
+    consumer.handleStats(OVERLOAD_STATS);
+    const previous = { ...realesrganSettings(), statsEnabled: true };
+    const next = { ...previous, statsEnabled: false };
+    setSettings(next);
+    consumer.applySettings(next, previous);
+
+    expect(consumer.effectiveAutoCap).toBe(432);
+    expect(updateConfiguration).toHaveBeenCalledOnce();
+    expect(setOverlayStats).toHaveBeenLastCalledWith(null);
+    setSettings(previous);
+    consumer.applySettings(previous, next);
+    expect(setOverlayStats).toHaveBeenLastCalledWith(OVERLOAD_STATS);
+  });
+
+  it('keeps the effective cap when the player target changes', async () => {
+    let width = 640;
+    const { consumer, updateConfiguration } = createHarness({
+      getVideo: () => ({
+        videoWidth: 640, videoHeight: 360,
+        getBoundingClientRect: () => ({ width, height: width * 9 / 16 }),
+      }) as HTMLVideoElement,
+    });
+    consumer.handleStats(OVERLOAD_STATS);
+    width = 1280;
+    consumer.scheduleTargetUpdate();
+    const refresh = vi.mocked(window.setTimeout).mock.calls[0]![0];
+    if (typeof refresh !== 'function') throw new Error('Expected a target refresh callback');
+    refresh();
+    await Promise.resolve();
+
+    expect(updateConfiguration).toHaveBeenLastCalledWith(expect.objectContaining({
+      effects: [expect.objectContaining({ params: expect.objectContaining({ maxInferenceHeight: 432 }) })],
+    }));
+  });
+
   it('drops the ephemeral cap when the mode leaves RealESRGAN or resources release', () => {
     const { consumer, setSettings } = createHarness();
     consumer.handleStats(OVERLOAD_STATS);

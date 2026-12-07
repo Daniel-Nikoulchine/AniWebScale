@@ -82,8 +82,6 @@ afterEach(() => {
 
 describe('site access', () => {
   it('reduces supported URLs to one portless origin pattern', () => {
-    // Firefox rejects port numbers in match patterns, and Chrome reads a
-    // portless host as matching any port, so grants must always be portless.
     expect(sitePatternForUrl('https://video.example:8443/watch?id=1')).toBe('https://video.example/*');
     expect(sitePatternForUrl('http://localhost:3000/player')).toBe('http://localhost/*');
     expect(sitePatternForUrl('https://video.example/watch')).toBe('https://video.example/*');
@@ -92,9 +90,6 @@ describe('site access', () => {
   });
 
   it('keeps legacy blanket grants working instead of leaving the extension inert', async () => {
-    // Regression: users who upgraded from the blanket host_permissions era
-    // must not end up with zero registered content scripts (and therefore a
-    // silently dead extension) until they re-approve every site by hand.
     const mock = installChromeMock({ origins: ['http://*/*', 'https://*/*'] });
     await synchronizeRegisteredContentScripts();
 
@@ -235,19 +230,14 @@ describe('site access', () => {
 
     await expect(injectSiteScripts(42)).resolves.toBe(true);
 
-    // One fast-path all-frames attempt, rejected wholesale by the ad frame.
     expect(mock.executeScript.mock.calls[0][0]).toMatchObject({
       target: { tabId: 42, allFrames: true },
       files: ['fullscreen-bridge.js'],
     });
-    // Every http(s) frame is then attempted individually, unscriptable ones
-    // included, and skipped on failure.
-    expect(mock.executeScript).toHaveBeenCalledTimes(1 + 3 * 2);
     const targets = mock.executeScript.mock.calls.slice(1).map(call => call[0].target);
     expect(targets.filter(target => target.frameIds?.[0] === 0)).toHaveLength(2);
     expect(targets.filter(target => target.frameIds?.[0] === 1)).toHaveLength(2);
-    expect(targets.filter(target => target.frameIds?.[0] === 2)).toHaveLength(2);
-    // The MAIN world bridge runs before the isolated content script in each frame.
+    expect(targets.filter(target => target.frameIds?.[0] === 2)).toHaveLength(1);
     expect(mock.executeScript.mock.calls[1][0]).toMatchObject({
       target: { tabId: 42, frameIds: [0] },
       files: ['fullscreen-bridge.js'],
@@ -275,6 +265,17 @@ describe('site access', () => {
     expect(mock.executeScript).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['MAIN', 'ISOLATED'])(
+    'reports failure when only the %s script can run', async world => {
+      const mock = installChromeMock({ frames: [{ frameId: 0, url: 'https://stream.example/' }] });
+      mock.executeScript.mockImplementation(async injection => {
+        if (injection.target.allFrames || injection.world !== world) throw new Error('Injection failed.');
+        return [];
+      });
+      await expect(injectSiteScripts(42)).resolves.toBe(false);
+    },
+  );
+
   it('removes only well-formed http origin patterns', async () => {
     const mock = installChromeMock();
     await revokeSiteAccessPatterns(['https://video.example/*', 'chrome://extensions', 'https://video.example/*']);
@@ -294,7 +295,7 @@ describe('site access', () => {
     installChromeMock({ origins: ['http://*/*', 'https://*/*'] });
     await expect(describeSiteAccess('https://covered.example/watch')).resolves.toEqual({
       access: 'broad',
-      covering: ['http://*/*', 'https://*/*'],
+      covering: ['https://*/*'],
     });
 
     installChromeMock({ origins: [] });
@@ -303,6 +304,18 @@ describe('site access', () => {
       covering: [],
     });
     await expect(describeSiteAccess('chrome://extensions')).resolves.toBeNull();
+  });
+
+  it.each([
+    ['http://*/*', 'https://video.example/watch'],
+    ['https://*/*', 'http://video.example/watch'],
+  ])('does not apply %s to %s', async (grant, url) => {
+    installChromeMock({ origins: [grant] });
+    await expect(describeSiteAccess(url)).resolves.toEqual({ access: 'none', covering: [] });
+
+    const own = `${new URL(url).origin}/*`;
+    installChromeMock({ origins: [grant, own] });
+    await expect(describeSiteAccess(url)).resolves.toEqual({ access: 'own', covering: [] });
   });
 
   it('grants, synchronizes the registration and injects in one operation', async () => {
@@ -325,7 +338,6 @@ describe('site access', () => {
     });
     await expect(grantSiteAccess({ id: 7, url: 'https://aniworld.to/watch/episode' })).resolves.toBe('injected');
 
-    // The request should include both the main site and every cross-origin frame.
     expect(mock.request).toHaveBeenCalledWith({
       origins: ['https://aniworld.to/*', 'https://voe.sx/*', 'https://ads.example/*'],
     });
@@ -358,7 +370,7 @@ describe('site access', () => {
 
     const broad = installChromeMock({ origins: ['http://*/*', 'https://*/*'] });
     await expect(revokeSiteAccess('https://covered.example/watch')).resolves.toBe(true);
-    expect(broad.remove).toHaveBeenCalledWith({ origins: ['http://*/*', 'https://*/*'] });
+    expect(broad.remove).toHaveBeenCalledWith({ origins: ['https://*/*'] });
 
     const none = installChromeMock({ origins: [] });
     await expect(revokeSiteAccess('https://unknown.example/watch')).resolves.toBe(false);

@@ -12,13 +12,25 @@ export interface PermissionListOptions {
   removeLabel: string;
   onRemove: (entry: PermissionListEntry) => void | Promise<void>;
   onClear: (entries: readonly PermissionListEntry[]) => void | Promise<void>;
+  onError?: (error: unknown) => void;
+}
+
+function runListAction(action: () => void | Promise<void>, onError?: (error: unknown) => void): void {
+  void (async () => {
+    try {
+      await action();
+    } catch (error) {
+      if (onError) onError(error);
+      else console.error('[AniWebScale] Permission list action failed:', error);
+    }
+  })();
 }
 
 export function renderPermissionList(options: PermissionListOptions): void {
   const { container, clearButton, entries } = options;
   container.replaceChildren();
   clearButton.disabled = entries.length === 0;
-  clearButton.onclick = () => void options.onClear(entries);
+  clearButton.onclick = () => runListAction(() => options.onClear(entries), options.onError);
 
   if (entries.length === 0) {
     const empty = document.createElement('p');
@@ -42,7 +54,7 @@ export function renderPermissionList(options: PermissionListOptions): void {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = options.removeLabel;
-    remove.addEventListener('click', () => void options.onRemove(entry));
+    remove.addEventListener('click', () => runListAction(() => options.onRemove(entry), options.onError));
 
     row.append(text, state, remove);
     container.appendChild(row);

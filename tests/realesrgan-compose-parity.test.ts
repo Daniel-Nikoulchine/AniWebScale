@@ -1,13 +1,5 @@
-/**
- * Cross-engine compose parity: the main-thread tensor composer and the
- * worker's RGBA8 composer must produce byte-identical frames for synthetic
- * input. Both share the same separable feathering math, but they are separate
- * implementations, so this test is the seam that catches drift.
- */
 import { describe, expect, it, vi } from 'vitest';
 
-// The worker assigns `self.onmessage` at module scope, so a `self` stub must
-// exist BEFORE the import (same pattern as the other worker suites).
 vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
 });
@@ -31,7 +23,6 @@ function planarTile(width: number, height: number, seed: number): Float32Array {
     data[pixels + i] = ((i * 53 + seed * 7) % 256) / 255;
     data[2 * pixels + i] = ((i * 97 + seed * 3) % 256) / 255;
   }
-  // Boundary values exercise the shared clamp/round path identically.
   data[0] = -0.25;
   data[pixels] = 1.25;
   data[2 * pixels] = 0;

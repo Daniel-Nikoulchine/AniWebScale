@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# bot-watch.sh — Watchdog-Check fuer die AniWebScale-Bots, lokal.
-# Prueft: laufen Prozesse, sind Profile aktiv, wie geht es den Worktrees.
-# Gibt eine Zeile pro Fakt plus WARN-Zeilen. Fixt nichts, meldet nur.
-#
-#   ./scripts/bot-watch.sh [--stale-hours N]   default N=24
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,7 +44,6 @@ while read -r path branch; do
   dirty="$(git -C "$path" status --porcelain | wc -l)"
   last_ts="$(git -C "$path" log -1 --format=%ct 2>/dev/null || echo 0)"
   if git -C "$REPO" merge-base --is-ancestor "$branch" main 2>/dev/null; then merged="ja"; else merged="nein"; fi
-  # shellcheck disable=SC2086
   echo "worktree $path [$branch]: dirty=$dirty merged=$merged letzter-commit-vor-$(age_h $last_ts)h"
   if [ "$merged" = "nein" ] && [ $((NOW - last_ts)) -gt "$STALE_SECS" ]; then
     echo "WARN worktree $path: ungemergt und seit ueber ${STALE_HOURS}h kein Commit (verwaist?)"

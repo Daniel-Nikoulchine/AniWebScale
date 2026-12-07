@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isVideoInFullscreenContext, resetFullscreenApiTracking } from '../src/shared/fullscreen-video';
 import { sitePatternForUrl } from '../src/site-access';
 
 function makeVideo(overrides: Partial<HTMLVideoElement> = {}): HTMLVideoElement {
   return {
     isConnected: true,
+    getAttribute: () => null,
+    getRootNode: () => null,
     videoWidth: 1920,
     videoHeight: 1080,
     getBoundingClientRect: () => ({
@@ -22,7 +25,10 @@ function makeVideo(overrides: Partial<HTMLVideoElement> = {}): HTMLVideoElement 
 }
 
 describe('AniWorld WebGPU player detection', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    resetFullscreenApiTracking();
+    vi.unstubAllGlobals();
+  });
 
   it('accepts the redirect URL that AniWorld uses for hoster buttons', () => {
     expect(sitePatternForUrl('https://aniworld.to/redirect/4199343')).toBe('https://aniworld.to/*');
@@ -37,10 +43,16 @@ describe('AniWorld WebGPU player detection', () => {
       screen: { width: 1920, height: 1080, availWidth: 1920, availHeight: 1080 },
     });
     vi.stubGlobal('document', {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
       documentElement: { hasAttribute: () => false, clientWidth: 1920, clientHeight: 1080 },
       addEventListener: vi.fn(),
     });
+    vi.stubGlobal('screen', { width: 1920, height: 1080, availWidth: 1920, availHeight: 1080 });
     vi.stubGlobal('getComputedStyle', () => ({ display: 'block', visibility: 'visible', opacity: '1' }));
-    expect(video.getBoundingClientRect().width).toBe(window.innerWidth);
+    expect(isVideoInFullscreenContext(video)).toBe(true);
+    expect(isVideoInFullscreenContext(makeVideo({
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 320, bottom: 180, width: 320, height: 180, x: 0, y: 0, toJSON: () => ({}) }),
+    }))).toBe(false);
   });
 });

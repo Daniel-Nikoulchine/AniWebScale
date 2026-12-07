@@ -110,7 +110,7 @@ bool exercise(std::string_view input, const std::uint64_t iteration) {
   }
 }
 
-}  // namespace
+}
 
 int main() {
   constexpr std::uint64_t kDefaultSeed = 0xA41B40B5ULL;
@@ -128,7 +128,7 @@ int main() {
   };
 
   const std::vector<std::string> edge_cases{
-      "", "\0", "[1,]", "{\"a\":1,\"a\":2}", "\xF0\x28\x8C\x28",
+      "", std::string(1, '\0'), "[1,]", "{\"a\":1,\"a\":2}", "\xF0\x28\x8C\x28",
       std::string(65536, '['), std::string(anime4k::protocol::kMaximumMessageBytes + 1U, 'x'),
   };
   std::uint64_t iteration = 0;

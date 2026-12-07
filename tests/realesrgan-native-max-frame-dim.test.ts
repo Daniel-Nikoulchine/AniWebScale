@@ -1,9 +1,3 @@
-/**
- * Native MAX_FRAME_DIM drift guard: the TS constant the size guard reads must
- * match the transport header. A silent mismatch either sends the host frames
- * it will reject (burying the runner) or unnecessarily falls back to the
- * session for frames the host could serve.
- */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';

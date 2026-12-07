@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/*
- * Anime4K preset benchmark runner.
- *
- * Builds nothing: run `npx webpack --config tests/bench/webpack.config.cjs` first
- * (see package.json `bench:anime4k`). Serves the bundle on 127.0.0.1, launches
- * Chromium with the real GPU (Vulkan) and prints GPU/wall times per preset.
- */
 import { chromium } from '@playwright/test';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

@@ -11,15 +11,8 @@ import {
 
 const MIN_VIDEO_WIDTH = 240;
 const MIN_VIDEO_HEIGHT = 135;
-/** A path/slot share at or above this percentage is reported as the majority. */
 const MAJORITY_PCT = 50;
 
-/**
- * Runner label for the RealESRGAN overlay line. The native Vulkan host also
- * serves through the runner slot, so runnerPct alone cannot tell it apart
- * from the ORT worker — nativePct (a subset of runnerPct) decides first.
- * Pure for tests; thresholds mirror the compose-path majority rule below.
- */
 export function runnerLabelForStats(stats: { nativePct: number; runnerPct: number }): string {
   if (stats.nativePct >= MAJORITY_PCT) return 'native-gpu';
   return stats.runnerPct >= MAJORITY_PCT ? 'runner' : 'main';
@@ -47,14 +40,10 @@ export class OverlayManager {
   private reconnectTimer: number | null = null;
 
   private static readonly HOST_MARKER = 'data-anime4k-overlay-host';
-  /** Live managers by video id: recreating for one video destroys the old
-   * manager instead of orphaning its observers and global listeners. */
   private static readonly live = new Map<string, OverlayManager>();
 
   public static create(video: HTMLVideoElement): OverlayManager {
     const videoId = video.dataset.anime4kVideoId;
-    // Recreating for one video destroys the old manager, which removes its
-    // host through the stored reference — no DOM re-discovery needed.
     if (videoId) OverlayManager.live.get(videoId)?.destroy();
     const manager = new OverlayManager(video);
     if (videoId) OverlayManager.live.set(videoId, manager);
@@ -71,17 +60,7 @@ export class OverlayManager {
       zIndex: '2147483646',
       display: 'none',
     });
-    // Mirror reattach/fullscreenchange placement: a manager created while its
-    // video is already fullscreen must not park the host in <body>, where the
-    // fullscreen layout's visibility rules would hide the stats panel.
-    if (document.body) {
-      const initialFullscreen = fullscreenContext.element;
-      if (fullscreenContainsVideo(initialFullscreen, video) && initialFullscreen) {
-        choosePlayerSurface(video, initialFullscreen).appendChild(this.host);
-      } else {
-        document.body.appendChild(this.host);
-      }
-    }
+    this.placeHost();
 
     this.shadowRoot = this.host.attachShadow({ mode: 'closed' });
     this.injectStyles();
@@ -116,7 +95,6 @@ export class OverlayManager {
     this.clearReconnectTimer();
   }
 
-  /** window is unavailable in DOM-less unit tests; never crash teardown. */
   private clearReconnectTimer(): void {
     if (this.reconnectTimer === null) return;
     if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
@@ -158,11 +136,6 @@ export class OverlayManager {
   private updatePosition(): void {
     if (this.destroyed || !this.video.isConnected) {
       this.host.style.display = 'none';
-      // A temporarily removed video (player re-parenting) fires no observer
-      // the manager watches; re-check shortly after re-insertion instead of
-      // staying hidden until the next random layout event. The retry chain
-      // ends with the manager (destroy clears the timer; unobserve on
-      // detach/reattach resets it). Skipped where no window exists (tests).
       if (!this.destroyed && this.reconnectTimer === null && typeof window !== 'undefined'
         && typeof window.setTimeout === 'function') {
         this.reconnectTimer = window.setTimeout(() => {
@@ -191,10 +164,6 @@ export class OverlayManager {
     if (!visible) return;
 
     const parent = this.host.parentElement;
-    // The absolutely-positioned host aligns to its offsetParent (nearest
-    // positioned ancestor), which need not be its DOM parent when the player
-    // nests it inside static wrappers. Measure against the offsetParent so
-    // coordinates land correctly in both cases.
     const offsetParent = this.host.offsetParent;
     const relativeTo = offsetParent instanceof HTMLElement && offsetParent !== this.host
       ? offsetParent
@@ -226,12 +195,17 @@ export class OverlayManager {
     }
   }
 
-  private handleFullscreenChange(): void {
+  private placeHost(): void {
     const fullscreen = fullscreenContext.element;
-    if (fullscreenContainsVideo(fullscreen, this.video)) {
-      choosePlayerSurface(this.video, fullscreen).appendChild(this.host);
-    }
-    else if (this.host.parentElement !== document.body && document.body) document.body.appendChild(this.host);
+    const surface = fullscreenContainsVideo(fullscreen, this.video)
+      ? choosePlayerSurface(this.video, fullscreen)
+      : document.body;
+    const parent = surface === this.video ? this.video.parentElement : surface;
+    if (parent && this.host.parentElement !== parent) parent.appendChild(this.host);
+  }
+
+  private handleFullscreenChange(): void {
+    this.placeHost();
     this.updatePosition();
   }
 
@@ -244,12 +218,12 @@ export class OverlayManager {
     return this.canvas;
   }
 
-  /** True once a rendered frame was presented on the output canvas. */
   public get isCanvasVisible(): boolean {
     return this.canvasVisible;
   }
 
   public showCanvas(): void {
+    this.placeHost();
     const canvas = this.getCanvas();
     if (canvas.parentNode !== this.video.parentNode) {
       this.video.parentNode?.insertBefore(canvas, this.video);
@@ -313,35 +287,18 @@ export class OverlayManager {
 
   public reattach(newVideo: HTMLVideoElement): void {
     if (this.destroyed) return;
-    // A re-homed overlay must not show the previous video's stats until the
-    // new source renders its first frame (detach() already blanks them).
     this.setStats(null);
     const wasVisible = this.canvasVisible;
-    // detach() removes the canvas from the DOM while keeping the reference;
-    // a still-visible canvas must be re-homed to the new video, not stranded.
     const canvasNeedsHome = Boolean(this.canvas) && (wasVisible || Boolean(this.canvas?.parentNode));
     if (wasVisible) this.restoreVideoOpacity();
-    // Drop the old video's observations before subscribing to the new one:
-    // observers and the event scope accumulate targets otherwise.
     this.unobserveVideo();
     this.video = newVideo;
     this.video.dataset.anime4kVideoId = this.host.getAttribute(OverlayManager.HOST_MARKER) ?? '';
-    // A mid-fullscreen reattach must not park the host in <body>, where the
-    // fullscreen layout's visibility rules would hide the stats panel until
-    // the next fullscreen toggle; mirror the fullscreenchange placement.
-    const fullscreen = fullscreenContext.element;
-    if (fullscreenContainsVideo(fullscreen, newVideo)) {
-      choosePlayerSurface(newVideo, fullscreen).appendChild(this.host);
-    } else if (document.body) {
-      document.body.appendChild(this.host);
-    }
+    this.placeHost();
     if (this.canvas && canvasNeedsHome) {
       newVideo.parentNode?.insertBefore(this.canvas, newVideo);
     }
     if (this.canvas && wasVisible) {
-      // The renderer still contains the previous video's pixels until its
-      // asynchronous source switch completes. Keep the new video visible in
-      // the meantime; onFirstFrameRendered will reveal this canvas again.
       this.canvas.style.visibility = 'hidden';
       this.canvasVisible = false;
     }

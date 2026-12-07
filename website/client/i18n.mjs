@@ -5,13 +5,13 @@ const STORAGE_KEY = 'aniwebscale-lang';
 function resolveLanguage() {
   const requested = new URLSearchParams(window.location.search).get('lang');
   if (requested === 'de' || requested === 'en') {
-    try { localStorage.setItem(STORAGE_KEY, requested); } catch { /* private mode */ }
+    try { localStorage.setItem(STORAGE_KEY, requested); } catch { void 0; }
     return requested;
   }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'de' || saved === 'en') return saved;
-  } catch { /* private mode */ }
+  } catch { void 0; }
   const browser = navigator.languages?.[0] || navigator.language || 'en';
   return browser.toLowerCase().startsWith('de') ? 'de' : 'en';
 }
@@ -25,7 +25,7 @@ export function t(key, fallback = '', replacements = {}) {
 }
 
 export function setLanguage(lang) {
-  try { localStorage.setItem(STORAGE_KEY, lang); } catch { /* private mode */ }
+  try { localStorage.setItem(STORAGE_KEY, lang); } catch { void 0; }
   window.location.reload();
 }
 
@@ -47,7 +47,6 @@ export async function loadLocalization(root = document) {
     const translated = t(element.dataset.i18nAlt);
     if (translated) element.setAttribute('alt', translated);
   });
-  // Highlight the active language in any [data-lang-toggle] buttons
   root.querySelectorAll('[data-lang-toggle]').forEach(button => {
     button.classList.toggle('active', button.dataset.langToggle === language);
     button.setAttribute('aria-pressed', String(button.dataset.langToggle === language));

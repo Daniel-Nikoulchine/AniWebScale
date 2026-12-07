@@ -1,17 +1,14 @@
-/*
- * Loopback HTTP transport implementation (p7). See http-transport.h for the
- * wire contract. The accept loop, buffered parser, query parsing and response
- * writing live here; parse_query/write_response/handle_conn are free functions
- * so they can be exercised directly.
- */
 
 #include "http-transport.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <random>
+#include <system_error>
 
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -23,20 +20,12 @@
 namespace aniwebscale {
 namespace {
 
-// Buffered socket reader with line and exact-count primitives.
-// Every request runs against an absolute steady-clock deadline
-// (refreshed per request by handle_conn): a client that dribbles
-// headers or body bytes (slowloris) gets its connection closed
-// instead of pinning the single accept thread — and with it every
-// later frame — forever. Loopback-only, but a wedged page must not
-// wedge the host either.
 struct ConnBuf {
     int fd;
     const std::atomic<bool>* stop;
     std::vector<char> buf;
     size_t pos = 0;
     size_t len = 0;
-    // Absolute steady-clock deadline in ms; UINT64_MAX = none.
     uint64_t deadline_ms = UINT64_MAX;
 
     explicit ConnBuf(int f, const std::atomic<bool>* stop_flag) : fd(f), stop(stop_flag), buf(64 * 1024) {}
@@ -55,13 +44,8 @@ struct ConnBuf {
             pos = 0;
             len = 0;
         }
-        if (len == buf.size()) return false; // line longer than the buffer
+        if (len == buf.size()) return false;
         for (;;) {
-            // Poll with a timeout instead of blocking in recv(): stop()
-            // tears down the sockets, but only a poll (or the conn
-            // shutdown in stop()) can wake this thread on an idle
-            // keep-alive connection. The per-request deadline bounds
-            // this the same way for dribbled requests.
             if (stop->load(std::memory_order_relaxed)) return false;
             const uint64_t now = steady_ms();
             if (now >= deadline_ms) return false;
@@ -69,15 +53,13 @@ struct ConnBuf {
             pollfd pfd{};
             pfd.fd = fd;
             pfd.events = POLLIN;
-            // Slice at 100 ms so the stop flag stays responsive even
-            // with a far deadline; remain > 0 holds (checked above).
             const int pr = ::poll(&pfd, 1, remain > 100 ? 100 : (int)remain);
             if (pr < 0) {
                 if (errno == EINTR) continue;
                 return false;
             }
-            if (pr == 0) continue; // timeout: re-check the stop flag
-            if (!(pfd.revents & POLLIN)) return false; // POLLERR/POLLHUP/POLLNVAL
+            if (pr == 0) continue;
+            if (!(pfd.revents & POLLIN)) return false;
             const ssize_t r = ::recv(fd, buf.data() + len, buf.size() - len, 0);
             if (r <= 0) return false;
             len += static_cast<size_t>(r);
@@ -85,7 +67,6 @@ struct ConnBuf {
         }
     }
 
-    // One LF- (or CRLF-) terminated line, terminator stripped.
     bool read_line(std::string& line) {
         line.clear();
         for (;;) {
@@ -103,9 +84,6 @@ struct ConnBuf {
     }
 
     bool read_exact(std::vector<unsigned char>& out, size_t n) {
-        // ncnn uploads a dims=2 Mat over total()==16-byte-aligned cstep, so
-        // the frame handler may read up to 12 bytes past n. Reserve the
-        // aligned capacity so that read stays inside the allocation.
         out.reserve((out.size() + n + 15u) & ~(size_t)15u);
         while (n > 0) {
             if (pos == len && !fill()) return false;
@@ -131,10 +109,6 @@ bool send_all(int fd, const char* data, size_t n) {
     return true;
 }
 
-// Constant-time equality for the per-process transport token. A byte-wise
-// early-exit compare on loopback would let a local process recover the token
-// one byte at a time from response timing. The length is public (fixed 64
-// hex chars), so the length check leaks nothing.
 bool constant_time_equals(const std::string& a, const std::string& b) {
     if (a.size() != b.size()) return false;
     unsigned char diff = 0;
@@ -144,7 +118,7 @@ bool constant_time_equals(const std::string& a, const std::string& b) {
     return diff == 0;
 }
 
-} // namespace
+}
 
 void parse_query(const std::string& query, std::string& token, int& w, int& h,
                  int& tw, int& th, std::string& engine) {
@@ -172,12 +146,7 @@ void write_response(int fd, int status, const std::string& text,
                     const unsigned char* body, long long body_len,
                     int out_w, int out_h, bool keep_alive) {
     const bool has_text = !text.empty() && status != 200 && status != 204;
-    // Non-200 bodies are diagnostic text; 200 carries the raw frame. Keep the
-    // content type honest so clients do not try to parse an error as a frame.
     const char* content_type = status == 200 ? "application/octet-stream" : "text/plain";
-    // Reason phrase from `text`, sanitized: stop at the first CR/LF (no header
-    // injection), map non-printables to spaces and cap the length so an
-    // over-long error string can never overflow the status line.
     std::string reason;
     if (status == 200) reason = "OK";
     else if (status == 204) reason = "No Content";
@@ -197,9 +166,6 @@ void write_response(int fd, int status, const std::string& text,
         "Access-Control-Allow-Headers: Content-Type, X-AniWebScale-Token, X-Frame-Width, X-Frame-Height\r\n"
         "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
         "Access-Control-Allow-Private-Network: true\r\n"
-        // Firefox exposes only CORS-safelisted response headers to content
-        // scripts unless they are listed here (X-Frame-Width/Height would
-        // otherwise read as null and the client cannot validate the size).
         "Access-Control-Expose-Headers: X-Frame-Width, X-Frame-Height\r\n"
         "Access-Control-Max-Age: 86400\r\n"
         "X-Frame-Width: %d\r\n"
@@ -211,9 +177,6 @@ void write_response(int fd, int status, const std::string& text,
         out_w, out_h,
         keep_alive ? "keep-alive" : "close");
     if (n <= 0 || n >= static_cast<int>(sizeof(head))) {
-        // Over-long head (deep srvgg model dir on the 500 path): sending n
-        // bytes would over-read the stack buffer and desync the client. Fail
-        // closed with a minimal head instead.
         const char* fallback = "HTTP/1.1 500 Internal Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send_all(fd, fallback, strlen(fallback));
         return;
@@ -226,16 +189,11 @@ void write_response(int fd, int status, const std::string& text,
 void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token,
                  UpscaleHandler& handler) {
     ConnBuf conn(fd, &stop);
-    // Keep-alive: serve sequential requests on this connection.
     for (;;) {
-        // Fresh read budget per request (covers request line + headers
-        // + body, not the inference itself): 64 MiB cross loopback in
-        // milliseconds, so 30 s only ever fires on a dribbled socket.
         conn.deadline_ms = ConnBuf::steady_ms() + REQUEST_BUDGET_MS;
         std::string request_line;
         if (!conn.read_line(request_line)) return;
 
-        // "POST /upscale?token=..&w=..&h=.. HTTP/1.1"
         std::string method, target;
         {
             size_t sp1 = request_line.find(' ');
@@ -268,7 +226,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
 
         std::string line;
         while (conn.read_line(line)) {
-            if (line.empty()) break; // end of headers
+            if (line.empty()) break;
             auto colon = line.find(':');
             if (colon == std::string::npos) continue;
             std::string key = line.substr(0, colon);
@@ -287,7 +245,6 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         }
 
         if (is_options) {
-            // Preflight fallback for clients that do send custom headers.
             write_response(fd, 204, "", nullptr, 0, 0, 0, keep_alive);
             if (!keep_alive) return;
             continue;
@@ -338,6 +295,10 @@ HttpTransport::~HttpTransport() {
 }
 
 bool HttpTransport::start(std::string& err) {
+    if (listen_fd_ >= 0) {
+        err = "HTTP transport is already running";
+        return false;
+    }
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd_ < 0) { err = "socket() failed"; return false; }
     int one = 1;
@@ -346,7 +307,7 @@ bool HttpTransport::start(std::string& err) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0; // ephemeral
+    addr.sin_port = 0;
     if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         err = std::string("bind(127.0.0.1:0) failed: ") + strerror(errno);
         ::close(listen_fd_);
@@ -369,11 +330,11 @@ bool HttpTransport::start(std::string& err) {
     }
     port_ = ntohs(bound.sin_port);
 
-    // 32 random bytes, hex-encoded (64 chars)
     std::random_device rd;
     unsigned char raw[32];
     for (auto& b : raw) b = static_cast<unsigned char>(rd());
     static const char* hex = "0123456789abcdef";
+    token_.clear();
     token_.reserve(64);
     for (unsigned char b : raw) {
         token_.push_back(hex[b >> 4]);
@@ -388,33 +349,64 @@ bool HttpTransport::start(std::string& err) {
 }
 
 void HttpTransport::accept_loop() {
+    constexpr size_t max_connections = 32;
     while (!stop_) {
         int conn = ::accept(listen_fd_, nullptr, nullptr);
         if (conn < 0) {
             if (errno == EINTR) continue;
-            break; // listener closed
+            break;
         }
-        conn_fd_.store(conn, std::memory_order_relaxed);
-        handle_conn(conn, stop_, token_, handler_);
-        conn_fd_.store(-1, std::memory_order_relaxed);
-        ::close(conn);
+        connections_.erase(std::remove_if(connections_.begin(), connections_.end(),
+            [](const auto& connection) {
+                if (!connection->finished.load()) return false;
+                connection->thread.join();
+                return true;
+            }), connections_.end());
+        if (stop_ || connections_.size() >= max_connections) {
+            ::close(conn);
+            continue;
+        }
+        auto connection = std::make_unique<Connection>(conn);
+        auto* worker = connection.get();
+        connections_.push_back(std::move(connection));
+        try {
+            worker->thread = std::thread([this, worker, conn] {
+                try {
+                    handle_conn(conn, stop_, token_, handler_);
+                } catch (const std::exception& error) {
+                    fprintf(stderr, "[http] connection failed: %s\n", error.what());
+                }
+                {
+                    std::lock_guard<std::mutex> lock(worker->mutex);
+                    ::close(worker->fd);
+                    worker->fd = -1;
+                }
+                worker->finished = true;
+            });
+        } catch (const std::system_error& error) {
+            fprintf(stderr, "[http] could not start connection worker: %s\n", error.what());
+            ::close(conn);
+            connections_.pop_back();
+        }
     }
 }
 
 void HttpTransport::stop() {
+    stop_ = true;
     if (listen_fd_ >= 0) {
-        stop_ = true;
         ::shutdown(listen_fd_, SHUT_RDWR);
+    }
+    if (thread_.joinable()) thread_.join();
+    if (listen_fd_ >= 0) {
         ::close(listen_fd_);
         listen_fd_ = -1;
     }
-    // Wake a handler thread parked in recv() on an accepted keep-alive
-    // connection: closing the listen socket cannot do that, and without
-    // this the idle reaper's join() would wait out the browser's socket
-    // pool eviction (minutes) with all VRAM allocations still pinned.
-    const int conn = conn_fd_.exchange(-1, std::memory_order_relaxed);
-    if (conn >= 0) ::shutdown(conn, SHUT_RDWR);
-    if (thread_.joinable()) thread_.join();
+    for (const auto& connection : connections_) {
+        std::lock_guard<std::mutex> lock(connection->mutex);
+        if (connection->fd >= 0) ::shutdown(connection->fd, SHUT_RDWR);
+    }
+    for (const auto& connection : connections_) connection->thread.join();
+    connections_.clear();
 }
 
-} // namespace aniwebscale
+}

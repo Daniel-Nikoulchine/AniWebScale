@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-/**
- * SRVGG on-device gate: drives the native host over stdin framed-JSON
- * (same protocol as the extension) once per conv mode and compares.
- *
- * - Correctness: PSNR of the full 4x outputs between modes on a
- *   deterministic pattern frame (tiled / naive / ncnn).
- * - Performance: median host-measured timeMs per mode (frame 0 discarded:
- *   weights upload + pipeline warmup), A/B at 853x480.
- *
- * NOTE: the Winograd F4 path was removed 2026-09-06 after sandbox
- * measurement showed 99.7 ms vs 39.7 ms tiled vs 26.3 ms ncnn on
- * 480x270 x4 (RX 6700 XT): 2.5x slower than tiled at equal PSNR gate.
- * Passing --modes=wino now fails fast with that verdict.
- *
- * Usage:
- *   node scripts/srvgg-wino-gate.mjs [--modes=tiled,naive,ncnn]
- *     [--size=480x270] [--frames=6] [--out=artifacts/srvgg-wino-gate]
- *     [--min-psnr=50]
- *
- * Exit non-zero when a PSNR gate fails or any mode errors. The host binary
- * must be built (native/linux-host/build/aniwebscale-ncnn-host).
- */
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -47,7 +25,6 @@ function parseArgs(argv) {
   return out;
 }
 
-/** Deterministic pattern frame: gradients + checker + edges (RGBA8). */
 function patternFrame(width, height) {
   const px = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y += 1) {
@@ -59,7 +36,6 @@ function patternFrame(width, height) {
       px[i + 3] = 255;
     }
   }
-  // Diagonal edge + dark corner (PReLU/tail exercise).
   for (let k = 0; k < Math.min(width, height); k += 1) {
     const i = (k * width + k) * 4;
     px[i] = 16; px[i + 1] = 240; px[i + 2] = 128;
@@ -161,7 +137,6 @@ async function runMode(mode, args, frameB64) {
     }
   }
   await host.close();
-  // Host stderr carries the backend-ready line (which path served).
   const served = (host.stderr.match(/\[srvgg\] backend ready \([^\n]*\)/) || ['(ncnn: no srvgg line)'])[0];
   return { mode, times, first, served };
 }
@@ -187,8 +162,6 @@ async function main() {
     writeFileSync(join(outDir, `${mode}-${args.width}x${args.height}.rgba`), r.first.data);
     results.push(r);
   }
-  // PSNR gates: every srvgg mode against tiled (sibling fp16 path) when
-  // present, else against naive; all against ncnn.
   const byMode = Object.fromEntries(results.map(r => [r.mode, r]));
   let failed = false;
   const check = (a, b, floor) => {

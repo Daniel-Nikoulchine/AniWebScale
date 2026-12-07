@@ -1,6 +1,3 @@
-// E4 phase 1: hand-written Vulkan SRVGG backend. See srvgg-vulkan.h.
-// Mirrors the spike's proven VkCompute/VkMat patterns (one VkCompute per
-// call owned by the caller, blob-pooled buffers, persistent pipelines).
 
 #include "srvgg-vulkan.h"
 
@@ -40,16 +37,12 @@ bool SrvggVulkan::ensure(const std::string& modelsDir, std::string& err) {
         err = "srvgg weights unavailable (latched from an earlier attempt)";
         return false;
     }
-    // Tiled is the serving path (gated vs naive + ncnn); naive stays as the
-    // env-selectable reference (ANIWEBSCALE_SRVGG_CONV=naive).
     useTiled_ = true;
     if (const char* e = std::getenv("ANIWEBSCALE_SRVGG_CONV")) {
         const std::string mode(e);
         useTiled_ = (mode == "tiled");
     }
     if (!loadWeights(modelsDir, err)) {
-        // Missing weights never come back mid-process: latch so the per-frame
-        // fallback does not re-open the files (and re-log) every frame.
         weightsUnavailable_ = true;
         return false;
     }
@@ -71,8 +64,6 @@ static bool readWholeFile(const std::string& path, std::vector<unsigned char>& o
         err = "empty file " + path;
         return false;
     }
-    // Weight/manifest files are tens of MB at most; refuse absurd sizes
-    // before the resize below can OOM the host on a corrupt path.
     constexpr std::streamsize kMaxWeightFileBytes = 64 * 1024 * 1024;
     if (size > kMaxWeightFileBytes) {
         err = "file too large " + path;
@@ -108,9 +99,6 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
         err = "srvgg manifest has no totalFloats";
         return false;
     }
-    // Integral and sane before any multiply/alloc below: a fractional value
-    // would truncate, a huge one wrap totalFloats*4 past the bin-size check
-    // and narrow again into the Mat below.
     const double totalFloatsDouble = *totalIt->second.as_number();
     if (!(totalFloatsDouble >= 0) || totalFloatsDouble != std::floor(totalFloatsDouble)
         || totalFloatsDouble > 64 * 1024 * 1024) {
@@ -156,7 +144,6 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
             const auto hpIt = layer.find("hasPrelu");
             if (hpIt != layer.end()) {
                 const auto flag = hpIt->second.as_bool();
-                // NOTE: optional<bool> is truthy when ENGAGED, not when true.
                 hasPrelu = (flag && *flag) ? 1 : 0;
             }
             if (!getInt("inCh", conv.inCh) || !getInt("outCh", conv.outCh)
@@ -164,7 +151,6 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
                 return false;
             }
             conv.hasPrelu = hasPrelu;
-            // Slopes arrive as separate prelu entries and are zipped below.
             conv.sBase = -1;
             convs.push_back(conv);
         } else if (kind == "prelu") {
@@ -194,7 +180,6 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
         err = "srvgg manifest: last conv must not have prelu";
         return false;
     }
-    // Structural pins (same model the gates validate): 3->64, 16x 64->64, 64->48.
     if (convs[0].inCh != 3 || convs[0].outCh != 64 || convs[17].inCh != 64 || convs[17].outCh != 48) {
         err = "srvgg manifest channel geometry mismatch (want 3->64 .. 64->48)";
         return false;
@@ -205,10 +190,6 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
             return false;
         }
     }
-    // Offset bounds: every layer's weights/bias/slopes must lie inside the
-    // weight buffer, or the shaders read out of bounds (garbage pixels at
-    // best, driver fault at worst). Geometry above pins the channel counts,
-    // so the per-layer footprints are exact.
     for (size_t i = 0; i < convs.size(); i++) {
         const long long wFloats = (long long)convs[i].outCh * convs[i].inCh * 9;
         const long long need = (long long)convs[i].wBase + wFloats;
@@ -230,26 +211,17 @@ bool SrvggVulkan::loadWeights(const std::string& modelsDir, std::string& err) {
     weightsCpu_ = new ncnn::Mat(static_cast<int>(totalFloats));
     memcpy(weightsCpu_->data, binBytes.data(), binBytes.size());
     layers_ = std::move(convs);
-    // NOTE: an oc-contiguous transposed twin ([(ic*9+k)*64+oc]) was tried
-    // for coalesced 16-lane reads and measured neutral (L2 covers the
-    // strided oc-major reads) — removed again, single shared buffer.
     fprintf(stderr, "[srvgg] weights loaded: %zu floats, %zu layers\n", totalFloats, layers_.size());
     return true;
 }
 
 bool SrvggVulkan::createPipelines(std::string& err) {
     if (convPipe_ && tailPipe_) return true;
-    // A previous failed attempt can leave exactly one pipeline alive (conv
-    // created, tail failed). Recreate both from scratch instead of leaking
-    // the old object when this function runs again.
     delete convPipe_;
     convPipe_ = nullptr;
     delete tailPipe_;
     tailPipe_ = nullptr;
     convPipe_ = new ncnn::Pipeline(device_);
-    // Explicit 16x16 workgroup like the proven pre/postproc pipes (WITHOUT
-    // set_optimal the local size stays 1x1x1: 49k single-thread groups at
-    // 256x192, a suspected driver cliff — same geometry the rest uses).
     convPipe_->set_local_size_xyz(16, 16, 1);
     {
         std::vector<ncnn::vk_specialization_type> specs;
@@ -271,12 +243,8 @@ bool SrvggVulkan::createPipelines(std::string& err) {
             return false;
         }
     }
-    // Tiny dummy for the unbound input slot per dispatch (conv0 reads fp16,
-    // body layers read fp32; the idle binding must still be valid).
     dummy_ = new ncnn::VkMat();
     dummy_->create(1, 1, 1, (size_t)4, 1, blob_);
-    // Tiled fast path (phase 1b): compile failure must not kill the proven
-    // naive path — fall back with a log line.
     tiledPipe_ = new ncnn::Pipeline(device_);
     tiledPipe_->set_local_size_xyz(16, 16, 1);
     {
@@ -300,13 +268,10 @@ bool SrvggVulkan::run(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, int w
         err = "srvgg backend not ready";
         return false;
     }
-    // Weights upload rides the caller's command (in-order with the frame).
     if (!uploadWeights(cmd, opt, err)) return false;
     if (useTiled_ && tiledPipe_) {
         return runTiled(cmd, preprocOut, width, height, tailOut, opt, err);
     }
-    // Activation ping-pong (fp32 planar, blob-pooled): 64ch covers conv0..16,
-    // conv17 writes 48ch into the same footprint.
     ncnn::VkMat actA;
     actA.create(width, height, 64, (size_t)4, 1, blob_);
     ncnn::VkMat actB;
@@ -316,8 +281,6 @@ bool SrvggVulkan::run(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, int w
         return false;
     }
     {
-        // One-shot geometry log per process: diagnoses allocator-layout
-        // cliffs (cstep padding) between frame sizes.
         static bool loggedGeom = false;
         if (!loggedGeom) {
             loggedGeom = true;
@@ -377,9 +340,7 @@ bool SrvggVulkan::run(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, int w
         cmd.record_pipeline(convPipe_, binds, consts, disp);
         flip = !flip;
     }
-    // After 18 layers (even count) flip is false again: conv17 wrote actA.
     const ncnn::VkMat& body48 = flip ? actB : actA;
-    // Tail to fp16 planar 4x for the existing postproc shader.
     const int outW = width * 4;
     const int outH = height * 4;
     tailOut.create(outW, outH, 3, (size_t)2, 1, blob_);
@@ -388,9 +349,6 @@ bool SrvggVulkan::run(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, int w
         return false;
     }
     {
-        // All four tail bindings must be valid even when bodyIsFp16 selects
-        // only one body input: an unbound storage descriptor faults the GPU
-        // context (SIGSEGV, no fallback). The dummy is never read here.
         std::vector<ncnn::VkMat> binds(4);
         binds[0] = body48;
         binds[1] = preprocOut;
@@ -402,7 +360,7 @@ bool SrvggVulkan::run(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, int w
         consts[2].i = actStride;
         consts[3].i = frameStride;
         consts[4].i = static_cast<int>(tailOut.cstep);
-        consts[5].i = 0; // bodyIsFp16: naive path reads the fp32 body
+        consts[5].i = 0;
         ncnn::VkMat disp;
         disp.w = outW;
         disp.h = outH;
@@ -436,9 +394,6 @@ bool SrvggVulkan::uploadWeights(ncnn::VkCompute& cmd, const ncnn::Option& opt, s
 
 void SrvggVulkan::invalidateGpuWeights() {
     if (!weightsGpu_) return;
-    // Same free pattern as the destructor: the failed submit's command
-    // buffer is destroyed with the frame's VkCompute, and the next frame
-    // re-records the clone instead of convolving against unwritten memory.
     delete weightsGpu_;
     weightsGpu_ = nullptr;
 }
@@ -449,10 +404,7 @@ bool SrvggVulkan::runTiled(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, 
         err = "srvgg tiled pipeline unavailable";
         return false;
     }
-    // Shared weights upload (once per process; idempotent).
     if (!uploadWeights(cmd, opt, err)) return false;
-    // fp16 activation ping-pong (uniform: conv0 reads the preproc fp16
-    // planar output like every other layer — no first-layer special case).
     ncnn::VkMat actA;
     actA.create(width, height, 64, (size_t)2, 1, blob_);
     ncnn::VkMat actB;
@@ -481,7 +433,7 @@ bool SrvggVulkan::runTiled(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, 
         consts[1].i = height;
         consts[2].i = layer.inCh;
         consts[3].i = layer.outCh;
-        consts[4].i = layer.wBase; // oc-major bin (shared with naive)
+        consts[4].i = layer.wBase;
         consts[5].i = layer.bBase;
         consts[6].i = layer.sBase;
         consts[7].i = (li == 0) ? frameStride : actStride;
@@ -494,7 +446,6 @@ bool SrvggVulkan::runTiled(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, 
         cmd.record_pipeline(tiledPipe_, binds, consts, disp);
         flip = !flip;
     }
-    // 18 layers (even count): conv17 wrote actA, same parity as run().
     const ncnn::VkMat& body48 = flip ? actB : actA;
     const int outW = width * 4;
     const int outH = height * 4;
@@ -515,7 +466,7 @@ bool SrvggVulkan::runTiled(ncnn::VkCompute& cmd, const ncnn::VkMat& preprocOut, 
         consts[2].i = actStride;
         consts[3].i = frameStride;
         consts[4].i = static_cast<int>(tailOut.cstep);
-        consts[5].i = 1; // bodyIsFp16
+        consts[5].i = 1;
         ncnn::VkMat disp;
         disp.w = outW;
         disp.h = outH;

@@ -1,8 +1,3 @@
-/**
- * Runner failover guard: retry budget, disable, fallback warmup. Runs
- * against fake tasks, no GPU: this policy used to be reachable only
- * through a fully constructed pipeline.
- */
 import { describe, expect, it, vi } from 'vitest';
 import { RealEsrganRunnerGuard } from '../src/core/realesrgan-runner-guard';
 import {
@@ -71,8 +66,6 @@ describe('runner guard', () => {
       warmFallback,
     });
     const error = permanentError();
-    // The broker's error must not mask the runner's, and the fallback
-    // warmup must still run for the next frame.
     await expect(guard.guard(async () => { throw error; })).rejects.toBe(error);
     expect(guard.dead).toBe(true);
     expect(warmFallback).toHaveBeenCalledOnce();

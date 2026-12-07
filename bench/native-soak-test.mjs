@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Native-client soak probe (sandbox E2E, invisible).
- *
- * Runs the REAL RealEsrganNativeVulkanClient through 300 sequential
- * runFrameRgba frames at the E2E clip geometry (540x405 -> 1280x960 target)
- * against a spawned host, inside a headless Firefox content script.
- *
- * Isolates the fetch/host path from the pipeline (no WebGPU, no readback):
- * - soak survives 300  -> the E2E wrapper killer lives pipeline-side
- * - soak dies with stage -> fetch/host-side, exact stage in the trail
- *
- * Result surfaces via the document title beacon (read via remote protocol).
- * Run inside the sandbox wrapper, never visible:
- *   E2E_FIREFOX_BINARY=/usr/bin/zen-browser node scripts/e2e-sandbox.mjs \
- *     --type firefox -- node bench/native-soak-test.mjs
- */
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { cmd as webExt } from 'web-ext';
@@ -26,8 +10,6 @@ import os from 'node:os';
 import { execSync } from 'node:child_process';
 
 const workspace = path.resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// Ephemeral loopback port (avoids Firefox's blocked-port list and stale
-// listeners from a previous run).
 let ORIGIN = '';
 const HOST_BIN = path.join(workspace, 'native/linux-host/build/aniwebscale-ncnn-host');
 const ESBUILD_BIN = path.join(workspace, 'node_modules', '.bin', 'esbuild');
@@ -49,7 +31,6 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const { port: PORT } = server.address();
 ORIGIN = `http://127.0.0.1:${PORT}`;
 
-// --- Start the real host and handshake for port/token ------------------------
 function framedWrite(proc, obj) {
   const data = Buffer.from(JSON.stringify(obj));
   const len = Buffer.alloc(4);
@@ -87,7 +68,6 @@ const TEST_PORT = hello.httpPort;
 const TEST_TOKEN = hello.httpToken;
 console.log('[soak] host ready on 127.0.0.1:' + TEST_PORT + ` frames=${FRAMES}`);
 
-// --- Bundle the real client + soak loop --------------------------------------
 mkdirSync(path.join(workspace, '.tmp/soaktest'), { recursive: true });
 writeFileSync(path.join(workspace, '.tmp/soaktest/soak-entry.ts'), `
 const TESTPORT = ${TEST_PORT};
@@ -150,7 +130,6 @@ execSync(
   { cwd: workspace, stdio: 'inherit' },
 );
 
-// --- Minimal extension injecting the bundle -----------------------------------
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'soaktest-'));
 writeFileSync(path.join(tmp, 'manifest.json'), JSON.stringify({
   manifest_version: 3,
@@ -173,8 +152,6 @@ const runner = await webExt.run({
   verbose: false,
 });
 
-// Poll the soak beacon until the frame loop reports DONE/FAIL, bounded by
-// SOAK_TIMEOUT_MS (default 10 min), instead of sleeping a fixed 120s.
 const deadline = Date.now() + SOAK_TIMEOUT_MS;
 let titles = [];
 let done = false;

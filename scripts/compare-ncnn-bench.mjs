@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// Compare two ncnn-vulkan benchmark JSONs and report speedup.
-// Usage: node scripts/compare-ncnn-bench.mjs baseline.json new.json
-//
-// Uses medians (p50) and p95 instead of the mean: a single noisy sample must
-// not move the verdict. A regression is only reported when BOTH the median and
-// p95 worsen beyond the noise band (NCNN_BENCH_NOISE_PCT, default 8%).
 import fs from 'node:fs';
 
 const NOISE_BAND_PCT = Number(process.env.NCNN_BENCH_NOISE_PCT || 8);

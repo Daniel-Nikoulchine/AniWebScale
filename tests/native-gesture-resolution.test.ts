@@ -79,8 +79,6 @@ describe('native pointer gesture resolution', () => {
   });
 
   it('suppresses fullscreen-control presses while isolated', () => {
-    // A press (down) on a fullscreen control resolves to no media command, so
-    // the isolated page swallows it instead of dispatching it.
     expect(resolveNativePointerGesture({
       ...base,
       normalizedY: 0.1,
@@ -118,8 +116,6 @@ describe('native pointer gesture resolution', () => {
       interactiveTarget: true,
       descriptor: 'BUTTON exit-fullscreen',
     });
-    // exit-fullscreen maps to a direct media command, so it is synthesized,
-    // not suppressed.
     expect(resolution.kind).toBe('synthesize');
   });
 

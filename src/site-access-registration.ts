@@ -1,10 +1,5 @@
 import { debug } from './utils/debug-log';
 
-/**
- * The one ordered source of the site scripts. The persistent content-script
- * registration and the immediate injection both derive from this table, so
- * the files, ids, worlds and run order can never drift apart.
- */
 const SITE_SCRIPTS = [
   {
     id: 'aniwebscale-fullscreen-bridge',
@@ -85,9 +80,7 @@ export class SiteAccessRegistration {
         });
       }
       return true;
-    } catch {
-      // Fall through to per-frame injection.
-    }
+    } catch { void 0; }
 
     let frames: (chrome.webNavigation.GetAllFrameResultDetails & { url: string })[];
     try {
@@ -103,16 +96,19 @@ export class SiteAccessRegistration {
 
     let injectedAny = false;
     for (const frame of frames) {
+      let injectedFrame = true;
       for (const injection of injections) {
         try {
           await chrome.scripting.executeScript({
             target: { tabId, frameIds: [frame.frameId] }, files: injection.files, world: injection.world,
           });
-          injectedAny = true;
         } catch (error) {
+          injectedFrame = false;
           debug('Per-frame injection failed (tab %d, frame %d): %s', tabId, frame.frameId, errorMessage(error));
+          break;
         }
       }
+      if (injectedFrame) injectedAny = true;
     }
     return injectedAny;
   }

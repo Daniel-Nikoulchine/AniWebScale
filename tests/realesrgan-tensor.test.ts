@@ -52,7 +52,6 @@ describe('realesrgan tensor converters', () => {
       const planar = new Float32Array(3 * pixels);
       for (let i = 0; i < planar.length; i += 1) {
         const v = rand();
-        // Sprinkle out-of-range, NaN and exactly 0/1 values.
         planar[i] = t % 5 === 0 && i % 7 === 0 ? (v < 0.5 ? -0.3 : 1.4) : (i % 13 === 0 ? 0 : i % 17 === 0 ? 1 : v);
       }
       const rgba = new Uint8Array(4 * pixels);
@@ -86,7 +85,7 @@ describe('realesrgan tensor converters', () => {
     const planar = new Float32Array(3 * pixels);
     for (let i = 0; i < planar.length; i += 1) planar[i] = (i % 256) / 255;
     const backing = new Uint8Array(4 * pixels + 1);
-    const view = backing.subarray(1); // byteOffset 1: not 4-aligned
+    const view = backing.subarray(1);
     rgbPlanarToPaddedRgba(planar, width, height, width * 4, view);
     const ref = refRgbToRgba(planar, width, height);
     expect(Array.from(view)).toEqual(Array.from(ref));
@@ -114,8 +113,6 @@ describe('composeTileResults single-tile fast lane', () => {
   });
 
   it('stays within 1/255 of the full feathered accumulation', () => {
-    // Reproduce the full lane's arithmetic as the reference: single tile, so
-    // acc = rgb*weight and weights = weight; the fast lane returns rgb raw.
     const width = 9;
     const height = 7;
     const upW = width * 4;

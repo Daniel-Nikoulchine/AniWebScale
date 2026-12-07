@@ -42,6 +42,7 @@ function installDocument() {
 }
 
 afterEach(() => {
+  resetActiveFullscreenLayout();
   vi.unstubAllGlobals();
 });
 
@@ -60,7 +61,6 @@ describe('fullscreen layout manager enter/exit transaction', () => {
     expect(fullscreen.attributes.get('data-anime4k-fullscreen-root')).toBe('true');
     expect(video.attributes.get('data-anime4k-fullscreen-video')).toBe('true');
 
-    // A second enter while active is a no-op; nothing double-applies.
     manager.enter(fullscreen as unknown as HTMLElement);
     expect(style()?.removed).toBe(false);
 
@@ -87,7 +87,6 @@ describe('fullscreen layout manager enter/exit transaction', () => {
     const second = new FullscreenLayoutManager(videoTwo as unknown as HTMLVideoElement);
     second.enter(rootTwo as unknown as HTMLElement);
 
-    // Entering the second manager exits the first: one layout at a time.
     expect(rootOne.attributes.has('data-anime4k-fullscreen-root')).toBe(false);
     expect(rootTwo.attributes.has('data-anime4k-fullscreen-root')).toBe(true);
   });
@@ -98,7 +97,12 @@ describe('fullscreen layout manager enter/exit transaction', () => {
     vi.stubGlobal('HTMLElement', FakeHTMLElement);
     const manager = new FullscreenLayoutManager(new FakeElement() as unknown as HTMLVideoElement);
 
-    expect(() => manager.enter(null)).not.toThrow();
+    manager.enter(null);
+    expect(activeFullscreenLayout()).toBeNull();
+    const root = new FakeHTMLElement();
+    manager.enter(root as unknown as HTMLElement);
+    expect(activeFullscreenLayout()).toBe(manager);
+    expect(root.attributes.get('data-anime4k-fullscreen-root')).toBe('true');
   });
 
   it('exposes the single active layout and resets the singleton', () => {

@@ -41,7 +41,6 @@ while frames < FRAME_CAP:
     if prev is not None:
         if np.array_equal(cur, prev):
             exact += 1
-        # mean abs luma-ish diff (all channels fine, video is the signal)
         mean_diffs.append(float(np.abs(cur.astype(np.int16) - prev.astype(np.int16)).mean()))
     prev = cur
     frames += 1

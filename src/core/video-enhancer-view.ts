@@ -1,14 +1,9 @@
-/** Repeated identical toasts within this window are dropped (see below). */
 const NOTIFY_REPEAT_MS = 10_000;
 let lastNotifyMessage = '';
 let lastNotifyAt = 0;
 
 export function showEnhancementNotification(message: string): void {
-  // Content scripts can run before <body> exists; never crash the caller.
   if (typeof document === 'undefined' || !document.body) return;
-  // The fullscreen reconcile retries a failed auto-start on every timeupdate
-  // (~4/s while playing). Without this dedupe each retry stacks a fresh
-  // 8-second toast for the same failure.
   const now = Date.now();
   if (message === lastNotifyMessage && now - lastNotifyAt < NOTIFY_REPEAT_MS) return;
   lastNotifyMessage = message;

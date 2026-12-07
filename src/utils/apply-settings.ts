@@ -2,23 +2,17 @@ import type { Anime4KWebExtSettings, LocalSettings } from '../types';
 import { settingsUpdatedMessage } from '../shared/runtime-messages';
 import { parseStatusResponse } from '../shared/runtime-messages';
 import { saveLocalSettings, saveSettings } from './settings';
+import { patchSiteSettings, saveSiteSettings, removeSiteSettings } from './site-settings';
 
 export type SettingsApplyResult = 'applied' | 'saved-not-applied' | 'failed';
 
-/** The only settings shape UI surfaces may submit for persistence. */
 export type SettingsUpdate = Partial<Anime4KWebExtSettings>;
 
-/** Local-only values saved together with a render settings update. */
 export interface SettingsApplyOptions {
   local?: Partial<LocalSettings>;
+  siteOrigin?: string | null;
 }
 
-/**
- * The one home for "save settings and make them take effect": persist the
- * render settings (plus any local-only flags), notify the background and
- * report the three-phase outcome. UI pages collect fields; they no longer
- * compose save/notify/error tiers themselves.
- */
 let applyChain: Promise<unknown> = Promise.resolve();
 
 export function applySettings(
@@ -26,8 +20,8 @@ export function applySettings(
   options: SettingsApplyOptions = {},
 ): Promise<SettingsApplyResult> {
   const result = applyChain.then(
-    () => applySettingsNow(update, options.local ?? {}),
-    () => applySettingsNow(update, options.local ?? {}),
+    () => applySettingsNow(update, options),
+    () => applySettingsNow(update, options),
   );
   applyChain = result.then(() => undefined, () => undefined);
   return result;
@@ -35,22 +29,43 @@ export function applySettings(
 
 async function applySettingsNow(
   update: SettingsUpdate,
-  extraLocal: Partial<LocalSettings>,
+  options: SettingsApplyOptions,
 ): Promise<SettingsApplyResult> {
   try {
-    await saveSettings(update);
+    if (options.siteOrigin) {
+      await patchSiteSettings(options.siteOrigin, update);
+      await saveSettings({ extensionEnabled: update.extensionEnabled, statsEnabled: update.statsEnabled,
+        autoFullscreenEnabled: update.autoFullscreenEnabled });
+    } else await saveSettings(update);
+    const extraLocal = options.local ?? {};
     if (Object.keys(extraLocal).length > 0) await saveLocalSettings(extraLocal);
   } catch {
     return 'failed';
   }
 
+  return notifySettingsApplied();
+}
+
+export async function notifySettingsApplied(): Promise<SettingsApplyResult> {
   try {
     const response = await chrome.runtime.sendMessage(settingsUpdatedMessage());
     const status = parseStatusResponse(response);
     return status.ok ? 'applied' : 'saved-not-applied';
   } catch {
-    // The settings are durable; only the live application (active renderer
-    // or background session) could not be reached or refused them.
     return 'saved-not-applied';
   }
+}
+
+export async function applySiteProfileToggle(
+  url: string,
+  enabled: boolean,
+  settings: SettingsUpdate,
+): Promise<SettingsApplyResult> {
+  try {
+    if (enabled) await saveSiteSettings(url, settings);
+    else await removeSiteSettings(url);
+  } catch {
+    return 'failed';
+  }
+  return notifySettingsApplied();
 }

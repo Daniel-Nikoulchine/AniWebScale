@@ -195,7 +195,6 @@ describe('firefox-store-lint-gate', () => {
         warnings: [
           warn('content.js', 1),
           warn('chunks/realesrgan-inference-worker.js', 10),
-          // A third identical first-party warning exceeds the budget of two.
           warn('content.js', 50),
         ],
       };
@@ -286,18 +285,14 @@ describe('firefox-store-lint-gate', () => {
     });
   });
 
-  describe('lint gate script existence', () => {
-    it('lint gate script exists and is executable', () => {
-      const { statSync } = require('node:fs');
-      expect(() => statSync(LINT_SCRIPT)).not.toThrow();
-    });
-
+  describe('lint gate CLI', () => {
     it('lint gate script exits 0 on current dist-firefox', async () => {
       await ensureFirefoxBundle();
       const { stdout, stderr } = await execFileAsync('node', [LINT_SCRIPT], {
         timeout: 60_000,
       });
-      expect(stdout + stderr).not.toMatch(/FAIL/);
+      expect(stdout).toContain('RESULT: PASS');
+      expect(stderr).not.toMatch(/FAIL/);
     }, 60_000);
   });
 });

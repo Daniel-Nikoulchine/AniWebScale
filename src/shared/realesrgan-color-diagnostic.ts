@@ -1,19 +1,8 @@
-/**
- * One-shot color diagnostic for the RealESRGAN path (405p report): channel
- * statistics of the inference input vs. the runner output on the first
- * frames, so a tint/shift can be attributed to one side of the transport.
- *
- * Pure sampling — no GPU, no state: the pipeline owns the one-shot flags and
- * the log cadence. Sampling mirrors the original inline loops exactly
- * (inner 30–70% box; planar input stepped every pixel, RGBA output stepped
- * every second pixel), so historic log lines stay comparable.
- */
 
 export interface ColorChannelStats {
   meanR: number;
   meanG: number;
   meanB: number;
-  /** Mean |R−G|: a tint shows up here before the means move. */
   meanRGDiff: number;
   sampled: number;
 }
@@ -27,7 +16,6 @@ function boxBounds(width: number, height: number): { x0: number; x1: number; y0:
   };
 }
 
-/** Channel stats over planar NCHW RGB floats in [0,1]. */
 export function colorDiagStatsFromPlanar(planar: Float32Array, width: number, height: number): ColorChannelStats {
   const pixels = width * height;
   if (planar.length < 3 * pixels) {
@@ -48,7 +36,6 @@ export function colorDiagStatsFromPlanar(planar: Float32Array, width: number, he
   return { meanR: ir / n, meanG: ig / n, meanB: ib / n, meanRGDiff: irg / n, sampled: n };
 }
 
-/** Channel stats over tightly packed RGBA8 (values quantised to [0,1] /255). */
 export function colorDiagStatsFromRgba(rgba: Uint8Array, width: number, height: number): ColorChannelStats {
   if (rgba.length < width * height * 4) {
     throw new Error(`colorDiagStatsFromRgba: need ${width * height * 4} bytes, got ${rgba.length}.`);
@@ -68,7 +55,6 @@ export function colorDiagStatsFromRgba(rgba: Uint8Array, width: number, height: 
   return { meanR: ir / n, meanG: ig / n, meanB: ib / n, meanRGDiff: irg / n, sampled: n };
 }
 
-/** Console line, identical in shape to the pre-extraction inline logs. */
 export function formatColorDiag(kind: 'in' | 'out', width: number, height: number, stats: ColorChannelStats): string {
   return '[RealESRGAN] colordiag ' + kind + '=%dx%d mean=%.3f/%.3f/%.3f rgdiff=%.4f'
     .replace('%dx%d', `${width}x${height}`)

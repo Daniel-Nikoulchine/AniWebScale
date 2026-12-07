@@ -175,7 +175,7 @@ def main() -> int:
                 f"({'PASS' if result['passed'] else 'FAIL'})"
             )
 
-        report["cases"][case_name] = case  # type: ignore[index]
+        report["cases"][case_name] = case
 
     report["allPassed"] = all_passed
     args.report.parent.mkdir(parents=True, exist_ok=True)

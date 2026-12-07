@@ -1,11 +1,3 @@
-/**
- * Canonical native pointer declarations.
- *
- * Pure: no chrome, DOM or protocol imports. The native wire protocol
- * (`src/native/protocol.ts`) re-exports these so every existing importer keeps
- * working, and the runtime-message seam imports the same type instead of
- * maintaining a second, looser copy.
- */
 
 export const NATIVE_POINTER_EVENT_TYPES = ['move', 'down', 'up', 'wheel'] as const;
 
@@ -15,7 +7,6 @@ export function isNativePointerEventType(value: unknown): value is NativePointer
   return typeof value === 'string' && (NATIVE_POINTER_EVENT_TYPES as readonly string[]).includes(value);
 }
 
-/** The core fields a pointer payload must carry (all optional extras included). */
 export interface NativePointerPayload {
   event: NativePointerEventType;
   x: number;
@@ -29,7 +20,6 @@ export interface NativePointerPayload {
   altKey?: boolean;
 }
 
-/** Validate a native pointer payload's core fields (event, x, y in [0,1]). */
 export function isNativePointerEventPayload(value: unknown): value is NativePointerPayload {
   if (!value || typeof value !== 'object') return false;
   const payload = value as Record<string, unknown>;
@@ -46,11 +36,6 @@ function optionalBoolean(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
 
-/**
- * The single pointer-payload parser for every wire direction. `parseFrameMessage`
- * and (historically) `parseRuntimeRequest` both used to hand-roll the same field
- * list; this keeps the validation and normalization in one place.
- */
 export function parseNativePointerPayload(value: unknown): NativePointerPayload | null {
   if (!isNativePointerEventPayload(value)) return null;
   return {
@@ -67,7 +52,6 @@ export function parseNativePointerPayload(value: unknown): NativePointerPayload 
   };
 }
 
-/** Clamp normalized coordinates into [0,1] (defensive, used on the content side). */
 export function clampNativePointerCoords(x: number, y: number): { x: number; y: number } {
   return {
     x: Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0)),

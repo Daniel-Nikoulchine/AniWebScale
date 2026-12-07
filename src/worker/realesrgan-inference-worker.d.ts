@@ -1,11 +1,3 @@
-/**
- * Type declarations for the plain-JS inference worker, for tests and tooling
- * only. The worker itself is shipped unbundled and stays dependency-free JS;
- * this file is never imported at runtime.
- *
- * Message and tile shapes live in the canonical modules; this mirror only
- * declares which names the worker exports.
- */
 import type { GeometryTile } from '../shared/realesrgan-tile-geometry.js';
 import type { WorkerInferMessage, WorkerInitMessage } from '../shared/realesrgan-worker-protocol.js';
 
@@ -16,12 +8,6 @@ export declare function planUniformTiles(
   overlap: number,
   singleTileMaxHeight: number,
 ): GeometryTile[];
-
-export declare function singleTileMaxHeightForFrame(
-  width: number,
-  height: number,
-  maxTileSize: number,
-): number;
 
 export declare function defaultSingleTileMaxHeight(
   width: number,
@@ -81,8 +67,6 @@ export declare function composeTilesToRgba8(
 export declare function rewriteF16Bitcast(code: string): string;
 
 export declare const isLittleEndian: boolean;
-
-export declare function ensureByteToF32(): Float32Array;
 
 export declare function packedRgbaView(bytes: Uint8Array, length?: number): Uint32Array | null;
 
@@ -151,3 +135,12 @@ export declare function __setSessionCreateTimeoutForTests(ms: number): void;
 export declare function __setOrtLoaderForTests(
   loader: ((url: string) => Promise<unknown>) | null,
 ): void;
+
+export declare const generatedTileGeometryBegin: string;
+export declare const generatedTileGeometryEnd: string;
+export declare const generatedOrtShapePinningBegin: string;
+export declare const generatedOrtShapePinningEnd: string;
+export declare const generatedPixelsBegin: string;
+export declare const generatedPixelsEnd: string;
+export declare const generatedComposeKernelsBegin: string;
+export declare const generatedComposeKernelsEnd: string;

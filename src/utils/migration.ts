@@ -10,14 +10,8 @@ import { RENDER_SETTING_KEYS } from './settings-change';
 import { readSetting } from './settings';
 import { readTheme } from './local-settings';
 
-// 12: dropped the stored RealESRGAN precision (auto-selected per device/EP).
 const CURRENT_CONFIG_VERSION = 12;
 
-/**
- * The migration's one key inventory: which keys to read from each surface and
- * which legacy keys to purge. Derived from the render-setting source of truth
- * plus the non-render keys the migration still carries across config versions.
- */
 const MIGRATION_KEYS = {
   sync: [...RENDER_SETTING_KEYS, 'selectedModeId', 'theme', '_configVersion'],
   local: [
@@ -36,7 +30,6 @@ const MIGRATION_KEYS = {
     'selectedModeId',
     'theme',
     '_configVersion',
-    // Vestigial output setting: nothing reads it, purge it on upgrade.
     'output',
     'targetResolutionSetting',
     'whitelistEnabled',
@@ -44,7 +37,6 @@ const MIGRATION_KEYS = {
     'customModes',
     'enableCrossOriginFix',
     'enhancementModes',
-    // v12: the precision became device/EP-auto, not a stored preference.
     'realesrganPrecision',
   ],
   localRemoval: [
@@ -52,7 +44,6 @@ const MIGRATION_KEYS = {
     'gpuBenchmarkResult',
     '_benchmarkInProgress',
     'selectedModeId',
-    // v12: purge the legacy stored precision on both surfaces.
     'realesrganPrecision',
   ],
 } as const;
@@ -88,8 +79,6 @@ export function normalizeLegacySettings(
     statsEnabled: readSetting(syncData, 'statsEnabled'),
     autoFullscreenEnabled: readSetting(syncData, 'autoFullscreenEnabled'),
     frameGenerationEnabled: readSetting(syncData, 'frameGenerationEnabled'),
-    // Overlapping keys prefer the merged/sync value (see the sourceData spread
-    // in migrateToCurrentConfig): a stale local copy must not clobber it.
     realesrganCapHeight: isRealEsrganCapHeight(syncData.realesrganCapHeight)
       ? syncData.realesrganCapHeight
       : isRealEsrganCapHeight(localData.realesrganCapHeight)
@@ -98,30 +87,18 @@ export function normalizeLegacySettings(
     hasCompletedOnboarding: typeof localData.hasCompletedOnboarding === 'boolean'
       ? localData.hasCompletedOnboarding
       : false,
-    // shouldReopenOnboarding() requires both flags. Older installs predate
-    // the per-site access model and never stored the ack; dropping it here
-    // would reopen onboarding for every updating user.
     siteAccessModelAcknowledged: typeof localData.siteAccessModelAcknowledged === 'boolean'
       ? localData.siteAccessModelAcknowledged
       : false,
   };
 }
 
-/**
- * Upgrade every legacy layout to the fixed official-preset model. This also
- * permanently disables the former CORS-header and source-reload workaround.
- */
 async function migrateToCurrentConfig(): Promise<void> {
   const [syncData, localData] = await Promise.all([
     chrome.storage.sync.get([...MIGRATION_KEYS.sync]),
     chrome.storage.local.get([...MIGRATION_KEYS.local]),
   ]);
 
-  // Overlapping keys prefer the sync value when present: chrome.sync holds
-  // the last writer across devices, while a local copy may be a stale
-  // device default that would otherwise clobber the newer synced choice.
-  // chrome.storage.get only returns stored keys, so a missing sync key
-  // cleanly falls back to the local value.
   const sourceData = { ...localData, ...syncData };
   const normalized = normalizeLegacySettings(sourceData, localData);
   const theme = readTheme(sourceData);

@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Bidirectional en/de locale key-parity gate for the marketing site.
-// Fails when a catalog key exists in one language but not the other, or when a
-// value is not a { message: string } entry. Run via `npm run check:locales`.
 import { readFileSync } from 'node:fs';
 
 const locales = ['en', 'de'];

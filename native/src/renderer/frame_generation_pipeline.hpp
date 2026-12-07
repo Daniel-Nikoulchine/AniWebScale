@@ -14,8 +14,6 @@ class FrameGenerationPipeline {
   FrameGenerationPipeline(const FrameGenerationPipeline&) = delete;
   FrameGenerationPipeline& operator=(const FrameGenerationPipeline&) = delete;
 
-  // Copies the enhanced frame into a persistent ping-pong history. The first
-  // frame seeds both sides; later frames expose a previous/current pair.
   [[nodiscard]] bool push_frame(ID3D11Texture2D* source, bool& has_intermediate, std::string& error);
   [[nodiscard]] bool bind_for_presentation(float factor, std::string& error);
   void unbind() noexcept;
@@ -40,4 +38,4 @@ class FrameGenerationPipeline {
   bool pair_ready_{};
 };
 
-}  // namespace anime4k::renderer
+}

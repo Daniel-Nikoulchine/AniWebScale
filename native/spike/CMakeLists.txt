@@ -1,17 +1,3 @@
-# ncnn-Vulkan spike for Real-ESRGAN realesr-animevideov3 (x4).
-#
-# This is a self-contained diagnostic build, deliberately separate from the
-# Windows-only D3D11 renderer CMake tree. It configures the pinned ncnn source
-# (see third_party/PINS.md) with Vulkan compute and links the one-file spike
-# executable against it. The quality comparison against the ONNX reference
-# lives in scripts/validate-ncnn-model.py (Phase 2 of the Vulkan-only plan).
-#
-# Build (Linux, target hardware RX 6750 XT):
-#   cmake -S native/spike -B native/spike/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-#   cmake --build native/spike/build
-#
-# Windows x64: same commands with the Visual Studio generator; no source
-# changes are required.
 cmake_minimum_required(VERSION 3.25)
 project(Anime4kBrowserNcnnSpike VERSION 0.1.0 LANGUAGES CXX)
 
@@ -54,7 +40,6 @@ set(NCNN_ENABLE_LTO OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party/ncnn)
 
-# GPU postproc shader: planar fp16 -> packed RGBA8, compiled at build time.
 find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
 set(SPIKE_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(SPIKE_SHADER_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")

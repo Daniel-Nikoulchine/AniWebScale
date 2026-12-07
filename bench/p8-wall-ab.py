@@ -22,7 +22,6 @@ N = 15
 
 
 def bench(port, token, frame, W, H, tw, th):
-    # one warmup
     m.http_upscale(port, token, frame, W, H, tw, th)
     times = []
     last = b""

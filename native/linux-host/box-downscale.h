@@ -1,13 +1,3 @@
-/*
- * box-downscale.h — shared CPU fractional box-average for RGBA8 frames.
- *
- * One formula for every host geometry (infer-div CPU pre-downscale, fp32
- * governor, tiled compose downscale): a pure per-output-pixel area average
- * with fractional edge weights, quantizing once at the end. This is the
- * exact math the three former inline loops used (moved, not rewritten), so
- * callers keep bit-identical output. Rows are independent, which lets the
- * tiled path fan the same helper across threads.
- */
 
 #pragma once
 
@@ -17,10 +7,6 @@
 
 namespace aniwebscale {
 
-// Average src (src_w x src_h RGBA8) down into dst (dst_w x dst_h RGBA8),
-// writing only output rows [row_begin, row_end). Every output pixel gets
-// alpha 255. The source window is read for every written row, so callers
-// must not overlap dst with src.
 inline void boxDownscaleRgba8Rows(const unsigned char* src, int src_w, int src_h,
                                   unsigned char* dst, int dst_w, int dst_h,
                                   int row_begin, int row_end) {
@@ -55,10 +41,9 @@ inline void boxDownscaleRgba8Rows(const unsigned char* src, int src_w, int src_h
     }
 }
 
-// Full-frame convenience form of boxDownscaleRgba8Rows.
 inline void boxDownscaleRgba8(const unsigned char* src, int src_w, int src_h,
                               unsigned char* dst, int dst_w, int dst_h) {
     boxDownscaleRgba8Rows(src, src_w, src_h, dst, dst_w, dst_h, 0, dst_h);
 }
 
-} // namespace aniwebscale
+}

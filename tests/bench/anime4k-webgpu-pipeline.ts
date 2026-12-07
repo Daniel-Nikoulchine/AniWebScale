@@ -8,12 +8,6 @@ interface PipelineDescriptor {
   params?: { [key: string]: unknown };
 }
 
-/**
- * One generated compute dispatch. Tiled 3x3 passes stage their halo in
- * workgroup memory; the 1x1 output projection is a plain per-pixel read. Both
- * write an rgba16float storage texture at the same dimensions as their first
- * input, so no pass-level size bookkeeping is needed.
- */
 class GeneratedComputePass implements Anime4KPipeline {
   private readonly outputTexture: GPUTexture;
   private readonly pipeline: GPUComputePipeline;
@@ -62,7 +56,6 @@ class GeneratedComputePass implements Anime4KPipeline {
     dispatch.end();
   }
 
-  /** Encode this dispatch into an already-open compute pass. */
   public encode(dispatch: GPUComputePassEncoder): void {
     dispatch.setPipeline(this.pipeline);
     dispatch.setBindGroup(0, this.bindGroup);
@@ -100,7 +93,6 @@ class Anime4kWebgpuPipeline implements Anime4KPipeline {
         if (!texture) throw new Error(`${model.id}: missing pixel-shuffle source ${name}`);
         return texture;
       });
-      // The M variants run one feature texture through the 3-texture shuffle.
       const shuffleInputs = features.length === 1
         ? [features[0], features[0], features[0]]
         : features;
@@ -121,10 +113,6 @@ class Anime4kWebgpuPipeline implements Anime4KPipeline {
   }
 
   public pass(encoder: GPUCommandEncoder): void {
-    // One compute pass for the whole convolution chain: WebGPU inserts the
-    // required barriers between dispatches automatically, so the per-layer
-    // begin/end pass objects are pure overhead. Render tails (pixel shuffle,
-    // overlay) keep their own passes.
     if (this.computePasses.length > 0) {
       const dispatch = encoder.beginComputePass({ label: 'Anime4K generated chain' });
       for (const compute of this.computePasses) compute.encode(dispatch);

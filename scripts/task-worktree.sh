@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# task-worktree.sh — Task-Worktrees fuer parallele Bots, lokal statt Remote.
-# Ein Worktree pro Task: eigener Pfad, eigener Branch, geteiltes Objektlager.
-#
-#   ./scripts/task-worktree.sh new <slug> [base]   Worktree + Branch anlegen
-#   ./scripts/task-worktree.sh list                alle Worktrees zeigen
-#   ./scripts/task-worktree.sh remove <slug> [--force]
-#   ./scripts/task-worktree.sh clean               gemergte + saubere Worktrees weg
-#
-# Regeln: main-Worktree wird nie angefasst. remove verweigert bei
-# uncommitteten Aenderungen oder ungemergtem Branch, ausser mit --force.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

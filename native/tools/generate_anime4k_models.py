@@ -297,9 +297,6 @@ def resource_slot_map(shader_pass: ShaderPass) -> tuple[dict[str, int], dict[str
     for name in sorted(referenced):
         if name in aliases:
             continue
-        # In an mpv MAIN hook, HOOKED is the current MAIN texture. The clamp
-        # source declares BIND HOOKED but intentionally samples it as MAIN in
-        # its horizontal statistics pass.
         if name == "MAIN" and shader_pass.hook == "MAIN" and "HOOKED" in declared:
             aliases[name] = declared["HOOKED"]
             continue
@@ -433,8 +430,6 @@ def validate_model_texoff_load_dimensions(
 def translate_glsl_body(body: str, description: str) -> str:
     """Translate the deliberately small GLSL subset emitted by Anime4K."""
 
-    # GLSL constructors are column-major. Given the same 16 constructor
-    # values, mul(vector, HLSL-matrix) exactly matches GLSL matrix * vector.
     translated = _MATRIX_MULTIPLY_RE.sub(
         lambda match: (
             f"mul({match.group('rhs').strip()}, float4x4({match.group('args')}))"
@@ -446,9 +441,6 @@ def translate_glsl_body(body: str, description: str) -> str:
     translated = re.sub(r"\bvec3\b", "float3", translated)
     translated = re.sub(r"\bvec4\b", "float4", translated)
     translated = re.sub(r"\bfract\b", "frac", translated)
-    # GLSL splats a scalar passed to a vector constructor. FXC requires the
-    # component count explicitly (the upstream models currently use 0.5 and
-    # 2.0 splats in their depth-to-space pass).
     scalar_literal = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
     for component_count in (2, 3, 4):
         translated = re.sub(

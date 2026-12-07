@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Stufe 1 A/B: vorher (voll 4x, div=1) vs div=2 vs div=4 + Dumps fuers Gate.
-# Usage: bench/target-res-ab.sh [--quick]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/native/linux-host/build"
@@ -11,7 +9,7 @@ WARMUP=3; SAMPLES=30
 if [[ "${1:-}" == "--quick" ]]; then WARMUP=2; SAMPLES=10; fi
 [ -f "$BUILD/CMakeCache.txt" ] || { echo "build nicht konfiguriert" >&2; exit 1; }
 cmake --build "$BUILD" --target aniwebscale-ncnn-benchmark -j4
-run() { # div outfile dump
+run() {
   extra=""; if [[ "$1" != "1" ]]; then extra="--infer-div $1"; fi
   "$BIN" --warmup "$WARMUP" --samples "$SAMPLES" $extra \
     --cases 640x360 --dump-frame "$3" --output "$2" 2>&1 | grep -E "case |JSON written" || true

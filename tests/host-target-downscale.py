@@ -121,7 +121,6 @@ def main():
         port = int(hello["httpPort"])
         token = hello["httpToken"]
 
-        # ---------- single-pass path: 640x360 -> target 2560x1440 ----------
         W, H = 640, 360
         frame = make_frame(W, H)
         full, fw, fh = http_upscale(port, token, frame, W, H)
@@ -143,8 +142,6 @@ def main():
         print(f"[test] single-pass box diff vs reference: {diff}/255")
         assert diff <= 1, f"downscale differs from box reference by {diff}"
 
-        # Non-integer ratio (2560x1440 -> 1707x960 target) exercises the
-        # fractional-weight edges.
         TW2, TH2 = 1707, 960
         small2, sw2, sh2 = http_upscale(port, token, frame, W, H, TW2, TH2)
         assert (sw2, sh2) == (TW2, TH2)
@@ -153,7 +150,6 @@ def main():
         print(f"[test] fractional-ratio box diff vs reference: {diff2}/255")
         assert diff2 <= 1, f"fractional downscale differs by {diff2}"
 
-        # ---------- tiled path: 1920x1080 input, 2560x1440 target ----------
         W2, H2 = 1920, 1080
         big_frame = make_frame(W2, H2, salt=7)
         full_big, fbw, fbh = http_upscale(port, token, big_frame, W2, H2)
@@ -167,10 +163,6 @@ def main():
         print(f"[test] tiled box diff vs reference: {diff_big}/255")
         assert diff_big <= 1, f"tiled downscale differs from box reference by {diff_big}"
 
-        # Exact power-of-two ratio (f=4, display == input): the tiled path
-        # box-downscales each tile on the GPU and stitches the cores, skipping
-        # the full-4x download + CPU compose/downscale. Must match the box
-        # reference just like the CPU path.
         small4, sw4, sh4 = http_upscale(port, token, big_frame, W2, H2, W2, H2)
         assert (sw4, sh4) == (W2, H2), (sw4, sh4)
         ref4 = box_average_reference(full_big, fbw, fbh, W2, H2)

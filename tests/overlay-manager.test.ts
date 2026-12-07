@@ -161,7 +161,6 @@ describe('overlay lifecycle', () => {
     const overlay = bareOverlay();
     overlay.video = { style: opacityStyle('1') };
     overlay.host = { getAttribute: vi.fn(() => 'video-1') };
-    // detach() calls canvas.remove() but keeps the reference and the flag.
     overlay.canvas = { parentNode: null, style: { visibility: 'visible' } };
     overlay.canvasVisible = true;
     overlay.restoreVideoOpacity = vi.fn();
@@ -194,8 +193,6 @@ describe('overlay lifecycle', () => {
 describe('runnerLabelForStats', () => {
   it('tells native-gpu apart from the ORT worker', async () => {
     const { runnerLabelForStats } = await import('../src/core/overlay-manager');
-    // Native serves through the worker slot (runnerPct includes native),
-    // so nativePct decides first.
     expect(runnerLabelForStats({ nativePct: 100, runnerPct: 100 })).toBe('native-gpu');
     expect(runnerLabelForStats({ nativePct: 60, runnerPct: 100 })).toBe('native-gpu');
     expect(runnerLabelForStats({ nativePct: 49, runnerPct: 100 })).toBe('runner');

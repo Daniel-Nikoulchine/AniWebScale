@@ -18,8 +18,6 @@ export interface NativeSurfacePointerAction {
 
 const idleAction: NativeSurfacePointerAction = { consume: false, scrubbing: false };
 
-/** Provides a site-independent seek surface for the native output. The bottom
- * strip starts a scrub, and an active scrub follows the pointer until release. */
 export function selectNativeSurfacePointerAction(
   input: NativeSurfacePointerInput,
 ): NativeSurfacePointerAction {

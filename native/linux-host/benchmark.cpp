@@ -1,17 +1,3 @@
-/*
- * AniWebScale ncnn-Vulkan RealESRGAN Benchmark — native host GPU path only.
- *
- * Mirrors the proven spike/host Vulkan path (RADV NAVI22, fp16 storage, GPU
- * postproc) and measures end-to-end upscale time on synthetic frames. No
- * browser, no JS, no D3D11 — pure ncnn-Vulkan. Intended to verify performance
- * improvements with `--compare` semantics: run once, change code, run again,
- * compare mean/p50/p95.
- *
- * Metrics per case: mean, p50, p95, fps, rme, raw samplesMs. Optional A/B
- * compares GPU postproc vs CPU fallback on the same frames.
- *
- * Output is JSON to stdout or --output, stderr carries human summary.
- */
 
 #include <algorithm>
 #include <array>
@@ -46,7 +32,6 @@ struct BenchCase {
     const char* label = nullptr;
 };
 
-// Canonical anime frame sizes. Output is 4x.
 static const BenchCase kCases[] = {
     {640, 360, "360p"},
     {960, 540, "540p"},
@@ -60,15 +45,15 @@ struct Options {
     int warmup = 3;
     int samples = 30;
     std::string output_path;
-    bool compare_cpu_fallback = false; // if true, also run without GPU postproc
-    bool fp32_only = false;            // if true, run fp32 instead of fp16
-    bool use_int8 = false;             // INT8-Experiment (ncnn-Pin post #6751)
-    int num_threads = 4;               // A/B: CPU thread count for ncnn transforms
-    bool no_winograd = false;          // A/B: disable winograd convolution
-    bool fp16_arith = false;           // A/B: enable fp16 arithmetic (needs quality gate)
-    std::string dump_path;             // if set, write last frame RGBA8 of the first case (raw, out_w*out_h*4)
-    bool infer_at_target = false;      // Stufe 1: infer at ceil(W/4)xceil(H/4), output = WxH directly
-    int infer_div = 1;                 // Stufe 1b: infer at ceil(W/D)xceil(H/D), GPU-downscale to WxH (D=1 voll, 2, 4)
+    bool compare_cpu_fallback = false;
+    bool fp32_only = false;
+    bool use_int8 = false;
+    int num_threads = 4;
+    bool no_winograd = false;
+    bool fp16_arith = false;
+    std::string dump_path;
+    bool infer_at_target = false;
+    int infer_div = 1;
     std::vector<BenchCase> cases;
 };
 
@@ -137,8 +122,6 @@ static std::vector<BenchCase> parse_cases(const std::string& s) {
     std::string tok;
     while (std::getline(ss, tok, ',')) {
         int w = 0, h = 0;
-        // Clamp to the host's frame limit: larger cases would OOM the
-        // synthetic input (40 GB vector) or truncate GPU strides.
         if (sscanf(tok.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0 && w <= 4096 && h <= 4096) {
             out.push_back({w, h, nullptr});
         }
@@ -170,11 +153,9 @@ static double rme_percent(const std::vector<double>& v, double mean) {
     for (double x : v) var += (x - mean) * (x - mean);
     double sd = std::sqrt(var / (v.size() - 1));
     double sem = sd / std::sqrt((double)v.size());
-    // 95% CI half-width relative to mean, approximate
     return (1.96 * sem / mean) * 100.0;
 }
 
-// Generate deterministic RGBA8 gradient (same every run, no file I/O)
 static std::vector<unsigned char> make_rgba(int w, int h) {
     std::vector<unsigned char> rgba((size_t)w * h * 4);
     for (int y = 0; y < h; ++y) {
@@ -194,7 +175,7 @@ struct RunContext {
     ncnn::VulkanDevice* device;
     ncnn::Pipeline* postproc;
     ncnn::Pipeline* preproc;
-    ncnn::Pipeline* preproc_down2; // Stufe 2: div2 box-downscale folded into preproc
+    ncnn::Pipeline* preproc_down2;
     bool use_fp16;
     bool use_int8;
 };
@@ -211,16 +192,8 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
     int width = bc.width;
     int height = bc.height;
 
-    // Stufe 1: infer at ceil(W/D)xceil(H/D) with an exact box average, run
-    // the 4x net on the small input, GPU-downscale the net output to WxH.
-    // D=1 is the unchanged full path; D=2 uses 4x fewer net pixels, D=4
-    // (infer-at-target) 16x fewer. Reference for the quality gate:
-    // full-4x dump downscaled to WxH in float64 (bench/target-res-quality.py).
-    // NOTE: the original case dims (bc) are kept for the postproc target below.
     const int div = infer_div < 1 ? 1 : infer_div;
     const int case_w = bc.width, case_h = bc.height;
-    // Stufe 2 (declared early: the div block below needs the flag): div2
-    // box-downscale folded into the preproc shader when available.
     bool use_gpu_pre_down2 = false;
 #if NCNN_VULKAN
     use_gpu_pre_down2 = (ctx.use_fp16 && ctx.preproc != nullptr && gpu_postproc
@@ -228,11 +201,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
 #endif
     int infer_w = width, infer_h = height;
     if (use_gpu_pre_down2) {
-        // Net input dims are the halved ones; the full-res frame is uploaded
-        // and halved by the down2 shader (width/height follow the infer dims
-        // so all downstream sizes match; case_w/h stay the upload + postproc
-        // target). CPU fallback is unreachable with the flag set (it implies
-        // the GPU preproc path).
         infer_w = (width + 1) / 2;
         infer_h = (height + 1) / 2;
         width = infer_w;
@@ -278,27 +246,22 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
         height = infer_h;
     }
 
-    // Preprocess: for GPU preproc path we keep flat RGBA8, for CPU path we keep planar
     bool use_gpu_preproc = false;
 #if NCNN_VULKAN
     use_gpu_preproc = (ctx.use_fp16 && ctx.preproc != nullptr && gpu_postproc);
 #endif
-    // use_gpu_pre_down2 declared above (needed by the div block).
     ncnn::Mat input(width, height, 3, 4u, 1);
     ncnn::Mat input_conv;
     const ncnn::Mat* upload_src = &input;
     ncnn::Mat input_rgba_cpu;
     if (use_gpu_preproc) {
-        // Stufe 2: full-res upload, the down2 shader halves on the GPU.
         const int up_w = use_gpu_pre_down2 ? case_w : width;
         const int up_h = use_gpu_pre_down2 ? case_h : height;
         const unsigned char* up_src = use_gpu_pre_down2 ? rgba.data() : infer_src;
-        // Stufe 3 (Zero-Copy-Upload): Frame-Puffer direkt wrappen statt
-        // alloc+memcpy (record_clone kopiert synchron ins Staging).
         input_rgba_cpu = ncnn::Mat(up_w, up_h,
                                    const_cast<unsigned char*>(up_src),
                                    (size_t)4, 1);
-        upload_src = nullptr; // signal GPU path
+        upload_src = nullptr;
     } else {
         {
             const float scale = 1.0f / 255.0f;
@@ -328,9 +291,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
     int out_w = 0, out_h = 0;
     std::string err;
 
-    // Persistent allocators: acquire once for the whole case, reuse across frames.
-    // Mirrors the planned host change — avoids per-frame vkAllocate churn and
-    // reduces p95 jitter. Reclaim only after the loop.
     ncnn::VkAllocator* blob = ctx.device->acquire_blob_allocator();
     ncnn::VkAllocator* staging = ctx.device->acquire_staging_allocator();
     if (!blob || !staging) {
@@ -342,9 +302,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
     for (int frame = 0; frame < warmup + samples; ++frame) {
         bool measure = frame >= warmup;
         auto t0 = std::chrono::steady_clock::now();
-        // One VkCompute per frame: reusing a persistent VkCompute across
-        // submit_and_wait() cycles SIGSEGVs inside RADV (same lifetime rule
-        // as the host's run_gpu_frame in main.cpp).
         ncnn::VkCompute cmd(ctx.device);
 
         bool frame_ok = false;
@@ -359,7 +316,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
             ncnn::VkMat rgba_gpu;
             if (use_gpu_preproc) {
                 if (use_gpu_pre_down2) {
-                    // Stufe 2: full-res upload, down2 shader halves to infer dims.
                     rgba_gpu.create(case_w, case_h, (size_t)4, 1, blob);
                     cmd.record_clone(input_rgba_cpu, rgba_gpu, opt);
                     in_gpu_pre.create(width, height, 3, (size_t)2, 1, blob);
@@ -385,7 +341,7 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
                     std::vector<ncnn::vk_constant_type> consts(3);
                     consts[0].i = width;
                     consts[1].i = height;
-                    consts[2].i = (int)in_gpu_pre.cstep; // real padded cstep, same as the host
+                    consts[2].i = (int)in_gpu_pre.cstep;
                     ncnn::VkMat disp; disp.w = width; disp.h = height; disp.c = 1;
                     cmd.record_pipeline(ctx.preproc, binds, consts, disp);
                 }
@@ -409,9 +365,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
             if (err.empty()) {
 #if NCNN_VULKAN
                 if (ctx.postproc && ctx.use_fp16 && gpu_postproc) {
-                    // Stufe 1: div>1 downscales the net output to the case
-                    // size on the GPU (same box-average shader as the p8
-                    // host path); div=1 keeps the identity output.
                     const int pw = div > 1 ? std::min(case_w, out_gpu.w) : out_gpu.w;
                     const int ph = div > 1 ? std::min(case_h, out_gpu.h) : out_gpu.h;
                     ncnn::VkMat out_rgba_gpu;
@@ -419,7 +372,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
                     std::vector<ncnn::VkMat> binds(2);
                     binds[0] = out_gpu;
                     binds[1] = out_rgba_gpu;
-                    // p8 shader: 5 push constants (w, h, cstep, tw, th).
                     std::vector<ncnn::vk_constant_type> consts(5);
                     consts[0].i = out_gpu.w;
                     consts[1].i = out_gpu.h;
@@ -435,7 +387,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
                     if (div > 1) {
                         if (out_w != case_w || out_h != case_h) err = "infer_target_size_mismatch";
                     } else if (out_w != width * 4 || out_h != height * 4) err = "gpu_postproc_size_mismatch";
-                    // INT8-Gate: letzten gemessenen Frame als RGBA8 sichern.
                     if (dump_rgba && err.empty() && frame == warmup + samples - 1) {
                         size_t need = (size_t)out_w * out_h * 4;
                         dump_rgba->assign((const unsigned char*)out.data,
@@ -454,7 +405,6 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
                         src = &out_f32;
                     }
                     out_w = src->w; out_h = src->h;
-                    // Touch output to ensure download completed (no extra per-pixel work beyond clamp)
                     volatile int touch = 0;
                     const float* pr = (const float*)src->data;
                     if (pr && src->cstep > 0) touch += (int)pr[0];
@@ -515,7 +465,7 @@ static std::string json_escape(const std::string& s) {
     return o;
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     Options opts;
@@ -575,7 +525,6 @@ int main(int argc, char** argv) {
     if (opts.fp32_only) fprintf(stderr, "[bench] forcing fp32 (requested)\n");
     else if (!info.support_fp16_storage()) fprintf(stderr, "[bench] fp16 storage not supported, falling back to fp32\n");
 
-    // Net and pipeline must die before destroy_gpu_instance (spike lifetime rules)
     int bench_exit = 0;
     {
         ncnn::Net net;
@@ -603,7 +552,7 @@ int main(int argc, char** argv) {
 #if NCNN_VULKAN
             ncnn::Pipeline* postproc = nullptr;
             ncnn::Pipeline* preproc = nullptr;
-            ncnn::Pipeline* preproc_down2 = nullptr; // Stufe 2 (Scope: RunContext)
+            ncnn::Pipeline* preproc_down2 = nullptr;
             if (use_fp16) {
                 postproc = new ncnn::Pipeline(device);
                 postproc->set_optimal_local_size_xyz(32, 32, 1);
@@ -629,7 +578,6 @@ int main(int argc, char** argv) {
                 } else {
                     fprintf(stderr, "[bench] GPU preproc ready\n");
                 }
-                // Stufe 2: down2 preproc (div2 box-downscale folded into preproc).
                 preproc_down2 = new ncnn::Pipeline(device);
                 preproc_down2->set_optimal_local_size_xyz(32, 32, 1);
                 std::vector<ncnn::vk_specialization_type> down2_specs(1);
@@ -661,7 +609,6 @@ int main(int argc, char** argv) {
                 fflush(stderr);
                 auto rgba = make_rgba(bc.width, bc.height);
                 CaseResult r;
-                // Dump nur beim ersten Case (INT8-Gate vergleicht einen Frame).
                 std::vector<unsigned char> dump;
                 std::vector<unsigned char>* dump_ptr =
                     (!opts.dump_path.empty() && ci == 0) ? &dump : nullptr;

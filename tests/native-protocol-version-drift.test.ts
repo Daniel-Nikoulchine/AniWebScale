@@ -1,11 +1,3 @@
-/**
- * Native protocol-version drift guard: the TS client validates every host
- * event against NATIVE_PROTOCOL_VERSION, while both native hosts echo the
- * shared C++ constant. If the two drift, a compatible host looks like a
- * protocol error (or an incompatible one looks valid), so the shared header
- * (native/include/anime4k/protocol_version.hpp) and the TS constant must
- * stay in lockstep.
- */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -29,7 +21,6 @@ describe('native protocol version drift', () => {
       'utf8',
     );
     expect(header).toContain('anime4k/protocol_version.hpp');
-    // No independent literal: the version must come from the shared header.
     expect(header).not.toMatch(/kProtocolVersion\s*=\s*\d+/);
   });
 });

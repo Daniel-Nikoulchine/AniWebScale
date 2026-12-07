@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Installs the AniWebScale Linux ncnn-Vulkan native host for Firefox-based
-# browsers (Zen, Firefox): writes the native-messaging manifest pointing at
-# the built host binary and smoke-tests the hello/ready handshake.
-#
-# Usage: bash native/scripts/install-linux-host.sh [--system]
-#   default: per-user (~/.mozilla + ~/.zen); --system: /usr/lib/mozilla (sudo).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

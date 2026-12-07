@@ -1,21 +1,10 @@
-/**
- * GPU readback plumbing for the RealESRGAN ONNX inference path.
- *
- * ONNX inference runs on CPU/WASM (or the WebGPU EP), so the current video
- * frame must travel from the GPU texture to a CPU byte array. WebGPU copies
- * pad each row to a 256-byte multiple; this module plans that layout and
- * strips the padding again. 10/12-bit sources live in rgba16float textures
- * and are quantised to 8-bit here, which is what the ONNX model consumes.
- */
 
 import { ensureByteToF32, isLittleEndian, packedRgbaView } from './realesrgan-pixels.js';
 
 export type ReadbackFormat = 'rgba8unorm' | 'rgba16float';
 
 export interface ReadbackPlan {
-  /** Row stride in bytes, aligned to WebGPU's 256-byte copy requirement. */
   bytesPerRow: number;
-  /** Total buffer size in bytes for the whole copy. */
   byteLength: number;
 }
 
@@ -39,12 +28,6 @@ export function planReadback(
   return { bytesPerRow, byteLength: bytesPerRow * height };
 }
 
-/**
- * Upload counterpart to planReadback: row pitch + buffer size for writing a
- * tightly packed RGBA8 image into a texture with writeTexture. The write
- * side of the copy needs the same 256-byte row alignment as the read side —
- * one planner here, so upload padding is not re-derived per call site.
- */
 export function planUpload(width: number, height: number): ReadbackPlan {
   const tightRowBytes = width * 4;
   const bytesPerRow = Math.ceil(tightRowBytes / COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -52,16 +35,6 @@ export function planUpload(width: number, height: number): ReadbackPlan {
   return { bytesPerRow, byteLength: bytesPerRow * height };
 }
 
-/**
- * Decode an IEEE 754 half-precision bit pattern to a float. Pure decode, no
- * clamping; the caller decides what the video range means for the value.
- *
- * Bulk f16 frames (10/12-bit sources: 3.6M channels at 720p) go through the
- * precomputed tables below instead of this scalar per channel; the tables
- * are built FROM this function, so single lookups and bulk frames agree
- * bit for bit. This wrapper serves the table once built (one array load
- * instead of branches + `2 **` pow), keeping single-call sites fast too.
- */
 export function decodeFloat16(bits: number): number {
   const table = ensureF16Tables().f32;
   return table[bits & 0xffff]!;
@@ -72,7 +45,7 @@ function decodeFloat16Scalar(bits: number): number {
   const exponent = (bits & 0x7c00) >> 10;
   const mantissa = bits & 0x03ff;
   if (exponent === 0) {
-    return sign * mantissa * 2 ** -24; // subnormal
+    return sign * mantissa * 2 ** -24;
   }
   if (exponent === 0x1f) {
     return mantissa === 0 ? sign * Infinity : NaN;
@@ -81,17 +54,13 @@ function decodeFloat16Scalar(bits: number): number {
 }
 
 interface F16Tables {
-  /** Raw decode per bit pattern (float64, NaN/Infinity preserved). */
   f32: Float64Array;
-  /** Byte-quantised with the unpack saturation rule (NaN -> 1, clamp). */
   u8: Uint8Array;
-  /** 8-bit-quantised float for the planar path (round(v*255)/255). */
   qf32: Float32Array;
 }
 
 let f16Tables: F16Tables | null = null;
 
-/** Build-once 64k tables from the scalar decoder (bit-identical by construction). */
 function ensureF16Tables(): F16Tables {
   if (!f16Tables) {
     const f32 = new Float64Array(65536);
@@ -109,11 +78,6 @@ function ensureF16Tables(): F16Tables {
   return f16Tables;
 }
 
-/**
- * Uint16 fast view over the padded bytes when the compartment and alignment
- * allow it (little-endian host, even byteOffset/length). Falls back to null
- * and the caller uses the DataView path — same values, slower.
- */
 function uint16ViewOf(padded: Uint8Array): Uint16Array | null {
   try {
     if (!isLittleEndian) return null;
@@ -124,14 +88,6 @@ function uint16ViewOf(padded: Uint8Array): Uint16Array | null {
   }
 }
 
-/**
- * Strip copy padding and return tightly packed RGBA bytes. For rgba16float
- * sources each 16-bit channel is decoded and quantised to 8-bit.
- *
- * `out` is an optional caller-owned buffer (see the buffer pool): when it
- * holds exactly width*height*4 bytes it is filled and returned instead of
- * allocating, so the native fast path avoids one 1.2 MB alloc per frame.
- */
 export function unpackReadback(
   padded: Uint8Array,
   width: number,
@@ -143,23 +99,12 @@ export function unpackReadback(
   if (out !== undefined && out.length !== width * height * 4) {
     throw new Error(`unpackReadback: out buffer must hold ${width * height * 4} bytes, got ${out.length}.`);
   }
-  // A short padded buffer would otherwise unpack silently: the rgba8 row
-  // loop copies short subarrays (trailing zeros), the Uint16 path stores
-  // table misses as 0, and only the DataView path throws — identical
-  // corruption surfacing (or not) by code path. Fail uniformly instead.
   if (padded.byteLength < bytesPerRow * height) {
     throw new Error(`unpackReadback: padded buffer holds ${padded.byteLength} bytes; need ${bytesPerRow * height}.`);
   }
   const result = out ?? new Uint8Array(width * height * 4);
   if (format === 'rgba8unorm') {
     const tightRowBytes = width * 4;
-    // No copy padding (every width that is a multiple of 64). Into a
-    // caller-owned pooled buffer (the production drain path) one bulk
-    // memcpy replaces height subarray allocations + row copies — measured
-    // 44% faster at 360p and 23% at 1080p, byte-identical. The allocating
-    // path keeps the row loop: a large memcpy into a freshly allocated
-    // (cold, first-touch) buffer measured slower than row copies at small
-    // sizes, so the bulk lane is gated on the reused destination.
     if (out !== undefined && bytesPerRow === tightRowBytes) {
       result.set(padded.subarray(0, tightRowBytes * height));
       return result;
@@ -171,10 +116,6 @@ export function unpackReadback(
     }
     return result;
   }
-  // rgba16float: table-driven (see ensureF16Tables). The Uint32 fast path
-  // reads two half-floats per load (fewer loads than the Uint16 lane), then
-  // the Uint16 lane, then the DataView fallback — all through the same table
-  // so every lane agrees bit for bit.
   const lut = ensureF16Tables().u8;
   const u32 = packedRgbaView(padded);
   if (u32) {
@@ -225,19 +166,6 @@ export function unpackReadback(
   return result;
 }
 
-/**
- * Copy a WebGPU mapped readback range into `out` (must hold the frame bytes).
- *
- * The range can arrive as a cross-compartment buffer (parent-process shared
- * memory): merely constructing a view on it then throws "Permission denied
- * to access property constructor" in Firefox — the same class
- * rehomeResponseBuffer() handles for fetch bodies. Try the direct
- * zero-copy view first, fall back to a structured clone, and throw only
- * when both fail (the drain counts it and retries the next frame).
- *
- * `viewOf` is an injectable view factory for tests (a hostile buffer cannot
- * be synthesized outside a real multi-compartment browser).
- */
 let hostileRangeLogged = false;
 export function copyMappedRange(
   range: ArrayBuffer,
@@ -249,10 +177,6 @@ export function copyMappedRange(
   try {
     view = viewOf(range, out.length);
   } catch {
-    // Parent-process shared memory: the plain view throws. Log once (a
-    // systematically hostile compartment would otherwise spam one line per
-    // frame); the clone below either recovers the frame or throws into the
-    // drain's counted retry.
     if (!hostileRangeLogged) {
       hostileRangeLogged = true;
       console.info('[RealESRGAN] readback range hostile; cloning into compartment');
@@ -266,17 +190,10 @@ export function copyMappedRange(
 }
 
 export interface PlanarRgbReadback {
-  /** Channel-major floats in [0,1], length 3 * width * height. */
   data: Float32Array;
   channels: 3;
 }
 
-/**
- * Fused unpack + convert: read the padded GPU copy and write planar RGB
- * floats in [0,1] directly, skipping the intermediate tight RGBA byte array
- * that `unpackReadback` + `rgbaToPlanarRgb` would allocate and walk twice.
- * Output is bit-identical to that two-step chain.
- */
 export function unpackReadbackToPlanarRgb(
   padded: Uint8Array,
   width: number,
@@ -329,9 +246,6 @@ export function unpackReadbackToPlanarRgb(
     return { data, channels: 3 };
   }
 
-  // f16 planar: quantised table + Uint32/Uint16 fast paths (same saturation
-  // rule as unpackReadback: NaN -> 1, clamp to [0,1], quantised through 8-bit
-  // first so the result stays bit-identical to the two-step chain).
   const qlut = ensureF16Tables().qf32;
   const u32f = packedRgbaView(padded);
   if (u32f) {

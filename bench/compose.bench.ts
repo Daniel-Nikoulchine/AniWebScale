@@ -11,7 +11,6 @@ import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb, decodeFloat16 } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
 
-// Helpers to build deterministic tile fixtures without per-iteration allocation
 function makeTileRgb(tileW: number, tileH: number, seed: number): Float32Array {
   const upW = tileW * 4;
   const upH = tileH * 4;
@@ -26,8 +25,6 @@ function makePlanarInput(w: number, h: number): Float32Array {
   return p;
 }
 
-// Small composed fixtures: 64x64 source tiles -> 256x256 upscaled tiles
-// Keeps compose bench fast (~65k pixels per tile) while exercising feathering.
 function buildTiledResult(tileCount: number, tileW: number, tileH: number): TiledInferenceResult {
   const cols = Math.ceil(Math.sqrt(tileCount));
   const rows = Math.ceil(tileCount / cols);
@@ -48,7 +45,7 @@ function buildTiledResult(tileCount: number, tileW: number, tileH: number): Tile
       idx++;
     }
   }
-  const featherWindow = 48; // 24 * 2 typical
+  const featherWindow = 48;
   return { tiles, featherWindow, outWidth: srcW * 4, outHeight: srcH * 4 };
 }
 
@@ -57,7 +54,6 @@ function buildWorkerTiles(tileCount: number, tileW: number, tileH: number) {
   return r.tiles.map(t => ({ x: t.x, y: t.y, width: t.width, height: t.height, rgb: t.rgb }));
 }
 
-// Prebuilt tiled results (reused; compose allocates internally)
 const tiled1 = buildTiledResult(1, 64, 64);
 const tiled4 = buildTiledResult(4, 64, 64);
 const tiled9 = buildTiledResult(9, 64, 64);
@@ -65,43 +61,32 @@ const workerTiles1 = buildWorkerTiles(1, 64, 64);
 const workerTiles4 = buildWorkerTiles(4, 64, 64);
 const workerTiles9 = buildWorkerTiles(9, 64, 64);
 
-// Medium: 2 tiles of 256x256 -> out 1024x512 (524k pixels) — heavier but still benchable
 const tiled2x256 = buildTiledResult(2, 256, 256);
 
-// StackTiles fixtures
 const planar720 = makePlanarInput(1280, 720);
 const tiles720_512 = (() => {
-  // 1280x720 with 512 tiles has ~6 tiles (2 cols x 3 rows)
   const tiles = [];
   const overlap = 24;
   const maxTile = 512;
-  const xs = [0, 512 - overlap, 1280 - 512]; // 0, 488, 768
-  const ys = [0, 512 - overlap, 720 - 512]; // 0, 488, 208
-  // dedup
+  const xs = [0, 512 - overlap, 1280 - 512];
+  const ys = [0, 512 - overlap, 720 - 512];
   const uniqXs = [...new Set(xs)].filter(x => x >= 0 && x + maxTile <= 1280);
   const uniqYs = [...new Set(ys)].filter(y => y >= 0 && y + maxTile <= 720);
   for (const y of uniqYs) for (const x of uniqXs) tiles.push({ x, y, width: 512, height: 512 });
-  // also single full frame case for comparison
   return tiles;
 })();
 
-// Readback fixtures
 const readback640Plan = planReadback(640, 360, 'rgba8unorm');
 const padded640 = new Uint8Array(readback640Plan.byteLength);
 for (let i = 0; i < padded640.length; i++) padded640[i] = (i * 31) & 0xff;
 const readback720Plan = planReadback(1280, 720, 'rgba8unorm');
 const padded720 = new Uint8Array(readback720Plan.byteLength);
 for (let i = 0; i < padded720.length; i++) padded720[i] = (i * 31) & 0xff;
-// Reused pooled destinations mirror the production drain, which unpacks into
-// a buffer-pool ArrayBuffer every frame (no per-frame allocation).
 const pooledOut640 = new Uint8Array(640 * 360 * 4);
 const pooledOut720 = new Uint8Array(1280 * 720 * 4);
 
-// Pooled buffers — bench the hot reload path
 const pool = new RealEsrganBufferPool(2);
 
-// Full-frame single-tile fixture (module scope: the old inline fixture made
-// the allocation dominate the measurement and hid the whole-frame fast path).
 const planar360 = makePlanarInput(640, 360);
 const fullFrameTile360 = [{ x: 0, y: 0, width: 640, height: 360 }];
 
@@ -215,7 +200,7 @@ describe('RealEsrganBufferPool', () => {
     p.acquire(1024 * 1024);
   });
   bench('acquire/release 100MB accumulator (1080p 4x)', () => {
-    const bytes = 3 * 7680 * 4320 * 4; // 1080p 4x float32 accumulator
+    const bytes = 3 * 7680 * 4320 * 4;
     const b = pool.acquire(bytes);
     pool.release(b);
   });

@@ -1,11 +1,8 @@
-/**
- * Failure taxonomy: code format stability, uniqueness and the fatal set.
- * Producers log `[RealESRGAN:{code}]` ahead of unchanged human text, so
- * console debugging reads the same while the verdict matches codes.
- */
 import { describe, expect, it } from 'vitest';
+import { RealEsrganRunnerGuard } from '../src/core/realesrgan-runner-guard';
 import {
   formatRealEsrganError,
+  withRealEsrganCode,
   REALESRGAN_ERROR_CODES,
   REALESRGAN_FATAL_ERROR_CODES,
   REALESRGAN_TRANSIENT_ERROR_CODES,
@@ -22,22 +19,26 @@ describe('failure taxonomy', () => {
     expect(formatRealEsrganError('infer-retry', 'boom')).toBe('[RealESRGAN:infer-retry] boom');
   });
 
-  it('fatal set holds exactly the no-recovery codes', () => {
-    expect([...REALESRGAN_FATAL_ERROR_CODES].sort()).toEqual(
-      ['session-create-failed', 'worker-failed', 'worker-init-timeout', 'worker-spawn-failed'].sort(),
-    );
+  it('fatal codes disable the runner on the first failure', async () => {
+    for (const code of ['session-create-failed', 'worker-failed', 'worker-init-timeout', 'worker-spawn-failed'] as const) {
+      const guard = new RealEsrganRunnerGuard({ maxTimeouts: 2 });
+      const error = withRealEsrganCode(new Error('permanent failure'), code);
+      await expect(guard.guard(async () => { throw error; })).rejects.toBe(error);
+      expect(guard.dead, code).toBe(true);
+      expect(REALESRGAN_FATAL_ERROR_CODES).toContain(code);
+    }
   });
 
-  it('transient set holds exactly the retry-budget codes', () => {
-    expect([...REALESRGAN_TRANSIENT_ERROR_CODES].sort()).toEqual(
-      [
-        'infer-retry',
-        'native-frame-failed',
-        'native-frame-timeout',
-        'native-handshake-timeout',
-        'worker-timeout',
-      ].sort(),
-    );
+  it('transient codes use the retry budget before disabling the runner', async () => {
+    for (const code of ['infer-retry', 'native-frame-failed', 'native-frame-timeout', 'native-handshake-timeout', 'worker-timeout'] as const) {
+      const guard = new RealEsrganRunnerGuard({ maxTimeouts: 2 });
+      const error = withRealEsrganCode(new Error('temporary failure'), code);
+      await expect(guard.guard(async () => { throw error; })).rejects.toBe(error);
+      expect(guard.dead, code).toBe(false);
+      await expect(guard.guard(async () => { throw error; })).rejects.toBe(error);
+      expect(guard.dead, code).toBe(true);
+      expect(REALESRGAN_TRANSIENT_ERROR_CODES).toContain(code);
+    }
   });
 
   it('fatal and transient sets do not overlap', () => {

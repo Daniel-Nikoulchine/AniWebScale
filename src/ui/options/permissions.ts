@@ -43,7 +43,6 @@ export function createPermissionController(showStatus: (text: string) => void): 
       clearUndoToast();
       if (!current) return;
       if (current.type === 'website') {
-        // permissions.request must be the first async operation in this gesture.
         void chrome.permissions.request({ origins: current.patterns }).then(async granted => {
           if (granted) await chrome.runtime.sendMessage(siteAccessSyncMessage());
           else showStatus(message('permissionRestoreFailed', 'Permission request declined. The website was not restored.'));

@@ -3,7 +3,6 @@ import { bench, describe } from 'vitest';
 import { adaptiveRealEsrganTiling, planRealEsrganTiles } from '../src/shared/realesrgan-tile-geometry.js';
 import { planUniformTiles } from '../src/worker/realesrgan-inference-worker.js';
 
-// Cases mirror real anime frames: 360p low, 540p qHD, 720p HD, 1080p FHD, 1440p, 4K
 const SIZES: Array<[number, number, string]> = [
   [640, 360, '640x360'],
   [960, 540, '960x540'],

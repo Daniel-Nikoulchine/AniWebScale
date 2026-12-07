@@ -62,10 +62,10 @@ describe('renderer idle waits', () => {
       canvas: { width: 0, height: 0 },
       device: { queue: { onSubmittedWorkDone: async () => undefined } },
       frameGeneration: { flush: vi.fn(), createResources: vi.fn() },
+      presentation: { attach: vi.fn() },
       rebuilding: true,
     });
     renderer.buildPipelines = vi.fn(async () => undefined);
-    renderer.refreshFrameGenerationResources = vi.fn();
     renderer.processFrame = vi.fn(async () => true);
     renderer.stopFrameCallbacks = vi.fn();
     renderer.startFrameCallbacks = vi.fn();
@@ -81,6 +81,7 @@ describe('renderer idle waits', () => {
     await vi.advanceTimersByTimeAsync(1);
     await updating;
     expect(renderer.buildPipelines).toHaveBeenCalledOnce();
+    expect(renderer.presentation.attach).toHaveBeenCalledTimes(1);
     expect(renderer.effects).toEqual([{ className: 'X' }]);
     expect(renderer.canvas).toEqual({ width: 2, height: 2 });
   });

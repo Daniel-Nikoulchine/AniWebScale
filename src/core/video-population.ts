@@ -1,5 +1,6 @@
 import { VideoEnhancer } from './video-enhancer';
 import { fullscreenContext } from './fullscreen-context';
+import { ANIME4K_APPLIED_ATTR } from '../constants';
 import { debug } from '../utils/debug-log';
 
 const enhancerMap = new Map<HTMLVideoElement, VideoEnhancer>();
@@ -103,4 +104,45 @@ export function clearEnhancerStash(): void {
     clearTimeout(item.cleanupTimer);
     item.enhancer.destroy();
   }
+}
+
+export function retireVideoEnhancer(video: HTMLVideoElement, allowStash = true): void {
+  const enhancer = getEnhancer(video);
+  if (!enhancer) return;
+
+  const stashed = allowStash
+    && video.hasAttribute(ANIME4K_APPLIED_ATTR)
+    && stashEnhancer(enhancer);
+  try {
+    if (!stashed) enhancer.destroy();
+  } finally {
+    dissociateEnhancer(video);
+  }
+}
+
+export function adoptStashedEnhancer(video: HTMLVideoElement): boolean {
+  const enhancer = findAndUnstashEnhancer(video);
+  if (!enhancer) return false;
+
+  associateEnhancer(video, enhancer);
+  void enhancer.reattach(video).then(() => {
+    if (!video.isConnected) {
+      dissociateEnhancer(video);
+      enhancer.destroy();
+    }
+  }).catch(error => {
+    console.error('[Anime4K] Failed to reattach a replaced video element.', error);
+    dissociateEnhancer(video);
+    enhancer.destroy();
+  });
+  return true;
+}
+
+export function destroyAllManagedEnhancers(): void {
+  for (const video of Array.from(enhancerMap.keys())) {
+    const enhancer = enhancerMap.get(video);
+    enhancer?.destroy();
+    enhancerMap.delete(video);
+  }
+  clearEnhancerStash();
 }

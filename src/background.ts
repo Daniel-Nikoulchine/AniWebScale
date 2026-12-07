@@ -6,7 +6,7 @@ import {
 } from './shared/native-consent';
 import { createBackgroundRouter } from './background/router';
 import { IframeSiteAccessManager, type FrameAccessReply } from './background/iframe-site-access';
-import { siteAccessResultMessage } from './shared/runtime-messages';
+import { settingsApplyMessage, siteAccessResultMessage } from './shared/runtime-messages';
 import {
   synchronizeRegisteredContentScripts,
   injectSiteScripts,
@@ -14,12 +14,9 @@ import {
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
 import { NativeSession } from './background/native-session';
 import { createRealEsrganHttpInfoHandler } from './background/realesrgan-http-info';
-import { getSiteSettings, createSiteProfileWriter } from './utils/site-settings';
-import { isNativeConfiguration, type NativeConfiguration } from './native/protocol';
 
 const serialized = createAsyncSerializer();
 const serializeSiteAccess = createAsyncSerializer();
-const writeSiteProfile = createSiteProfileWriter();
 
 function runBackgroundTask(promise: Promise<unknown>, label: string): void {
   fireAndForget(promise, 'Background', label);
@@ -44,10 +41,15 @@ async function isExtensionEnabled(): Promise<boolean> {
   return stored.extensionEnabled !== false;
 }
 
-async function readNativeConfiguration(): Promise<NativeConfiguration | null> {
-  const settings = await getSiteSettings(nativeSession.activeSession?.topLevelUrl);
-  const configuration = { mode: settings.mode, quality: settings.quality, frameGenerationEnabled: settings.frameGenerationEnabled };
-  return isNativeConfiguration(configuration) ? configuration : null;
+async function broadcastSettingsUpdated(): Promise<boolean> {
+  const tabs = await chrome.tabs.query({});
+  const results = await Promise.allSettled(
+    tabs.map(tab => (tab.id === undefined
+      ? Promise.resolve(undefined)
+      : chrome.tabs.sendMessage(tab.id, settingsApplyMessage()))),
+  );
+  return results.some(result => result.status === 'fulfilled'
+    && (result.value as { applied?: unknown } | undefined)?.applied === true);
 }
 
 async function sendToFrame<T = unknown>(
@@ -107,33 +109,23 @@ const handleMessage = createBackgroundRouter({
     claim: (videoId, sender) => nativeSession.claimEnhancement(videoId, sender),
     release: (videoId, sender) => nativeSession.releaseEnhancement(videoId, sender),
     loadActive: () => nativeSession.store.loadActiveEnhancement(),
-    clearActive: () => nativeSession.store.persistActiveEnhancement(null),
   },
   native: {
     startFallback: (request, sender) => nativeSession.startNativeFallback(request, sender),
-    activeSession: () => nativeSession.activeSession,
-    hasActiveSession: () => nativeSession.hasActiveSession(),
-    isControlAuthorized: (message, sender) => nativeSession.isControlAuthorized(message, sender),
-    isPlaybackStateAuthorized: (message, sender) => nativeSession.isPlaybackStateAuthorized(message, sender),
-    isSenderAuthorized: sender => nativeSession.isSenderAuthorized(sender),
-    updateConfiguration: configuration => nativeSession.updateNativeConfiguration(configuration),
-    stopSession: (reason, notify, restoreTab, sessionId) =>
-      nativeSession.stopNativeSession(reason, notify, restoreTab, sessionId),
-    sendPlaybackState: (sessionId, playbackActive, mediaTime) =>
-      nativeSession.sendPlaybackState(sessionId, playbackActive, mediaTime),
-    readConfiguration: readNativeConfiguration,
+    stopFromControlMessage: (message, sender) => nativeSession.stopFromControlMessage(message, sender),
+    updateConfigurationFromControlMessage: (message, sender) => nativeSession.updateConfigurationFromControlMessage(message, sender),
+    playbackStateFromControlMessage: (message, sender) => nativeSession.playbackStateFromControlMessage(message, sender),
+    refreshStoredConfiguration: () => nativeSession.refreshStoredConfiguration(),
+    disableForSettings: () => nativeSession.disableForSettings(),
   },
   platform: {
     serialized,
     isExtensionEnabled,
+    broadcastSettingsUpdated,
     updateSiteAccess,
     requestFrameSiteAccess,
     resetConsent: resetNativeConsent,
     realEsrganHttpInfo: createRealEsrganHttpInfoHandler(),
-    changeSiteProfile: (change, sender) => {
-      if (!sender.url?.startsWith(chrome.runtime.getURL(''))) return Promise.resolve({ ok: false });
-      return writeSiteProfile(change);
-    },
   },
 });
 
@@ -147,44 +139,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || changeInfo.url) {
-    runBackgroundTask(serialized(async () => {
-      const current = await nativeSession.store.loadActiveEnhancement();
-      if (current?.tabId === tabId) await nativeSession.store.persistActiveEnhancement(null);
-    }), 'clearing the enhancement claim on navigation');
-  }
-  if (nativeSession.activeSession?.tabId === tabId && (changeInfo.status === 'loading' || changeInfo.url)) {
-    const sessionId = nativeSession.activeSession.sessionId;
-    runBackgroundTask(serialized(() => nativeSession.stopNativeSession('The source tab navigated.', true, true, sessionId)), 'stopping the session on navigation');
-    return;
+    runBackgroundTask(nativeSession.handleTabNavigated(tabId), 'handling tab navigation');
   }
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
-  runBackgroundTask(serialized(async () => {
-    const current = await nativeSession.store.loadActiveEnhancement();
-    if (current?.tabId === tabId) await nativeSession.store.persistActiveEnhancement(null);
-  }), 'clearing the enhancement claim on tab close');
-  const session = nativeSession.activeSession;
-  if (session?.tabId === tabId) {
-    const sessionId = session.sessionId;
-    runBackgroundTask(serialized(() => nativeSession.stopNativeSession(
-      'The source tab was closed.',
-      true,
-      false,
-      sessionId,
-    )), 'stopping the session on tab close');
-  }
+  runBackgroundTask(nativeSession.handleTabRemoved(tabId), 'handling tab close');
 });
 
 chrome.windows.onRemoved.addListener(windowId => {
-  const session = nativeSession.activeSession;
-  const captureWindowId = session?.captureKind === 'direct-fullscreen'
-    ? session.sourceWindowId
-    : session?.popupWindowId;
-  if (session && captureWindowId === windowId && session.phase !== 'stopping') {
-    const sessionId = session.sessionId;
-    runBackgroundTask(serialized(() => nativeSession.stopNativeSession('The capture browser window was closed.', true, true, sessionId)), 'stopping the session on window close');
-  }
+  runBackgroundTask(nativeSession.handleWindowRemoved(windowId), 'handling capture window close');
 });
 
 chrome.runtime.onStartup.addListener(() => {

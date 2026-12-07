@@ -15,7 +15,6 @@ import {
 } from './native-fallback-request';
 import { isHttpOrigin } from './native-session-messages';
 import type { NativeEvent } from '../native/protocol';
-import { parseSiteSettings, type SiteProfileChange } from './site-profile';
 
 export type { NativePointerPayload };
 
@@ -75,8 +74,6 @@ export interface RealEsrganHttpInfoRequest {
 }
 
 export type RuntimeRequest =
-  | { type: 'SITE_PROFILE_CHANGE'; change: SiteProfileChange }
-  | { type: 'SETTINGS_CONTEXT' }
   | EnhancementClaimRequest
   | EnhancementReleaseRequest
   | NativeFallbackRequest
@@ -115,18 +112,6 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
   const type = value.type;
 
   switch (type) {
-    case 'SITE_PROFILE_CHANGE': {
-      const change = value.change;
-      if (!isRecord(change)) return invalid(type, 'Invalid website settings.');
-      if (change.kind === 'clear') return { kind: 'message', message: { type, change: { kind: 'clear' } } };
-      if (typeof change.origin !== 'string' || !isHttpOrigin(change.origin)) return invalid(type, 'Invalid website origin.');
-      if (change.kind === 'remove') return { kind: 'message', message: { type, change: { kind: 'remove', origin: change.origin } } };
-      if (change.kind !== 'enable' && change.kind !== 'patch') return invalid(type, 'Invalid website settings action.');
-      const settings = parseSiteSettings(change.settings) ?? {};
-      return { kind: 'message', message: { type, change: { kind: change.kind, origin: change.origin, settings } } };
-    }
-    case 'SETTINGS_CONTEXT':
-      return { kind: 'message', message: { type } };
     case 'ENHANCEMENT_CLAIM': {
       const videoId = asString(value.videoId);
       return videoId !== undefined
@@ -275,8 +260,13 @@ export interface SiteAccessResultMessage {
   applied?: boolean;
 }
 
+export interface SettingsApplyMessage {
+  type: 'SETTINGS_APPLY';
+}
+
 export type FrameMessage =
   | { type: 'ANIME4K_DIAGNOSTICS' }
+  | SettingsApplyMessage
   | Anime4kForceStopMessage
   | NativeConsentRequestMessage
   | NativePrepareFullscreenMessage
@@ -304,6 +294,8 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
 
   switch (type) {
     case 'ANIME4K_DIAGNOSTICS':
+      return { kind: 'message', message: { type } };
+    case 'SETTINGS_APPLY':
       return { kind: 'message', message: { type } };
     case 'ANIME4K_FORCE_STOP': {
       const videoId = asString(value.videoId);
@@ -400,6 +392,7 @@ export {
   nativePlaybackStateMessage,
   nativeFallbackRequestMessage,
   settingsUpdatedMessage,
+  settingsApplyMessage,
   siteAccessSyncMessage,
   siteAccessIframeRequestMessage,
   siteAccessResultMessage,
@@ -446,6 +439,18 @@ export type StatusResponse = ResponseEnvelope;
 
 export function parseStatusResponse(value: unknown): StatusResponse {
   return readResponseEnvelope(value, 'ok').envelope;
+}
+
+export interface SettingsUpdatedResponseValue extends ResponseEnvelope {
+  applied?: boolean;
+}
+
+export function parseSettingsUpdatedResponse(value: unknown): SettingsUpdatedResponseValue {
+  const { envelope, record } = readResponseEnvelope(value, 'ok');
+  return {
+    ...envelope,
+    ...(typeof record?.applied === 'boolean' ? { applied: record.applied } : {}),
+  };
 }
 
 export interface SiteAccessIframeResponseValue extends ResponseEnvelope {

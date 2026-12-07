@@ -5,33 +5,21 @@ export function renderClipPage(e2eDataJson) {
     </style></head><body>
     <video id="clip" muted autoplay loop playsinline src="/one_piece_clip.mp4"></video>
     <script>
-      // Server-rendered driver data (knob registry): payload, query keys,
-      // action names. The page carries data, never knob logic.
       const E2E = ${e2eDataJson};
-      // Console mirror for the runner: every log line goes to the results
-      // endpoint so the runner can assert on worker/pipeline messages. The
-      // content-script world forwards its logs via E2E.messages.LOG
-      // CustomEvents (see content.ts installLocalE2ETestBridge); the page
-      // world's own console calls are shimmed directly below.
       const send = (level, text) => {
         try {
           void fetch('/__console', {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ level, text }),
           });
-        } catch { /* ignore */ }
+        } catch { }
       };
       for (const level of ['log', 'info', 'warn', 'error']) {
         const original = console[level].bind(console);
         console[level] = (...args) => { send(level, args.map(a => String(a?.message ?? a)).join(' ')); original(...args); };
       }
-      // State beacon: reflect the page state in the document title so the
-      // runner (and the user looking at the window) can see it even when
-      // fetch()/console mirroring is unavailable.
       const beacon = state => { document.title = 'CLIP ' + state; };
       beacon('loading token=' + (new URLSearchParams(location.search).get('token') ? 'yes' : 'no'));
-      // Heartbeat: proves the page JS is alive and fetch() works. The runner
-      // sees these as PAGE lines every 5s.
       const clipEl = () => document.querySelector('#clip');
       setInterval(() => send('info', '[clip-e2e] heartbeat t=' + Math.round(performance.now() / 1000)
         + 's videoT=' + clipEl()?.currentTime?.toFixed(1)
@@ -39,11 +27,6 @@ export function renderClipPage(e2eDataJson) {
         + ' readyState=' + clipEl()?.readyState
         + ' visibility=' + document.visibilityState
         + ' fullscreen=' + Boolean(document.fullscreenElement)), 5000);
-      // Pause witness: whoever pauses the video (browser policy, extension,
-      // page) leaves a timestamped trace with the visibility state.
-      // E2E resume: under fullscreen the clip must keep rolling so the
-      // pipeline sees continuous frames. Headless fullscreen pauses once
-      // without this and the gate would prove a single frame only.
       clipEl()?.addEventListener('pause', () => {
         send('warn', '[clip-e2e] video paused at videoT=' + clipEl()?.currentTime?.toFixed(2)
           + ' visibility=' + document.visibilityState
@@ -57,7 +40,6 @@ export function renderClipPage(e2eDataJson) {
       document.addEventListener('visibilitychange', () => {
         send('warn', '[clip-e2e] visibilitychange -> ' + document.visibilityState);
       });
-      // Mirror last log line into the title too.
       const lastLog = [];
       const noteTitle = line => {
         lastLog.push(line);
@@ -70,27 +52,15 @@ export function renderClipPage(e2eDataJson) {
         noteTitle(String(detail.text ?? detail));
       });
 
-      // Quiet autoplay: muted+autoplay+loop plays without a gesture.
       document.querySelector('#clip').addEventListener('error', event => {
         send('error', 'video element error ' + String(event.message ?? ''));
       });
-      // Drive the extension's local E2E bridge (content.ts
-      // installLocalE2ETestBridge): it accepts commands on the fixture origin
-      // pages when __ANIME4K_E2E__ is compiled in. The bridge is installed
-      // in THIS page because the extension injects on every http page; we
-      // simply post the configure command with a token we invent - the
-      // bridge validates the token only against its own query param, so we
-      // reload ourselves WITH a token first. Fullscreen is requested by the
-      // extension itself (autoFullscreenEnabled=true).
       (async () => {
         const params = new URLSearchParams(location.search);
         const token = params.get('token');
         if (!token) {
-          // First load: reload with a token so the bridge accepts commands.
           const params0 = new URLSearchParams(location.search);
           const next = new URLSearchParams({ token: crypto.randomUUID() });
-          // Runner-steered E2E knobs survive the token reload (keys come
-          // from the registry, so new knobs survive automatically).
           for (const key of E2E.queryKeys) {
             const value = params0.get(key);
             if (value) next.set(key, value);
@@ -111,8 +81,6 @@ export function renderClipPage(e2eDataJson) {
           window.addEventListener('message', receive);
           window.postMessage({ type: E2E.messages.COMMAND, token, id, action, ...payload }, location.origin);
         });
-      // Firefox does not forward CustomEvents across worlds, so instead of
-      // listening for pushed events we POLL the bridge for its log buffer.
       setInterval(async () => {
         try {
           const response = await bridgeOnce(E2E.actions.GET_LOGS);
@@ -122,10 +90,8 @@ export function renderClipPage(e2eDataJson) {
               send('ext', line);
             }
           }
-        } catch { /* bridge not ready */ }
+        } catch { }
       }, 1000);
-      // E1 timing gate: sample the live stats window every 5s so the
-      // verdict can report inference medians across runs (ORT vs engine).
       setInterval(async () => {
         try {
           const response = await bridgeOnce(E2E.actions.GET_STATS);
@@ -136,10 +102,8 @@ export function renderClipPage(e2eDataJson) {
             + ' fps=' + Number(s.enhancedFps).toFixed(1)
             + ' precision=' + (s.precision ?? 'n/a')
             + ' n=' + s.count);
-        } catch { /* bridge not ready */ }
+        } catch { }
       }, 5000);
-        // The content script (document_idle) installs the bridge AFTER our
-        // inline page script runs; retry until the bridge answers.
         const bridge = async (action, payload = {}) => {
           let lastError = null;
           for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -152,9 +116,6 @@ export function renderClipPage(e2eDataJson) {
           await bridge(E2E.actions.CONFIGURE_REALESRGAN, E2E.payload);
           send('info', '[clip-e2e] configured mode=REALESRGAN');
           noteTitle('configured');
-          // Hebel-C proof: with ?forceOverload=1 inject two synthetic
-          // overload samples (8s apart: covers the 5s down-cooldown) so the
-          // run verifies both ladder steps 480 -> 432 -> 405 live.
           if (E2E.forceOverload) {
             const force = async label => {
               try {
@@ -168,18 +129,12 @@ export function renderClipPage(e2eDataJson) {
             setTimeout(() => void force('t2'), 16000);
           }
           send('info', '[clip-e2e] fullscreenEnabled=' + String(document.fullscreenEnabled));
-          // Enter video fullscreen: the pipeline only starts on fullscreen
-          // (autoFullscreenEnabled). The E2E prefs set
-          // full-screen-api.allow-trusted-requests-only=false so a scripted
-          // request is honored without a user gesture.
           await document.querySelector('#clip').requestFullscreen();
           send('info', '[clip-e2e] fullscreen requested');
         } catch (error) {
           send('warn', '[clip-e2e] bridge configure failed ' + String(error?.message || error));
           noteTitle('bridge-fail ' + String(error?.message || error).slice(0, 60));
         }
-        // Retry fullscreen on every real user gesture (the runner clicks into
-        // the window via ydotool to create a transient activation).
         const tryFullscreen = async () => {
           try {
             if (!document.fullscreenElement) {

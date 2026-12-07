@@ -320,8 +320,13 @@ function helperExpr(helper: HelperInfo, valueName: string): string {
   return helper.rel ? `max4(${core}, 0.0)` : core;
 }
 
-export function fuseConvShaders(shaders: string[]): string | null {
+export interface FuseConvOptions {
+  readonly expandDepth?: boolean;
+}
+
+export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): string | null {
   if (shaders.length < 2) return null;
+  if (options?.expandDepth && shaders.length !== 3) return null;
   const parsedList = shaders.map(parseConvShader);
   if (parsedList.some(p => p === null)) return null;
   const parsed = parsedList as ParsedConvShader[];
@@ -359,9 +364,15 @@ export function fuseConvShaders(shaders: string[]): string | null {
   }));
   const inputCount = first.sampledNames.length;
   const declarations = first.sampledNames.map((name, i) => `@group(0) @binding(${i}) var ${name}: texture_2d<f32>;`);
-  shaders.forEach((_, o) => {
-    declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
-  });
+  if (options?.expandDepth) {
+    declarations.push(`@group(0) @binding(${inputCount}) var depthSampler: sampler;`);
+    declarations.push(`@group(0) @binding(${inputCount + 1}) var tex_origin_depth: texture_2d<f32>;`);
+    declarations.push(`@group(0) @binding(${inputCount + 2}) var tex_out_depth: texture_storage_2d<rgba16float, write>;`);
+  } else {
+    shaders.forEach((_, o) => {
+      declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
+    });
+  }
   const max4Decl = [...relByKey.values()].some(Boolean)
     ? `\nfn max4(vector: vec4f, value: f32) -> vec4f {\n  return max(vector, vec4f(value));\n}\n`
     : '';
@@ -373,7 +384,21 @@ export function fuseConvShaders(shaders: string[]): string | null {
   parsed.forEach((p, o) => {
     if (p.bias !== null) body += `  r${o} += vec4f(${p.bias});\n`;
   });
-  shaders.forEach((_, o) => { body += `  textureStore(out_${o}, pixel.xy, r${o});\n`; });
+  if (options?.expandDepth) {
+    const subpixels = [
+      { dx: 0, dy: 0, component: 'x' },
+      { dx: 1, dy: 0, component: 'y' },
+      { dx: 0, dy: 1, component: 'z' },
+      { dx: 1, dy: 1, component: 'w' },
+    ];
+    body += `  let dim_out_depth: vec2u = textureDimensions(tex_origin_depth) * 2u;\n`;
+    subpixels.forEach((subpixel, index) => {
+      body += `  let out_xy_${index}: vec2u = vec2u(2u * pixel.x + ${subpixel.dx}u, 2u * pixel.y + ${subpixel.dy}u);\n`;
+      body += `  textureStore(tex_out_depth, out_xy_${index}, textureSampleLevel(tex_origin_depth, depthSampler, (vec2f(out_xy_${index}) + vec2f(0.5)) / vec2f(dim_out_depth), 0.0) + vec4f(r0.${subpixel.component}, r1.${subpixel.component}, r2.${subpixel.component}, r2.${subpixel.component}));\n`;
+    });
+  } else {
+    shaders.forEach((_, o) => { body += `  textureStore(out_${o}, pixel.xy, r${o});\n`; });
+  }
   return `${declarations.join('\n')}\n${max4Decl}\n@compute\n@workgroup_size(8, 8)\nfn computeMain(@builtin(global_invocation_id) pixel: vec3u) {\n${body}}\n`;
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EnhancerLifecycle } from '../src/core/enhancer-lifecycle';
 
 describe('EnhancerLifecycle', () => {
@@ -66,5 +66,42 @@ describe('EnhancerLifecycle', () => {
 
     expect(lifecycle.isReconcileCurrent(token)).toBe(false);
     expect(lifecycle.currentReconcileToken()).toBeGreaterThan(token);
+  });
+
+  it('transition supersedes in-flight work immediately', async () => {
+    const lifecycle = new EnhancerLifecycle();
+    const events: string[] = [];
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+
+    const first = lifecycle.enqueue(async () => {
+      const revision = lifecycle.begin();
+      events.push('first:start');
+      await gate;
+      events.push(`first:after-wait:${lifecycle.isCurrent(revision)}`);
+    });
+    await vi.waitFor(() => expect(events).toEqual(['first:start']));
+
+    const second = lifecycle.transition(async revision => {
+      events.push(`second:${lifecycle.isCurrent(revision)}`);
+    });
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(events).toEqual(['first:start', 'second:true', 'first:after-wait:false']);
+  });
+
+  it('transition runs inline when re-entered from a running operation', async () => {
+    const lifecycle = new EnhancerLifecycle();
+    const events: string[] = [];
+
+    await lifecycle.enqueue(async () => {
+      events.push('outer:start');
+      await lifecycle.transition(async revision => {
+        events.push(`inner:${lifecycle.isCurrent(revision)}`);
+      });
+      events.push('outer:end');
+    });
+
+    expect(events).toEqual(['outer:start', 'inner:true', 'outer:end']);
   });
 });

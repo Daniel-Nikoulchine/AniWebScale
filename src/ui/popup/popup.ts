@@ -1,17 +1,15 @@
 import '../common-vars.css';
 import '../form-controls.css';
 import './popup.css';
-import { getSiteProfile, getSiteSettings } from '../../utils/site-settings';
-import { parseHttpOrigin } from '../../shared/native-session-messages';
+import { getSettings } from '../../utils/settings';
 import { subscribeRenderSettings } from '../../utils/settings-change';
-import { applySiteProfileToggle } from '../../utils/apply-settings';
 import {
   describeSiteAccess,
   getPlayerFrameOrigins,
   grantSiteAccess,
   revokeSiteAccess,
 } from '../../site-access';
-import { syncQuickProfile, renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
+import { renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { themeManager } from '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
@@ -49,12 +47,6 @@ async function initPopup(): Promise<void> {
   const siteAccessSummary = document.getElementById('site-access-summary') as HTMLElement;
   const siteAccessButton = document.getElementById('site-access') as HTMLButtonElement;
   const nativeWarning = document.getElementById('native-warning') as HTMLElement;
-  const rememberSite = renderToggle(document.getElementById('site-profile-toggle') as HTMLElement, {
-    id: 'remember-site-profile', titleKey: 'rememberSiteProfile',
-    titleFallback: 'Remember settings for this website', compact: true,
-  });
-  const scopeSummary = document.getElementById('site-profile-scope') as HTMLElement;
-  let editingOrigin: string | null = null;
 
 
   let activeSite: { tabId: number; url: string; access: 'own' | 'broad' | 'none'; playerPatterns: string[] } | null = null;
@@ -139,7 +131,6 @@ async function initPopup(): Promise<void> {
 
   version.textContent = chrome.runtime.getManifest().version;
   const updateModeUi = () => {
-    syncQuickProfile(controls);
     refreshModeUi({
     mode,
     quality,
@@ -159,20 +150,8 @@ async function initPopup(): Promise<void> {
   let refreshRevision = 0;
   async function refreshPopupSettings(): Promise<void> {
     const revision = ++refreshRevision;
-    const origin = parseHttpOrigin(activeSite?.url);
-    const [profile, settings] = await Promise.all([
-      origin ? getSiteProfile(origin) : Promise.resolve(null),
-      getSiteSettings(origin),
-    ]);
+    const settings = await getSettings();
     if (revision !== refreshRevision) return;
-    editingOrigin = profile ? origin : null;
-    rememberSite.checked = !!editingOrigin;
-    rememberSite.disabled = !origin;
-    scopeSummary.textContent = !origin
-      ? message('siteProfileUnavailable', 'Website profiles are available on http(s) pages.')
-      : editingOrigin
-        ? message('siteProfileLocal', 'Changes apply only to {site}.', { site: new URL(origin).host })
-        : message('siteProfileGlobal', 'Using global defaults. Changes apply to all websites.');
     const changes = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, { newValue: value }]));
     syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { extensionEnabled });
     updateModeUi();
@@ -197,10 +176,9 @@ async function initPopup(): Promise<void> {
       ? message('extensionEnabledStatus', 'Extension enabled.')
       : message('extensionDisabledStatus', 'Extension disabled.');
   });
-  const settingsController = createSettingsController({
+  createSettingsController({
     controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
     additionalControls: [extensionEnabled],
-    getSiteOrigin: () => editingOrigin,
     collectSettings: () => ({
       ...collectRenderSettings({ mode, quality, backend, realesrganCap, statistics, frameGeneration }),
       extensionEnabled: extensionEnabled.checked,
@@ -217,32 +195,6 @@ async function initPopup(): Promise<void> {
       savedNotApplied: message('settingsSavedNotApplied', 'Settings saved, but could not be applied.'),
       failed: message('settingsSaveFailed', 'Could not save settings.'),
     },
-  });
-
-  rememberSite.addEventListener('change', async () => {
-    const origin = parseHttpOrigin(activeSite?.url);
-    if (!origin) return;
-    const enable = rememberSite.checked;
-    rememberSite.disabled = true;
-    const fields = document.getElementById('enhancement-controls') as HTMLElement;
-    fields.inert = true;
-    try {
-      const saved = await settingsController.saveNow();
-      if (saved === 'failed') { await refreshPopupSettings(); return; }
-      const result = await applySiteProfileToggle(origin, enable, collectRenderSettings({ mode, quality, backend, realesrganCap, statistics, frameGeneration }));
-      await refreshPopupSettings();
-      showStatus(result === 'failed'
-        ? message('settingsSaveFailed', 'Could not save settings.')
-        : result === 'applied'
-          ? message('settingsSaved', 'Settings saved.')
-          : message('settingsSavedNotApplied', 'Settings saved, but could not be applied.'));
-    } catch {
-      await refreshPopupSettings().catch(() => undefined);
-      showStatus(message('settingsSaveFailed', 'Could not save settings.'));
-    } finally {
-      fields.inert = false;
-      rememberSite.disabled = !parseHttpOrigin(activeSite?.url);
-    }
   });
 
   openOptions.addEventListener('click', () => chrome.runtime.openOptionsPage());

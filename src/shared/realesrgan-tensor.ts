@@ -1,42 +1,5 @@
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry.js';
-import { ensureByteToF32, packedRgbaView } from './realesrgan-pixels.js';
-
-export interface PlanarRgb {
-  data: Float32Array;
-  channels: 3;
-}
-
-export function rgbaToPlanarRgb(rgba: Uint8Array, width: number, height: number): PlanarRgb {
-  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-    throw new Error(`rgbaToPlanarRgb: invalid dimensions ${width}x${height}.`);
-  }
-  if (rgba.length < width * height * 4) {
-    throw new Error(`rgbaToPlanarRgb: expected at least ${width * height * 4} bytes, got ${rgba.length}.`);
-  }
-  const pixels = width * height;
-  const data = new Float32Array(3 * pixels);
-  const r = data.subarray(0, pixels);
-  const g = data.subarray(pixels, 2 * pixels);
-  const b = data.subarray(2 * pixels, 3 * pixels);
-  const lut = ensureByteToF32();
-  const words = packedRgbaView(rgba, pixels);
-  if (words) {
-    for (let i = 0; i < pixels; i += 1) {
-      const word = words[i]!;
-      r[i] = lut[word & 0xff]!;
-      g[i] = lut[(word >>> 8) & 0xff]!;
-      b[i] = lut[(word >>> 16) & 0xff]!;
-    }
-    return { data, channels: 3 };
-  }
-  for (let i = 0; i < pixels; i += 1) {
-    const o = i * 4;
-    r[i] = lut[rgba[o]!]!;
-    g[i] = lut[rgba[o + 1]!]!;
-    b[i] = lut[rgba[o + 2]!]!;
-  }
-  return { data, channels: 3 };
-}
+import { packedRgbaView } from './realesrgan-pixels.js';
 
 function packPlanarRgba(
   planar: Float32Array,
@@ -46,20 +9,29 @@ function packPlanarRgba(
   result: Uint8Array<ArrayBuffer>,
 ): Uint8Array<ArrayBuffer> {
   const pixels = width * height;
-  const r = planar.subarray(0, pixels);
-  const g = planar.subarray(pixels, 2 * pixels);
-  const b = planar.subarray(2 * pixels, 3 * pixels);
   const words = packedRgbaView(result, (bytesPerRow * height) / 4);
   if (words) {
     const rowWords = bytesPerRow / 4;
+    if (rowWords === width) {
+      for (let p = 0; p < pixels; p += 1) {
+        const vr = planar[p]!;
+        const vg = planar[pixels + p]!;
+        const vb = planar[2 * pixels + p]!;
+        words[p] = ((((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0)
+          | ((((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0) << 8)
+          | ((((vb <= 0 ? 0 : vb >= 1 ? 1 : vb) * 255 + 0.5) | 0) << 16)
+          | 0xff000000) >>> 0;
+      }
+      return result;
+    }
     for (let row = 0; row < height; row += 1) {
       const pixelBase = row * width;
       const wordBase = row * rowWords;
       for (let col = 0; col < width; col += 1) {
         const p = pixelBase + col;
-        const vr = r[p]!;
-        const vg = g[p]!;
-        const vb = b[p]!;
+        const vr = planar[p]!;
+        const vg = planar[pixels + p]!;
+        const vb = planar[2 * pixels + p]!;
         words[wordBase + col] = ((((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0)
           | ((((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0) << 8)
           | ((((vb <= 0 ? 0 : vb >= 1 ? 1 : vb) * 255 + 0.5) | 0) << 16)
@@ -74,9 +46,9 @@ function packPlanarRgba(
     for (let col = 0; col < width; col += 1) {
       const p = pixelBase + col;
       const o = rowBase + col * 4;
-      const vr = r[p]!;
-      const vg = g[p]!;
-      const vb = b[p]!;
+      const vr = planar[p]!;
+      const vg = planar[pixels + p]!;
+      const vb = planar[2 * pixels + p]!;
       result[o] = ((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0;
       result[o + 1] = ((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0;
       result[o + 2] = ((vb <= 0 ? 0 : vb >= 1 ? 1 : vb) * 255 + 0.5) | 0;
@@ -84,16 +56,6 @@ function packPlanarRgba(
     }
   }
   return result;
-}
-
-export function rgbPlanarToRgba(planar: Float32Array, width: number, height: number): Uint8Array<ArrayBuffer> {
-  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-    throw new Error(`rgbPlanarToRgba: invalid dimensions ${width}x${height}.`);
-  }
-  if (planar.length < 3 * width * height) {
-    throw new Error(`rgbPlanarToRgba: expected at least ${3 * width * height} floats, got ${planar.length}.`);
-  }
-  return packPlanarRgba(planar, width, height, width * 4, new Uint8Array(4 * width * height));
 }
 
 export function rgbPlanarToPaddedRgba(
@@ -237,10 +199,6 @@ export function composeTileResults(
   weights.fill(0);
   const featherWindow = tiled.featherWindow;
 
-  const rDst = acc.subarray(0, outPixels);
-  const gDst = acc.subarray(outPixels, 2 * outPixels);
-  const bDst = acc.subarray(2 * outPixels, 3 * outPixels);
-
   for (const tile of tiled.tiles) {
     const upW = tile.width * 4;
     const upH = tile.height * 4;
@@ -251,22 +209,19 @@ export function composeTileResults(
     const fy = featherRamp(upH, featherWindow);
 
     const tilePixels = upW * upH;
-    const rSrc = tile.rgb.subarray(0, tilePixels);
-    const gSrc = tile.rgb.subarray(tilePixels, 2 * tilePixels);
-    const bSrc = tile.rgb.subarray(2 * tilePixels, 3 * tilePixels);
-
+    const tileRgb = tile.rgb;
     for (let row = 0; row < upH; row += 1) {
       const wy = fy[row];
       const srcRow = row * upW;
       const outRowBase = (baseY + row) * outWidth + baseX;
       for (let col = 0; col < upW; col += 1) {
-        const weight = Math.min(fx[col], wy);
+        const weight = Math.min(fx[col]!, wy);
         const srcIndex = srcRow + col;
         const outIndex = outRowBase + col;
-        rDst[outIndex] += rSrc[srcIndex] * weight;
-        gDst[outIndex] += gSrc[srcIndex] * weight;
-        bDst[outIndex] += bSrc[srcIndex] * weight;
-        weights[outIndex] += weight;
+        acc[outIndex] = acc[outIndex]! + tileRgb[srcIndex]! * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tileRgb[tilePixels + srcIndex]! * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tileRgb[2 * tilePixels + srcIndex]! * weight;
+        weights[outIndex] = weights[outIndex]! + weight;
       }
     }
   }

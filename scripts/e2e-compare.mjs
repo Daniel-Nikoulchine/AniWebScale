@@ -24,21 +24,21 @@ const server=createServer((req,res)=>{
     res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});
     res.end(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000;height:100%;overflow:hidden} video#clip{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;background:#000} #hud{position:fixed;left:8px;top:8px;color:#0f0;font:12px monospace;background:rgba(0,0,0,.6);padding:4px 6px;z-index:9999}</style></head><body><video id="clip" muted playsinline src="/one_piece_clip.mp4"></video><div id="hud">ready</div><script>
       const hud=document.getElementById('hud');
-      const send=(l,t)=>{ try{void fetch('/__console',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({level:l,text:t})});}catch{ /* ignore */}};
+      const send=(l,t)=>{ try{void fetch('/__console',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({level:l,text:t})});}catch{}};
       for(const lvl of ['log','info','warn','error']){ const o=console[lvl].bind(console); console[lvl]=(...a)=>{send(lvl,a.map(v=>String(v?.message??v)).join(' ')); o(...a);}; }
       window.addEventListener('anime4k-e2e-log',e=>{ const d=e.detail??{}; send(d.level??'info', d.text??String(d)); });
       const params=new URLSearchParams(location.search);
       const token=params.get('token');
       if(!token){ location.href='/clip.html?token='+crypto.randomUUID(); } else {
         const bridgeOnce=(a,p={})=>new Promise((res,rej)=>{ const id=crypto.randomUUID(); const t=setTimeout(()=>rej(new Error('bridge '+a)),5000); const h=e=>{ if(e.source!==window||e.data?.type!=='anime4k-e2e-response'||e.data?.token!==token||e.data?.id!==id) return; window.removeEventListener('message',h); clearTimeout(t); e.data.ok?res(e.data):rej(e.data.message);}; window.addEventListener('message',h); window.postMessage({type:'anime4k-e2e-command',token,id,action:a,...p},location.origin); });
-        setInterval(async()=>{ try{ const r=await bridgeOnce('get-logs'); for(const l of r.logs??[]) send('ext',l);}catch{ /* ignore */}},800);
+        setInterval(async()=>{ try{ const r=await bridgeOnce('get-logs'); for(const l of r.logs??[]) send('ext',l);}catch{}},800);
         hud.textContent='ready token'; send('info','[compare] ready');
         window.__compareConfigure=async(mode)=>{
           const bridge=async(act,pl={})=>{ let last=null; for(let i=0;i<40;i++){ try{return await bridgeOnce(act,pl);}catch(e){last=e; await new Promise(r=>setTimeout(r,300));}} throw last; };
           if(mode==='realesrgan'){ await bridge('configure-realesrgan'); send('info','[compare] configured REALESRGAN'); hud.textContent='configured REALESRGAN'; }
           try{ await document.querySelector('#clip').requestFullscreen(); send('info','[compare] fullscreen requested'); }catch(e){ send('warn','[compare] fs fail '+e.message); }
         };
-        window.addEventListener('click', async()=>{ try{ if(!document.fullscreenElement) await document.querySelector('#clip').requestFullscreen(); }catch{ /* ignore */} });
+        window.addEventListener('click', async()=>{ try{ if(!document.fullscreenElement) await document.querySelector('#clip').requestFullscreen(); }catch{} });
         setInterval(()=>send('info','[compare] hb ct='+document.querySelector('#clip').currentTime.toFixed(2)),4000);
       }
     </script></body></html>`);

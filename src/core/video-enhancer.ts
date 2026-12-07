@@ -26,8 +26,7 @@ import {
   type NativeFallbackOutcome,
   type NativeSessionClient,
 } from './native-session-client';
-import { getEffectsForPreset } from '../utils/settings';
-import { getPageSettings as getSettings } from '../utils/site-settings';
+import { getEffectsForPreset, getSettings } from '../utils/settings';
 import { pipelineSettingsChanged } from '../utils/settings-change';
 import { OverlayManager } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
@@ -103,12 +102,15 @@ export class VideoEnhancer {
 
   private handleNativeSessionEnded(ended: { message: string | null; retryCaptureAfterFailedExit: boolean }): void {
     if (ended.message) this.lastError = ended.message;
-    this.resetEnhancementState();
-    this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
-    this.fullscreenLayout.exit();
-    this.releaseActiveEnhancer();
-    void this.native.release(this.videoId);
-    if (ended.message !== null) showEnhancementNotification(ended.message);
+    void this.transition(async revision => {
+      if (!this.isTransitionCurrent(revision)) return;
+      this.resetEnhancementState();
+      this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
+      this.fullscreenLayout.exit();
+      this.releaseActiveEnhancer();
+      void this.native.release(this.videoId);
+      if (ended.message !== null) showEnhancementNotification(ended.message);
+    });
   }
 
   private readonly encryptedHandler = () => {
@@ -202,6 +204,13 @@ export class VideoEnhancer {
     const revision = this.lifecycle.begin();
     this.backend.beginTransition();
     return revision;
+  }
+
+  private transition(work: (revision: number) => Promise<void>): Promise<void> {
+    return this.lifecycle.transition(revision => {
+      this.backend.beginTransition();
+      return work(revision);
+    });
   }
 
   private async claimActiveSlot(revision: number): Promise<boolean> {
@@ -480,27 +489,29 @@ export class VideoEnhancer {
     const now = Date.now();
     if (now - this.lastEncryptedHandlingAt < 500) return;
     this.lastEncryptedHandlingAt = now;
-    const revision = this.beginTransition();
-    const settings = this.currentSettings ?? await getSettings();
-    if (!this.isTransitionCurrent(revision)) return;
-    await this.switchToNative('eme', settings, {
-      blockedMessage: 'Protected playback cannot use the forced WebGPU backend. Select Auto or Native instead.',
-      fallbackErrorMessage: 'Protected playback cannot be captured.',
-    }, revision);
+    await this.transition(async revision => {
+      const settings = this.currentSettings ?? await getSettings();
+      if (!this.isTransitionCurrent(revision)) return;
+      await this.switchToNative('eme', settings, {
+        blockedMessage: 'Protected playback cannot use the forced WebGPU backend. Select Auto or Native instead.',
+        fallbackErrorMessage: 'Protected playback cannot be captured.',
+      }, revision);
+    });
   }
 
   private async handleRendererError(error: Error): Promise<void> {
     this.lastError = error.message;
     if (this.destroyed) return;
     console.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
-    const revision = this.beginTransition();
-    const settings = this.currentSettings ?? await getSettings();
-    if (!this.isTransitionCurrent(revision)) return;
-    const reason = classifyFallbackReason(error);
-    await this.switchToNative(reason, settings, {
-      blockedMessage: error.message || 'The video frame cannot be processed with WebGPU.',
-      fallbackErrorMessage: 'Video frames cannot be processed on this site.',
-    }, revision);
+    await this.transition(async revision => {
+      const settings = this.currentSettings ?? await getSettings();
+      if (!this.isTransitionCurrent(revision)) return;
+      const reason = classifyFallbackReason(error);
+      await this.switchToNative(reason, settings, {
+        blockedMessage: error.message || 'The video frame cannot be processed with WebGPU.',
+        fallbackErrorMessage: 'Video frames cannot be processed on this site.',
+      }, revision);
+    });
   }
 
   private handleStats(stats: RenderStats): void {
@@ -833,11 +844,16 @@ export class VideoEnhancer {
   }
 
   public async stopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean } = {}): Promise<void> {
+    return this.transition(async () => {
+      await this.doStopEnhancement(options);
+    });
+  }
+
+  private async doStopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean }): Promise<void> {
     const { stopNative = true, releaseClaim = true } = options;
     this.disarmFirstFrameWatchdog();
     const wasNativeActive = this.backend.isNativeActive;
     const nativeSessionId = this.nativeObserver.currentSessionId;
-    this.beginTransition();
     this.lifecycle.invalidateReconcile();
     this.reconciler.clearDebounce();
     this.releaseWebGPUResources();

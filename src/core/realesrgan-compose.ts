@@ -88,8 +88,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (lx < 0 || ly < 0 || lx >= i32(tile.upW) || ly >= i32(tile.upH)) {
       continue;
     }
-    // Integer ramps identical to the CPU featherRamp(): distance from the
-    // tile edge + 1, clamped to the feather window.
     let window = i32(tile.featherWindow);
     let fx = min(min(lx, i32(tile.upW) - 1 - lx) + 1, window);
     let fy = min(min(ly, i32(tile.upH) - 1 - ly) + 1, window);
@@ -102,8 +100,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     weightSum = weightSum + weight;
   }
   let divisor = max(weightSum, 1.0);
-  // Match the CPU composer: clamp to [0,1], round half up to 0..255, then
-  // hand exact k/255 values to the unorm store.
   let rr = floor(clamp(r / divisor, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
   let gg = floor(clamp(g / divisor, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
   let bb = floor(clamp(b / divisor, 0.0, 1.0) * 255.0 + 0.5) / 255.0;

@@ -175,11 +175,9 @@ export class Renderer {
       ?? 'bgra8unorm';
     this.configureContext();
     this.createSourceTexture();
-    await this.buildPipelines();
     this.presentation = new Presentation(this.device, this.context, this.format);
     await this.presentation.initialize();
-    this.presentation.attach(this.finalTexture);
-    this.frameGeneration.createResources();
+    await this.commitPipelineGeneration();
     this.onProgress?.(null);
 
     await this.processFrame();
@@ -686,8 +684,9 @@ export class Renderer {
     return result;
   }
 
-  private async rebuildPipelineResources(): Promise<void> {
+  private async commitPipelineGeneration(onGenerationBuilt?: () => void): Promise<void> {
     await this.buildPipelines();
+    onGenerationBuilt?.();
     this.presentation.attach(this.finalTexture);
     this.frameGeneration.createResources();
   }
@@ -705,7 +704,7 @@ export class Renderer {
       this.sourceTextureFormat = await this.detectSourceTextureFormat();
       if (this.destroyed) return;
       this.createSourceTexture();
-      await this.rebuildPipelineResources();
+      await this.commitPipelineGeneration();
     } finally {
       this.rebuilding = false;
       this.frameGeneration.flush();
@@ -759,9 +758,7 @@ export class Renderer {
       this.frameGenerationEnabled = options.frameGenerationEnabled;
       if (diff.needsPipelineRebuild) {
         await this.waitForQueueIdle();
-        await this.buildPipelines();
-        gpuStateChanged = true;
-        this.refreshFrameGenerationResources();
+        await this.commitPipelineGeneration(() => { gpuStateChanged = true; });
       } else if (diff.frameGenerationChanged) {
         await this.waitForQueueIdle();
         gpuStateChanged = true;
@@ -874,11 +871,9 @@ export class Renderer {
       await this.createDevice();
       this.configureContext();
       this.createSourceTexture();
-      await this.buildPipelines();
       this.presentation = new Presentation(this.device, this.context, this.format);
       await this.presentation.initialize();
-      this.presentation.attach(this.finalTexture);
-      this.frameGeneration.createResources();
+      await this.commitPipelineGeneration();
       this.lastRecoveredGeneration = generation;
       this.startFrameCallbacks();
     } catch (error) {

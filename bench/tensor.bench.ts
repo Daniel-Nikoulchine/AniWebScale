@@ -1,19 +1,10 @@
 import { bench, describe } from 'vitest';
 import {
-  rgbaToPlanarRgb,
-  rgbPlanarToRgba,
   rgbPlanarToPaddedRgba,
   extractTileRgb,
   featherRamp,
 } from '../src/shared/realesrgan-tensor';
 import { planReadback } from '../src/shared/realesrgan-readback';
-
-function makeRgba(w: number, h: number): Uint8Array {
-  const a = new Uint8Array(w * h * 4);
-  for (let i = 0; i < a.length; i++) a[i] = (i * 37) & 0xff;
-  for (let i = 3; i < a.length; i += 4) a[i] = 255;
-  return a;
-}
 
 function makePlanar(w: number, h: number): Float32Array {
   const p = new Float32Array(3 * w * h);
@@ -21,38 +12,10 @@ function makePlanar(w: number, h: number): Float32Array {
   return p;
 }
 
-const rgba640 = makeRgba(640, 360);
 const planar640 = makePlanar(640, 360);
-const rgba720 = makeRgba(1280, 720);
 const planar720 = makePlanar(1280, 720);
-const rgba1080 = makeRgba(1920, 1080);
-const planar1080 = makePlanar(1920, 1080);
 
 const largePlanar720 = makePlanar(1280, 720);
-
-describe('rgbaToPlanarRgb', () => {
-  bench('640x360', () => {
-    rgbaToPlanarRgb(rgba640, 640, 360);
-  });
-  bench('1280x720', () => {
-    rgbaToPlanarRgb(rgba720, 1280, 720);
-  });
-  bench('1920x1080', () => {
-    rgbaToPlanarRgb(rgba1080, 1920, 1080);
-  });
-});
-
-describe('rgbPlanarToRgba', () => {
-  bench('640x360', () => {
-    rgbPlanarToRgba(planar640, 640, 360);
-  });
-  bench('1280x720', () => {
-    rgbPlanarToRgba(planar720, 1280, 720);
-  });
-  bench('1920x1080', () => {
-    rgbPlanarToRgba(planar1080, 1920, 1080);
-  });
-});
 
 describe('rgbPlanarToPaddedRgba (fused pad)', () => {
   bench('640x360 tight (bytesPerRow = w*4)', () => {

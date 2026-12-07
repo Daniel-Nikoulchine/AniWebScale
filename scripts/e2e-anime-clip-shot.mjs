@@ -50,7 +50,7 @@ const server = createServer((req, res) => {
     <div id="hud">ANIME CLIP — waiting…</div>
     <script>
       const hud = document.getElementById('hud');
-      const send = (level, text) => { try { void fetch('/__console', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({level, text})}); } catch { /* page console mirror best effort */ } };
+      const send = (level, text) => { try { void fetch('/__console', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({level, text})}); } catch { } };
       for (const level of ['log','info','warn','error']) { const o = console[level].bind(console); console[level] = (...a)=>{ send(level, a.map(v=>String(v?.message ?? v)).join(' ')); o(...a); }; }
       const beacon = s => { document.title = 'CLIP ' + s; if (hud) hud.textContent = s; };
       window.addEventListener('anime4k-e2e-log', e => { const d=e.detail??{}; send(d.level??'info', d.text??String(d)); });
@@ -77,7 +77,6 @@ const server = createServer((req, res) => {
         setInterval(async ()=>{
           try{ const r=await bridgeOnce('get-logs'); for(const l of r.logs??[]){ if(!seenLogs.has(l)){ seenLogs.add(l); send('ext', l); }}}catch { void 0; }
         }, 800);
-        // Do NOT auto-configure — node orchestrates timing: source shot first, then configure-realesrgan
         send('info','[clip-shot] page ready (node will configure)');
         beacon('ready');
         const tryFS=async()=>{
@@ -85,7 +84,6 @@ const server = createServer((req, res) => {
         };
         window.addEventListener('click', ()=>void tryFS(), true);
         window.addEventListener('keydown', ()=>void tryFS(), true);
-        // expose helper for node to configure via page.evaluate
         window.__clipShotConfigure = async (mode) => {
           const bridge=async(action,payload={})=>{
             let last=null;
@@ -102,7 +100,6 @@ const server = createServer((req, res) => {
           }
           try{ await document.querySelector('#clip').requestFullscreen(); send('info','[clip-shot] fullscreen requested'); } catch(e){ send('warn','[clip-shot] fullscreen pre-click failed '+e.message); }
         };
-        // heartbeat
         setInterval(()=>send('info','[clip-shot] heartbeat t='+Math.round(performance.now()/1000)+'s videoReady='+String(!!document.querySelector('#clip').videoWidth)), 4000);
       }
     </script></body></html>`);

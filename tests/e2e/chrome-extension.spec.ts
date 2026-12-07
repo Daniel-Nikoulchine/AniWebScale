@@ -248,7 +248,6 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await expect(mode.locator('option[value="GANX4"]')).toHaveCount(0);
     await expect(mode.locator('option[value="REALESRGANX4"]')).toHaveCount(0);
 
-    await popup.locator('.enhancement-advanced > summary').click();
     await expect(mode.locator('option[value="REALESRGAN"]')).toHaveCount(1);
     await mode.selectOption('REALESRGAN');
     await expect(mode.locator('option:checked')).toHaveText('Real-ESRGAN · Max detail');
@@ -654,48 +653,4 @@ test('reinjects after navigation without leaving overlay hosts on an empty page'
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(0);
   await page.goBack();
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(3);
-});
-
-
-test('website profiles preserve global defaults and survive popup reload', async ({ extensionContext, extensionPage }) => {
-  await setExtensionSettings(extensionContext, true, { mode: 'A', quality: 'M' });
-  const worker = extensionContext.serviceWorkers().find(item => item.url().startsWith(`chrome-extension://${EXTENSION_ID}/`))!;
-  const tabId = await worker.evaluate(async () => {
-    const tabs = await chrome.tabs.query({});
-    return tabs.find(tab => tab.url === 'http://127.0.0.1:4173/media.html')?.id;
-  });
-  expect(tabId).toBeDefined();
-  const popup = await extensionContext.newPage();
-  await popup.addInitScript(({ sourceTabId }) => {
-    const query = chrome.tabs.query.bind(chrome.tabs);
-    chrome.tabs.query = async queryInfo => queryInfo.active
-      ? [await chrome.tabs.get(sourceTabId)] : query(queryInfo);
-  }, { sourceTabId: tabId! });
-  const options = await extensionContext.newPage();
-  try {
-    await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html`);
-    await expect(popup.locator('#remember-site-profile')).toBeEnabled();
-    await expect(popup.locator('#quick-profile')).toHaveValue('standard');
-    await popup.locator('#site-profile-toggle label').click();
-    await expect(popup.locator('#remember-site-profile')).toBeChecked();
-    await expect(popup.locator('#enhancement-controls')).not.toHaveAttribute('inert');
-    await popup.locator('#quick-profile').selectOption('denoise');
-    await expect.poll(() => worker.evaluate(async () => (await chrome.storage.local.get<Record<string, { mode?: string }>>('aniwebscaleSiteProfileV1:http://127.0.0.1:4173'))['aniwebscaleSiteProfileV1:http://127.0.0.1:4173']?.mode)).toBe('C');
-    expect(await worker.evaluate(async () => (await chrome.storage.local.get('mode')).mode)).toBe('A');
-    await popup.reload();
-    await expect(popup.locator('#quick-profile')).toHaveValue('denoise');
-    await expect(popup.locator('#remember-site-profile')).toBeChecked();
-
-    await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
-    await expect(options.locator('#quick-profile')).toHaveValue('standard');
-    const row = options.locator('#site-profiles .site-row').filter({ hasText: 'http://127.0.0.1:4173' });
-    await expect(row).toHaveCount(1);
-    await row.getByRole('button', { name: 'Remove', exact: true }).click();
-    await expect(popup.locator('#remember-site-profile')).not.toBeChecked();
-    await expect(popup.locator('#quick-profile')).toHaveValue('standard');
-    await expect(extensionPage.locator('video[data-anime4k-video-id]')).toHaveCount(3);
-  } finally {
-    await options.close();
-    await popup.close();
-  }
 });

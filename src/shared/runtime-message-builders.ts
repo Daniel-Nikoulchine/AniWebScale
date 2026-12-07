@@ -18,6 +18,7 @@ import type {
   NativeStopRequest,
   NativeUpdateConfigurationRequest,
   RealEsrganHttpInfoRequest,
+  SettingsApplyMessage,
   SettingsUpdatedRequest,
   SiteAccessIframeRequest,
   SiteAccessResultMessage,
@@ -62,6 +63,10 @@ export function nativeFallbackRequestMessage(
 
 export function settingsUpdatedMessage(): SettingsUpdatedRequest {
   return { type: 'SETTINGS_UPDATED' };
+}
+
+export function settingsApplyMessage(): SettingsApplyMessage {
+  return { type: 'SETTINGS_APPLY' };
 }
 
 export function siteAccessSyncMessage(): SiteAccessSyncRequest {

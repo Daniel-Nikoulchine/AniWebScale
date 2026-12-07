@@ -1,10 +1,13 @@
 import { packedRgbaView, packRgbaWord } from './realesrgan-pixels.js';
 
 export const composeKernelsBegin = 'compose-kernels-begin';
-export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight) {
+export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight, outBuffer) {
   const sourcePixels = sourceWidth * sourceHeight;
   const tilePixels = tileWidth * tileHeight;
-  const out = new Float32Array(3 * tilePixels);
+  const out = outBuffer ?? new Float32Array(3 * tilePixels);
+  if (out.length !== 3 * tilePixels) {
+    throw new Error(`extractTilePlanar: out buffer must hold ${3 * tilePixels} floats, got ${out.length}.`);
+  }
   for (let c = 0; c < 3; c += 1) {
     const srcPlane = inputRgb.subarray(c * sourcePixels, (c + 1) * sourcePixels);
     const dstPlane = out.subarray(c * tilePixels, (c + 1) * tilePixels);
@@ -16,14 +19,17 @@ export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, til
   return out;
 }
 
-export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles) {
+export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, outBuffer) {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(inputRgb instanceof Float32Array) || inputRgb.length !== 3 * sourceWidth * sourceHeight) {
     throw new Error('Invalid planar input for tile batching.');
   }
   const tile = tiles[0];
   const tilePixels = tile.width * tile.height;
-  const batch = new Float32Array(tiles.length * 3 * tilePixels);
+  const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
+  if (batch.length !== tiles.length * 3 * tilePixels) {
+    throw new Error(`stackTilesToBatch: out buffer must hold ${tiles.length * 3 * tilePixels} floats, got ${batch.length}.`);
+  }
   const sourcePixels = sourceWidth * sourceHeight;
   for (let b = 0; b < tiles.length; b += 1) {
     const t = tiles[b];
@@ -165,17 +171,18 @@ export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight
     const area = fx * fy;
     const half = area / 2;
     for (let dy = 0; dy < dstHeight; dy += 1) {
+      const rowBase = dy * fy * srcWidth;
       for (let dx = 0; dx < dstWidth; dx += 1) {
         let r = 0;
         let g = 0;
         let b = 0;
-        for (let sy = 0; sy < fy; sy += 1) {
-          const srcRow = ((dy * fy + sy) * srcWidth + dx * fx) * 4;
-          for (let sx = 0; sx < fx; sx += 1) {
-            const srcOffset = srcRow + sx * 4;
-            r += rgba[srcOffset];
-            g += rgba[srcOffset + 1];
-            b += rgba[srcOffset + 2];
+        let srcOffset = (rowBase + dx * fx) * 4;
+        for (let sy = 0; sy < fy; sy += 1, srcOffset += srcWidth * 4) {
+          let o = srcOffset;
+          for (let sx = 0; sx < fx; sx += 1, o += 4) {
+            r += rgba[o];
+            g += rgba[o + 1];
+            b += rgba[o + 2];
           }
         }
         const dstOffset = (dy * dstWidth + dx) * 4;
@@ -187,22 +194,32 @@ export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight
     }
     return out;
   }
+  const colStarts = new Float64Array(dstWidth);
+  const colEnds = new Float64Array(dstWidth);
+  const colFirst = new Int32Array(dstWidth);
+  for (let dx = 0; dx < dstWidth; dx += 1) {
+    const xStart = (dx * srcWidth) / dstWidth;
+    colStarts[dx] = xStart;
+    colEnds[dx] = ((dx + 1) * srcWidth) / dstWidth;
+    colFirst[dx] = xStart | 0;
+  }
   for (let dy = 0; dy < dstHeight; dy += 1) {
     const yStart = (dy * srcHeight) / dstHeight;
     const yEnd = ((dy + 1) * srcHeight) / dstHeight;
     for (let dx = 0; dx < dstWidth; dx += 1) {
-      const xStart = (dx * srcWidth) / dstWidth;
-      const xEnd = ((dx + 1) * srcWidth) / dstWidth;
+      const xStart = colStarts[dx];
+      const xEnd = colEnds[dx];
       let r = 0;
       let g = 0;
       let b = 0;
       let area = 0;
       for (let sy = Math.floor(yStart); sy < yEnd && sy < srcHeight; sy += 1) {
         const yOverlap = Math.min(sy + 1, yEnd) - Math.max(sy, yStart);
-        for (let sx = Math.floor(xStart); sx < xEnd && sx < srcWidth; sx += 1) {
+        const rowOffset = sy * srcWidth;
+        for (let sx = colFirst[dx]; sx < xEnd && sx < srcWidth; sx += 1) {
           const xOverlap = Math.min(sx + 1, xEnd) - Math.max(sx, xStart);
           const weight = xOverlap * yOverlap;
-          const srcOffset = (sy * srcWidth + sx) * 4;
+          const srcOffset = (rowOffset + sx) * 4;
           r += rgba[srcOffset] * weight;
           g += rgba[srcOffset + 1] * weight;
           b += rgba[srcOffset + 2] * weight;

@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  adoptStashedEnhancer,
   associateEnhancer,
   clearEnhancerStash,
+  destroyAllManagedEnhancers,
   dissociateEnhancer,
   findAndUnstashEnhancer,
   getAllManagedVideos,
   getEnhancer,
   hasEnhancer,
+  retireVideoEnhancer,
   stashEnhancer,
 } from '../src/core/video-population';
 import type { VideoEnhancer } from '../src/core/video-enhancer';
@@ -167,5 +170,104 @@ describe('enhancer-stash', () => {
     clearEnhancerStash();
     expect(a.destroy).toHaveBeenCalledTimes(1);
     expect(b.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+function fakeLifecycleVideo(src: string, applied: boolean): HTMLVideoElement & { isConnected: boolean } {
+  return {
+    currentSrc: src,
+    src,
+    isConnected: true,
+    hasAttribute: () => applied,
+  } as unknown as HTMLVideoElement & { isConnected: boolean };
+}
+
+function fakeLifecycleEnhancer(video: HTMLVideoElement) {
+  const detach = vi.fn();
+  const destroy = vi.fn();
+  const reattach = vi.fn(async () => undefined);
+  const enhancer = {
+    detach,
+    destroy,
+    reattach,
+    getVideoElement: () => video,
+  } as unknown as VideoEnhancer;
+  return { enhancer, detach, destroy, reattach };
+}
+
+describe('population lifecycle operations', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', {
+      setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
+      clearTimeout: (...args: Parameters<typeof clearTimeout>) => clearTimeout(...args),
+    });
+    for (const video of getAllManagedVideos()) dissociateEnhancer(video);
+    clearEnhancerStash();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('retireVideoEnhancer destroys and dissociates without the applied attribute', () => {
+    const video = fakeLifecycleVideo('https://cdn/a.mp4', false);
+    const { enhancer, destroy } = fakeLifecycleEnhancer(video);
+    associateEnhancer(video, enhancer);
+    retireVideoEnhancer(video, true);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(hasEnhancer(video)).toBe(false);
+  });
+
+  it('retireVideoEnhancer stashes with the applied attribute, destroys when stash is disallowed', () => {
+    const stashedVideo = fakeLifecycleVideo('https://cdn/a.mp4', true);
+    const stashed = fakeLifecycleEnhancer(stashedVideo);
+    associateEnhancer(stashedVideo, stashed.enhancer);
+    retireVideoEnhancer(stashedVideo, true);
+    expect(stashed.destroy).not.toHaveBeenCalled();
+    expect(hasEnhancer(stashedVideo)).toBe(false);
+
+    const destroyedVideo = fakeLifecycleVideo('https://cdn/b.mp4', true);
+    const destroyed = fakeLifecycleEnhancer(destroyedVideo);
+    associateEnhancer(destroyedVideo, destroyed.enhancer);
+    retireVideoEnhancer(destroyedVideo, false);
+    expect(destroyed.destroy).toHaveBeenCalledTimes(1);
+    expect(hasEnhancer(destroyedVideo)).toBe(false);
+  });
+
+  it('adoptStashedEnhancer reattaches the matching enhancer and cleans up when the video vanishes', async () => {
+    const oldVideo = fakeLifecycleVideo('https://cdn/a.mp4', true);
+    const { enhancer, reattach, destroy } = fakeLifecycleEnhancer(oldVideo);
+    stashEnhancer(enhancer);
+
+    const replacement = fakeLifecycleVideo('https://cdn/a.mp4', false);
+    expect(adoptStashedEnhancer(replacement)).toBe(true);
+    expect(getEnhancer(replacement)).toBe(enhancer);
+    expect(reattach).toHaveBeenCalledWith(replacement);
+
+    replacement.isConnected = false;
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    expect(hasEnhancer(replacement)).toBe(false);
+  });
+
+  it('adoptStashedEnhancer returns false without a matching stash', () => {
+    const video = fakeLifecycleVideo('https://cdn/none.mp4', false);
+    expect(adoptStashedEnhancer(video)).toBe(false);
+  });
+
+  it('destroyAllManagedEnhancers destroys associated and stashed enhancers', () => {
+    const managedVideo = fakeLifecycleVideo('https://cdn/a.mp4', true);
+    const managed = fakeLifecycleEnhancer(managedVideo);
+    associateEnhancer(managedVideo, managed.enhancer);
+
+    const stashedVideo = fakeLifecycleVideo('https://cdn/b.mp4', true);
+    const stashed = fakeLifecycleEnhancer(stashedVideo);
+    stashEnhancer(stashed.enhancer);
+
+    destroyAllManagedEnhancers();
+    expect(managed.destroy).toHaveBeenCalledTimes(1);
+    expect(stashed.destroy).toHaveBeenCalledTimes(1);
+    expect(getAllManagedVideos()).toEqual([]);
   });
 });

@@ -10,7 +10,10 @@ import { RENDER_SETTING_KEYS } from './settings-change';
 import { readSetting } from './settings';
 import { readTheme } from './local-settings';
 
-const CURRENT_CONFIG_VERSION = 12;
+const CURRENT_CONFIG_VERSION = 13;
+
+
+const LEGACY_SITE_PROFILE_KEY_PREFIX = 'aniwebscaleSiteProfileV1:';
 
 const MIGRATION_KEYS = {
   sync: [...RENDER_SETTING_KEYS, 'selectedModeId', 'theme', '_configVersion'],
@@ -98,6 +101,8 @@ async function migrateToCurrentConfig(): Promise<void> {
     chrome.storage.sync.get([...MIGRATION_KEYS.sync]),
     chrome.storage.local.get([...MIGRATION_KEYS.local]),
   ]);
+  const allLocal = await chrome.storage.local.get(null);
+  const legacyProfileKeys = Object.keys(allLocal).filter(key => key.startsWith(LEGACY_SITE_PROFILE_KEY_PREFIX));
 
   const sourceData = { ...localData, ...syncData };
   const normalized = normalizeLegacySettings(sourceData, localData);
@@ -124,7 +129,7 @@ async function migrateToCurrentConfig(): Promise<void> {
 
   await Promise.all([
     chrome.storage.sync.remove([...MIGRATION_KEYS.syncRemoval]),
-    chrome.storage.local.remove([...MIGRATION_KEYS.localRemoval]),
+    chrome.storage.local.remove([...MIGRATION_KEYS.localRemoval, ...legacyProfileKeys]),
   ]);
 }
 

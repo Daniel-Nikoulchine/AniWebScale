@@ -1,4 +1,5 @@
 const path = require('path');
+const { GENERATED_ALIASES } = require('../../scripts/webpack-aliases.cjs');
 
 module.exports = {
   mode: 'production',
@@ -21,7 +22,7 @@ module.exports = {
   resolve: {
     extensions: ['.ts', '.js'],
     alias: {
-      'anime4k-webgpu/core$': path.resolve(__dirname, '../../node_modules/anime4k-webgpu/lib/index.js'),
+      ...Object.fromEntries(Object.entries(GENERATED_ALIASES).map(([key, value]) => [`${key}$`, value])),
     },
   },
   optimization: { minimize: false },

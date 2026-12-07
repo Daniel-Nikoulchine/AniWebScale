@@ -195,8 +195,6 @@ export function createRealEsrganPipelineClass(
     private skippedBusy = 0;
     private skippedQueue = 0;
     private skipLogAt = 0;
-    private presentedDropped = 0;
-    private staleSkippedFrames = 0;
     private readonly stillTracker = new StillframeTracker();
     private destroyed = false;
     private phaseAccumulator: {
@@ -350,7 +348,7 @@ export function createRealEsrganPipelineClass(
         primeBindGroup: this.primeBindGroup,
         isDestroyed: () => this.destroyed,
         isFirstResultLanded: () => this.firstResultLanded,
-        notePresentedDropped: () => { this.presentedDropped += 1; },
+        notePresentedDropped: () => { this.frameJobs.notePresentedDropped(); },
       }, gpuComposer);
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
@@ -401,18 +399,13 @@ export function createRealEsrganPipelineClass(
         isDestroyed: () => this.destroyed,
         isFirstResultLanded: () => this.firstResultLanded,
         markFirstResultLanded: () => { this.firstResultLanded = true; },
-        shouldStaleSkip: (frame, threshold) => this.frameJobs.shouldStaleSkip(frame, threshold),
-        claimPresentation: frame => this.frameJobs.claimPresentation(frame),
-        notePresentedDropped: () => { this.presentedDropped += 1; },
-        noteStaleSkipped: () => { this.staleSkippedFrames += 1; },
-        releaseStagingClaim: claim => { this.stagingSlots.release(claim); },
         recordPhaseSample: (tCopy, tUnpack, tKernel, tCompose, tUpload, composeUsedGpu, inferUsedRunner, servedNative, servedWorkerFp16) => {
           this.recordPhaseSample(tCopy, tUnpack, tKernel, tCompose, tUpload, composeUsedGpu, inferUsedRunner, servedNative, servedWorkerFp16);
         },
         logInputColorDiag: planar => { this.logInputColorDiag(planar); },
         logOutputColorDiag: result => { this.logOutputColorDiag(result); },
         handleInferenceError: (error, stage) => { this.handleInferenceError(error, stage); },
-      }, this.inference);
+      }, this.inference, this.frameJobs);
     }
 
     public pass(encoder: GPUCommandEncoder): void {
@@ -475,13 +468,14 @@ export function createRealEsrganPipelineClass(
         return;
       }
       void this.device.queue.onSubmittedWorkDone().then(() => {
-        const submitted = this.frameJobs.submit({
+        const submitted = this.frameJobs.submitStagingFrame(
           frame,
-          capture: async () => claim,
-          infer: claim => this.drainProcessor.drain(claim, frame),
-        }, this.inferenceDepth());
+          claim,
+          released => { this.stagingSlots.release(released); },
+          this.inferenceDepth(),
+          drainClaim => this.drainProcessor.drain(drainClaim, frame),
+        );
         if (!submitted) {
-          this.stagingSlots.release(claim);
           this.noteSkip('busy');
         }
       }).catch(() => {
@@ -618,7 +612,6 @@ export function createRealEsrganPipelineClass(
       if (this.destroyed) return;
       this.destroyed = true;
       this.frameJobs.reset();
-      this.presentedDropped = 0;
       const releases: Array<() => void> = [
         () => this.outputWriter.destroy(),
         () => this.downscaleTexture?.destroy(),
@@ -636,7 +629,7 @@ export function createRealEsrganPipelineClass(
     }
 
     public getSkippedFrames(): number {
-      return this.frameJobs.skippedFrames + this.presentedDropped + this.staleSkippedFrames;
+      return this.frameJobs.skippedFrames + this.frameJobs.presentedDropped + this.frameJobs.staleSkippedFrames;
     }
   };
 }

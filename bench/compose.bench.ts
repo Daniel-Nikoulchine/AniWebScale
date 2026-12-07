@@ -6,9 +6,9 @@ import {
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput } from '../src/worker/realesrgan-inference-worker.js';
+import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box } from '../src/worker/realesrgan-inference-worker.js';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
-import { planReadback, unpackReadback, unpackReadbackToPlanarRgb, decodeFloat16 } from '../src/shared/realesrgan-readback';
+import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
 
 function makeTileRgb(tileW: number, tileH: number, seed: number): Float32Array {
@@ -91,8 +91,12 @@ const planar360 = makePlanarInput(640, 360);
 const fullFrameTile360 = [{ x: 0, y: 0, width: 640, height: 360 }];
 
 describe('stackTilesToBatch', () => {
+  const pooledBatch = new Float32Array(tiles720_512.length * 3 * 512 * 512);
   bench('1280x720 6 tiles 512x512', () => {
     stackTilesToBatch(planar720, 1280, 720, tiles720_512);
+  });
+  bench('1280x720 6 tiles 512x512 pooled out', () => {
+    stackTilesToBatch(planar720, 1280, 720, tiles720_512, pooledBatch);
   });
   bench('640x360 1 tile 640x360 (single batch)', () => {
     stackTilesToBatch(planar360, 640, 360, fullFrameTile360);
@@ -170,24 +174,22 @@ describe('readback — plan / unpack', () => {
   bench('unpackReadbackToPlanarRgb 640x360 fused', () => {
     unpackReadbackToPlanarRgb(padded640, 640, 360, 'rgba8unorm');
   });
-  bench('two-step unpack + rgbaToPlanar (baseline) 640x360', async () => {
-    const { rgbaToPlanarRgb } = await import('../src/shared/realesrgan-tensor');
-    const tight = unpackReadback(padded640, 640, 360, 'rgba8unorm');
-    rgbaToPlanarRgb(tight, 640, 360);
-  });
-});
-
-describe('decodeFloat16', () => {
-  bench('decode 1024 random f16 values', () => {
-    let s = 0;
-    for (let i = 0; i < 1024; i++) s += decodeFloat16((i * 12345) & 0xffff);
-    if (s === 123456) throw new Error('dead');
-  });
 });
 
 describe('featherRamp (reused in compose inner loop)', () => {
   bench('2048 window 48', () => { void featherRamp(2048, 48); });
   bench('1024 window 48', () => { void featherRamp(1024, 48); });
+});
+
+describe('downscaleRgba8Box (worker JS path)', () => {
+  const src = new Uint8Array(2560 * 1440 * 4);
+  for (let i = 0; i < src.length; i += 1) src[i] = (i * 13) & 0xff;
+  bench('pow2 2560x1440 -> 1280x720', () => {
+    downscaleRgba8Box(src, 2560, 1440, 1280, 720);
+  }, { time: 400, warmupTime: 150, iterations: 5 });
+  bench('general 2560x1440 -> 1920x1080', () => {
+    downscaleRgba8Box(src, 2560, 1440, 1920, 1080);
+  }, { time: 400, warmupTime: 150, iterations: 5 });
 });
 
 describe('RealEsrganBufferPool', () => {

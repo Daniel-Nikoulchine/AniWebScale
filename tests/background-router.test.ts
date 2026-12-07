@@ -20,32 +20,30 @@ function installDeps(overrides: {
       claim: vi.fn(async () => ({ ok: true })),
       release: vi.fn(async () => undefined),
       loadActive: vi.fn(async () => ({ tabId: 7 })),
-      clearActive: vi.fn(async () => undefined),
       ...overrides.enhancement,
     },
     native: {
       startFallback: vi.fn(async () => ({ ok: true, sessionId: 'session-1' })),
-      activeSession: vi.fn(() => SESSION),
-      hasActiveSession: vi.fn(() => true),
-      isControlAuthorized: vi.fn((_message, sender) => sender.tab?.id === SESSION.tabId
-        && (sender.frameId ?? 0) === SESSION.frameId),
-      isPlaybackStateAuthorized: vi.fn((_message, sender) => sender.tab?.id === SESSION.tabId
-        && (sender.frameId ?? 0) === SESSION.frameId),
-      isSenderAuthorized: vi.fn(sender => sender.tab?.id === SESSION.tabId
-        && (sender.frameId ?? 0) === SESSION.frameId),
-      updateConfiguration: vi.fn(async () => undefined),
-      stopSession: vi.fn(async () => undefined),
-      sendPlaybackState: vi.fn(async () => undefined),
-      readConfiguration: vi.fn(async () => ({ mode: 'A', quality: 'M', frameGenerationEnabled: false } as const)),
+      stopFromControlMessage: vi.fn(async (_message, sender) => (sender.tab?.id === SESSION.tabId
+        && (sender.frameId ?? 0) === SESSION.frameId
+        ? { ok: true }
+        : { ok: false, message: 'The native stop request did not belong to the active session.' })),
+      updateConfigurationFromControlMessage: vi.fn(async () => undefined),
+      playbackStateFromControlMessage: vi.fn(async (_message, sender) => (sender.tab?.id === SESSION.tabId
+        && (sender.frameId ?? 0) === SESSION.frameId
+        ? { ok: true }
+        : { ok: false, message: 'Invalid native playback state.' })),
+      refreshStoredConfiguration: vi.fn(async () => false),
+      disableForSettings: vi.fn(async () => undefined),
       ...overrides.native,
     },
     platform: {
       serialized: vi.fn(task => task()),
       isExtensionEnabled: vi.fn(async () => true),
+      broadcastSettingsUpdated: vi.fn(async () => false),
       updateSiteAccess: vi.fn(async () => undefined),
       requestFrameSiteAccess: vi.fn(async () => ({ ok: true, outcome: 'injected' as const })),
       resetConsent: vi.fn(async () => undefined),
-      changeSiteProfile: vi.fn(async () => ({ ok: true })),
       realEsrganHttpInfo: vi.fn(async (): Promise<RealEsrganHttpEndpoint> => ({ ok: false, message: 'not wired in tests' })),
       ...overrides.platform,
     },
@@ -111,10 +109,10 @@ describe('background router', () => {
       videoId: SESSION.videoId,
       configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'AniWebScale is disabled.' });
-    expect(deps.native.updateConfiguration).not.toHaveBeenCalled();
+    expect(deps.native.updateConfigurationFromControlMessage).not.toHaveBeenCalled();
   });
 
-  it('re-validates and serializes playback state inside the transition', async () => {
+  it('delegates playback state to the native session operation', async () => {
     const { deps, handleMessage } = installDeps();
     const outsider = { tab: { id: 99 }, frameId: 4 } as unknown as chrome.runtime.MessageSender;
 
@@ -125,8 +123,7 @@ describe('background router', () => {
       playbackActive: true,
       mediaTime: 1,
     }, outsider)).resolves.toEqual({ ok: false, message: 'Invalid native playback state.' });
-    expect(deps.native.sendPlaybackState).not.toHaveBeenCalled();
-    expect(deps.platform.serialized).toHaveBeenCalled();
+    expect(deps.native.playbackStateFromControlMessage).toHaveBeenCalledTimes(1);
 
     await expect(handleMessage({
       type: 'NATIVE_PLAYBACK_STATE',
@@ -135,35 +132,40 @@ describe('background router', () => {
       playbackActive: true,
       mediaTime: 1,
     }, senderFrom())).resolves.toEqual({ ok: true });
-    expect(deps.native.sendPlaybackState).toHaveBeenCalledWith('session-1', true, 1);
+    expect(deps.native.playbackStateFromControlMessage).toHaveBeenCalledTimes(2);
   });
 
   it('stops the session and clears the claim when settings arrive while disabled', async () => {
     const { deps, handleMessage } = installDeps({ platform: { isExtensionEnabled: vi.fn(async () => false) } });
 
-    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true });
-    expect(deps.native.stopSession).toHaveBeenCalledWith('AniWebScale was disabled.', true);
-    expect(deps.enhancement.clearActive).toHaveBeenCalled();
-    expect(deps.native.updateConfiguration).not.toHaveBeenCalled();
+    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
+    expect(deps.native.disableForSettings).toHaveBeenCalledTimes(1);
+    expect(deps.native.refreshStoredConfiguration).not.toHaveBeenCalled();
   });
 
   it('pushes the persisted configuration only for an orphaned live session', async () => {
-    const { deps, handleMessage } = installDeps();
-
-    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true });
-    expect(deps.native.readConfiguration).toHaveBeenCalled();
-    expect(deps.native.updateConfiguration).toHaveBeenCalledWith({
-      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+    const { deps, handleMessage } = installDeps({
+      native: { refreshStoredConfiguration: vi.fn(async () => true) },
     });
+
+    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
+    expect(deps.native.refreshStoredConfiguration).toHaveBeenCalledTimes(1);
 
     const idle = installDeps({
-      native: {
-        activeSession: vi.fn(() => null),
-        hasActiveSession: vi.fn(() => false),
-      },
+      enhancement: { loadActive: vi.fn(async () => null) },
     });
-    await idle.handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom());
-    expect(idle.deps.native.updateConfiguration).not.toHaveBeenCalled();
+    await expect(idle.handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
+      .resolves.toEqual({ ok: true, applied: false });
+    expect(idle.deps.native.refreshStoredConfiguration).not.toHaveBeenCalled();
+  });
+
+  it('reports applied when a tab confirms the settings apply', async () => {
+    const { handleMessage } = installDeps({
+      platform: { broadcastSettingsUpdated: vi.fn(async () => true) },
+      enhancement: { loadActive: vi.fn(async () => null) },
+    });
+    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
+      .resolves.toEqual({ ok: true, applied: true });
   });
 
   it('resets one consent origin or all of them', async () => {

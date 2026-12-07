@@ -43,6 +43,12 @@ function makeClaim(byteLength: number): RealEsrganStagingClaim {
 interface Harness {
   processor: RealEsrganDrainProcessor;
   host: RealEsrganDrainHost;
+  gate: {
+    shouldStaleSkip: ReturnType<typeof vi.fn>;
+    claimPresentation: ReturnType<typeof vi.fn>;
+    notePresentedDropped: ReturnType<typeof vi.fn>;
+    noteStaleSkipped: ReturnType<typeof vi.fn>;
+  };
   outputWriter: {
     writeRgbaResult: ReturnType<typeof vi.fn>;
     presentCroppedResult: ReturnType<typeof vi.fn>;
@@ -58,8 +64,11 @@ interface Harness {
   };
 }
 
-function makeHarness(runner: RealEsrganInferenceRunner | null): Harness {
-  const readbackByteLength = planReadback(WIDTH, HEIGHT, 'rgba8unorm').byteLength;
+function makeHarness(
+  runner: RealEsrganInferenceRunner | null,
+  dims: { width: number; height: number } = { width: WIDTH, height: HEIGHT },
+): Harness {
+  const readbackByteLength = planReadback(dims.width, dims.height, 'rgba8unorm').byteLength;
   const outputWriter = {
     writeRgbaResult: vi.fn(),
     presentCroppedResult: vi.fn(),
@@ -76,8 +85,8 @@ function makeHarness(runner: RealEsrganInferenceRunner | null): Harness {
   const host: RealEsrganDrainHost = {
     readbackFormat: 'rgba8unorm',
     readbackByteLength,
-    inferenceWidth: WIDTH,
-    inferenceHeight: HEIGHT,
+    inferenceWidth: dims.width,
+    inferenceHeight: dims.height,
     transportTargetWidth: 0,
     transportTargetHeight: 0,
     pool: new RealEsrganBufferPool(2),
@@ -91,36 +100,38 @@ function makeHarness(runner: RealEsrganInferenceRunner | null): Harness {
     isDestroyed: () => state.destroyed,
     isFirstResultLanded: () => state.firstResultLanded,
     markFirstResultLanded: () => { state.firstResultLanded = true; },
-    shouldStaleSkip: vi.fn(() => false),
-    claimPresentation: vi.fn(() => true),
-    notePresentedDropped: vi.fn(),
-    noteStaleSkipped: vi.fn(),
-    releaseStagingClaim: vi.fn(),
     recordPhaseSample,
     logInputColorDiag: vi.fn(),
     logOutputColorDiag: vi.fn(),
     handleInferenceError: vi.fn(),
   };
+  const gate = {
+    shouldStaleSkip: vi.fn(() => false),
+    claimPresentation: vi.fn(() => true),
+    notePresentedDropped: vi.fn(),
+    noteStaleSkipped: vi.fn(),
+  };
   const inference = new RealEsrganInferenceCoordinator({
     getRunner: () => state.runner,
     guardInference: task => task(),
-    inferenceWidth: WIDTH,
-    inferenceHeight: HEIGHT,
+    inferenceWidth: dims.width,
+    inferenceHeight: dims.height,
   }, null);
   return {
-    processor: new RealEsrganDrainProcessor(host, inference),
+    processor: new RealEsrganDrainProcessor(host, inference, gate),
     host,
+    gate,
     outputWriter,
     recordPhaseSample,
     state,
   };
 }
 
-function frameResult(): RealEsrganFrameResult {
+function frameResult(width: number = RESULT_W, height: number = RESULT_H): RealEsrganFrameResult {
   return {
-    data: new Uint8Array(RESULT_W * RESULT_H * 4).fill(9),
-    width: RESULT_W,
-    height: RESULT_H,
+    data: new Uint8Array(width * height * 4).fill(9),
+    width,
+    height,
   };
 }
 
@@ -136,13 +147,12 @@ describe('RealEsrganDrainProcessor', () => {
   it('early stale-skip releases the slot without touching the pool or host work', async () => {
     const h = makeHarness(null);
     h.state.firstResultLanded = true;
-    (h.host.shouldStaleSkip as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    (h.gate.shouldStaleSkip as ReturnType<typeof vi.fn>).mockReturnValue(true);
     const claim = makeClaim(h.host.readbackByteLength);
 
     await h.processor.drain(claim, 1);
 
-    expect(h.host.noteStaleSkipped).toHaveBeenCalledOnce();
-    expect(h.host.releaseStagingClaim).toHaveBeenCalledWith(claim);
+    expect(h.gate.noteStaleSkipped).toHaveBeenCalledOnce();
     expect(claim.buffer.mapAsync).not.toHaveBeenCalled();
     expect(h.outputWriter.writeRgbaResult).not.toHaveBeenCalled();
     expect(h.host.recordPhaseSample).not.toHaveBeenCalled();
@@ -157,7 +167,7 @@ describe('RealEsrganDrainProcessor', () => {
     await h.processor.drain(claim, 1);
     expect(runFrame).toHaveBeenCalledOnce();
     expect(h.outputWriter.writeRgbaResult).toHaveBeenCalledWith(result.data, RESULT_W, RESULT_H);
-    expect(h.host.claimPresentation).toHaveBeenCalledWith(1);
+    expect(h.gate.claimPresentation).toHaveBeenCalledWith(1);
     expect(h.state.firstResultLanded).toBe(true);
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
     expect(h.recordPhaseSample.mock.calls[0][7]).toBe(false);
@@ -173,17 +183,17 @@ describe('RealEsrganDrainProcessor', () => {
 
   it('counts a superseded completion instead of presenting it', async () => {
     const h = makeHarness(makeRunner(vi.fn(async () => frameResult())));
-    (h.host.claimPresentation as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    (h.gate.claimPresentation as ReturnType<typeof vi.fn>).mockReturnValue(false);
 
     await h.processor.drain(makeClaim(h.host.readbackByteLength), 1);
 
-    expect(h.host.notePresentedDropped).toHaveBeenCalledOnce();
+    expect(h.gate.notePresentedDropped).toHaveBeenCalledOnce();
     expect(h.outputWriter.writeRgbaResult).not.toHaveBeenCalled();
     expect(h.state.firstResultLanded).toBe(false);
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
   });
 
-  it('routes an infer failure to the host error hook and still releases the slot', async () => {
+  it('routes an infer failure to the host error hook', async () => {
     const failure = new Error('boom');
     const h = makeHarness(makeRunner(vi.fn(async () => { throw failure; })));
     const claim = makeClaim(h.host.readbackByteLength);
@@ -191,7 +201,30 @@ describe('RealEsrganDrainProcessor', () => {
     await h.processor.drain(claim, 1);
 
     expect(h.host.handleInferenceError).toHaveBeenCalledWith(failure, 'infer');
-    expect(h.host.releaseStagingClaim).toHaveBeenCalledWith(claim);
     expect(h.host.recordPhaseSample).toHaveBeenCalledTimes(1);
+  });
+
+  it('feeds the native rgba runner the tight readback bytes without repacking', async () => {
+    const result = frameResult(64 * 4, 32 * 4);
+    const seen: Uint8Array[] = [];
+    const runFrameRgba = vi.fn(async (_modelUrl: string, _width: number, _height: number, rgba: Uint8Array) => {
+      seen.push(rgba);
+      return result;
+    });
+    const runner = {
+      runFrame: vi.fn(async () => result),
+      runFrameRgba,
+    } as unknown as RealEsrganInferenceRunner;
+    const h = makeHarness(runner, { width: 64, height: 32 });
+    h.state.firstResultLanded = true;
+    const claim = makeClaim(h.host.readbackByteLength);
+
+    await h.processor.drain(claim, 1);
+
+    expect(runFrameRgba).toHaveBeenCalledOnce();
+    const expected = new Uint8Array(h.host.readbackByteLength);
+    for (let i = 0; i < expected.length; i += 1) expected[i] = (i * 7) % 251;
+    expect(seen[0]).toEqual(expected);
+    expect(h.outputWriter.writeRgbaResult).toHaveBeenCalledWith(result.data, 64 * 4, 32 * 4);
   });
 });

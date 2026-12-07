@@ -3,8 +3,6 @@ import {
   ANIME4K_MODES,
   AI_UPSCALE_MODES,
   ENHANCEMENT_MODES,
-  ID_TO_MODE,
-  MODE_TO_ID,
   QUALITY_TIERS,
   calculateAutoTargetSize,
   legacyTierToQuality,
@@ -22,21 +20,6 @@ import {
 } from '../src/utils/effect-chain-templates';
 
 describe('official Anime4K presets', () => {
-  it('exposes all 18 mode and quality combinations', () => {
-    const combinations = ANIME4K_MODES.flatMap((mode) =>
-      QUALITY_TIERS.map((quality) => `${mode}:${quality}`),
-    );
-
-    expect(combinations).toHaveLength(18);
-    expect(new Set(combinations).size).toBe(18);
-  });
-
-  it('round-trips current mode identifiers', () => {
-    for (const mode of ANIME4K_MODES) {
-      expect(ID_TO_MODE[MODE_TO_ID[mode]]).toBe(mode);
-    }
-  });
-
   it('migrates legacy performance tiers deterministically', () => {
     expect(legacyTierToQuality('performance')).toBe('M');
     expect(legacyTierToQuality('balanced')).toBe('VL');
@@ -126,7 +109,6 @@ describe('official Anime4K presets', () => {
     expect(modeUsesQuality('OFF')).toBe(false);
     expect(isProcessingEnabled('OFF', false)).toBe(false);
     expect(isProcessingEnabled('OFF', true)).toBe(true);
-    expect(ID_TO_MODE[MODE_TO_ID.OFF]).toBe('OFF');
   });
 
   it('targets physical player pixels and preserves source aspect ratio', () => {

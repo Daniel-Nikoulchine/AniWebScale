@@ -70,7 +70,6 @@ mkdirSync(path.join(workspace, '.tmp/nativetest'), { recursive: true });
 writeFileSync(path.join(workspace, '.tmp/nativetest/test-entry.ts'), `
 const TESTPORT = ${TEST_PORT};
 const TESTTOKEN = '${TEST_TOKEN}';
-// eslint-disable-next-line
 import { RealEsrganNativeVulkanClient } from '../../src/core/realesrgan-native-vulkan-client';
 
 (async () => {
@@ -78,7 +77,6 @@ import { RealEsrganNativeVulkanClient } from '../../src/core/realesrgan-native-v
   const title = (text: string) => { trail.push(text); document.title = 'NATIVETEST-TRAIL ' + trail.length + ':' + trail.join('|').slice(-120); };
   title('E');
   try {
-    // Bisection step 1: plain fetch to the endpoint, exactly the client's shape
     const w0 = 480, h0 = 270;
     const rgba0 = new Uint8Array(w0 * h0 * 4);
     rgba0[w0 * h0 * 4 - 1] = 255;
@@ -95,7 +93,6 @@ import { RealEsrganNativeVulkanClient } from '../../src/core/realesrgan-native-v
     return;
   }
   try {
-    // Bisection step 2a: replicate the client's EXACT queryEndpoint shape
     interface HttpEndpointReply { ok: boolean; port?: number; token?: string; }
     const qReply = await Promise.race([
       chrome.runtime.sendMessage({ type: 'REALESRGAN_HTTP_INFO' }),
@@ -112,7 +109,6 @@ import { RealEsrganNativeVulkanClient } from '../../src/core/realesrgan-native-v
     const client = await RealEsrganNativeVulkanClient.create();
     if (!client) { title('FAIL client-null'); return; }
     title('S2B+');
-    // 480x270 deterministic frame
     const w = 480, h = 270;
     const planar = new Float32Array(w * h * 3);
     for (let i = 0; i < w * h; i++) {

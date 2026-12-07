@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  rgbaToPlanarRgb,
-  rgbPlanarToRgba,
   rgbPlanarToPaddedRgba,
   composeTileResults,
   isSingleFullCoverTile,
@@ -26,20 +24,8 @@ function refRgbToRgba(planar: Float32Array, width: number, height: number): Uint
   return out;
 }
 
-function refRgbaToPlanar(rgba: Uint8Array, width: number, height: number): Float32Array {
-  const pixels = width * height;
-  const out = new Float32Array(3 * pixels);
-  for (let i = 0; i < pixels; i += 1) {
-    const o = i * 4;
-    out[i] = rgba[o]! / 255;
-    out[pixels + i] = rgba[o + 1]! / 255;
-    out[2 * pixels + i] = rgba[o + 2]! / 255;
-  }
-  return out;
-}
-
 describe('realesrgan tensor converters', () => {
-  it('rgbPlanarToRgba / padded / rgbaToPlanarRgb match scalar refs over fuzz', () => {
+  it('rgbPlanarToPaddedRgba matches scalar refs over fuzz', () => {
     let seed = 12345;
     const rand = () => {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -54,11 +40,6 @@ describe('realesrgan tensor converters', () => {
         const v = rand();
         planar[i] = t % 5 === 0 && i % 7 === 0 ? (v < 0.5 ? -0.3 : 1.4) : (i % 13 === 0 ? 0 : i % 17 === 0 ? 1 : v);
       }
-      const rgba = new Uint8Array(4 * pixels);
-      for (let i = 0; i < rgba.length; i += 1) rgba[i] = (i * 53 + t) & 0xff;
-
-      expect(Array.from(rgbPlanarToRgba(planar, width, height))).toEqual(Array.from(refRgbToRgba(planar, width, height)));
-
       const tight = new Uint8Array(4 * pixels);
       expect(Array.from(rgbPlanarToPaddedRgba(planar, width, height, width * 4, tight))).toEqual(Array.from(refRgbToRgba(planar, width, height)));
 
@@ -72,9 +53,6 @@ describe('realesrgan tensor converters', () => {
           }
         }
       }
-
-      const planarOut = rgbaToPlanarRgb(rgba, width, height);
-      expect(Array.from(planarOut.data)).toEqual(Array.from(refRgbaToPlanar(rgba, width, height)));
     }
   });
 
@@ -152,8 +130,8 @@ describe('composeTileResults single-tile fast lane', () => {
       outHeight: upH,
     };
     const fast = composeTileResults(tiled).rgb;
-    const fastBytes = rgbPlanarToRgba(fast, upW, upH);
-    const fullBytes = rgbPlanarToRgba(full, upW, upH);
+    const fastBytes = rgbPlanarToPaddedRgba(fast, upW, upH, upW * 4);
+    const fullBytes = rgbPlanarToPaddedRgba(full, upW, upH, upW * 4);
     let maxDiff = 0;
     for (let i = 0; i < fastBytes.length; i += 1) {
       maxDiff = Math.max(maxDiff, Math.abs((fastBytes[i] ?? 0) - (fullBytes[i] ?? 0)));

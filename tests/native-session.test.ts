@@ -261,6 +261,49 @@ describe('NativeSession state machine', () => {
     });
   });
 
+  describe('control message operations', () => {
+    it('stopFromControlMessage denies outsiders and stops for the active sender', async () => {
+      const machine = createMachine();
+      await machine.store.persistSession(sessionRecord());
+      const stopSpy = vi.spyOn(machine, 'stopNativeSession').mockResolvedValue(undefined);
+      const message = { type: 'NATIVE_STOP' as const, sessionId: 'session-1', videoId: 'video-1' };
+
+      await expect(machine.stopFromControlMessage(message, sender({ tab: { id: 99 } as chrome.tabs.Tab })))
+        .resolves.toEqual({ ok: false, message: 'The native stop request did not belong to the active session.' });
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      await expect(machine.stopFromControlMessage(message, sender())).resolves.toEqual({ ok: true });
+      expect(stopSpy).toHaveBeenCalledWith('Stopped by the user.', true);
+    });
+
+    it('handleTabRemoved clears the claim and stops only the matching session', async () => {
+      const machine = createMachine();
+      await machine.store.persistSession(sessionRecord());
+      await machine.store.persistActiveEnhancement({ tabId: 1, frameId: 0, videoId: 'video-1' });
+      const stopSpy = vi.spyOn(machine, 'stopNativeSession').mockResolvedValue(undefined);
+
+      await machine.handleTabRemoved(999);
+      expect(stopSpy).not.toHaveBeenCalled();
+      expect(await machine.store.loadActiveEnhancement()).not.toBeNull();
+
+      await machine.handleTabRemoved(1);
+      expect(stopSpy).toHaveBeenCalledWith('The source tab was closed.', true, false, 'session-1');
+      expect(await machine.store.loadActiveEnhancement()).toBeNull();
+    });
+
+    it('handleWindowRemoved stops only for the capture window', async () => {
+      const machine = createMachine();
+      await machine.store.persistSession(sessionRecord({ sourceWindowId: 10 }));
+      const stopSpy = vi.spyOn(machine, 'stopNativeSession').mockResolvedValue(undefined);
+
+      await machine.handleWindowRemoved(999);
+      expect(stopSpy).not.toHaveBeenCalled();
+
+      await machine.handleWindowRemoved(10);
+      expect(stopSpy).toHaveBeenCalledWith('The capture browser window was closed.', true, true, 'session-1');
+    });
+  });
+
   describe('recoverPersistedSession', () => {
     it('does nothing when no session is persisted', async () => {
       const machine = createMachine();

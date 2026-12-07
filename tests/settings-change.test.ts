@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   containsRenderSettingChange,
-  isRenderSettingKey,
   shouldApplySettingsChange,
   subscribeRenderSettings,
   RENDER_SETTING_KEYS,
@@ -10,7 +9,6 @@ import {
 describe('settings storage change routing', () => {
   it.each([...RENDER_SETTING_KEYS])('applies relevant local key %s', key => {
     expect(shouldApplySettingsChange({ [key]: { oldValue: null, newValue: true } }, 'local')).toBe(true);
-    expect(isRenderSettingKey(key)).toBe(true);
     expect(RENDER_SETTING_KEYS.has(key)).toBe(true);
   });
 
@@ -24,7 +22,6 @@ describe('settings storage change routing', () => {
     'selectedModeId',
   ])('ignores internal local key %s', key => {
     expect(shouldApplySettingsChange({ [key]: { oldValue: null, newValue: true } }, 'local')).toBe(false);
-    expect(isRenderSettingKey(key)).toBe(false);
   });
 
   it('ignores historical sync events even for a preference key', () => {
@@ -66,11 +63,11 @@ describe('subscribeRenderSettings', () => {
     fire({ theme: { newValue: 'dark' } }, 'local');
     fire({ mode: { newValue: 'B' } }, 'sync');
     fire({ 'aniwebscaleSiteProfileV1:https://anime.example': { newValue: {} } }, 'local');
-    expect(received).toHaveLength(2);
+    expect(received).toHaveLength(1);
 
     unsubscribe();
     fire({ mode: { newValue: 'C' } }, 'local');
-    expect(received).toHaveLength(2);
+    expect(received).toHaveLength(1);
     expect(listeners.size).toBe(0);
   });
 });

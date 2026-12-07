@@ -55,7 +55,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 writeFileSync(path.join(tmp, 'content.js'), `
 (async () => {
 try {
-  // 1.2 MB body like a real frame (640x480 RGBA8)
   const body = new Uint8Array(1228800);
   body[0] = 1; body[1228799] = 255;
   const r = await fetch('${ORIGIN}/echo', {

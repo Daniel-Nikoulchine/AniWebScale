@@ -122,10 +122,6 @@ fn sampleMotionIntermediate(uv: vec2f, factor: f32, dimensions: vec2f) -> vec4f 
   let texel = 1.0 / dimensions;
   var bestOffset = vec2f(0.0);
   var bestError = 1000.0;
-  // Separable search: resolve the horizontal component first, then refine the
-  // vertical one around that winner. Five error evaluations instead of nine
-  // still cover pure horizontal/vertical offsets plus the dominant diagonal;
-  // an off-axis diagonal only degrades to the low-confidence blend.
   for (var x: i32 = -2; x <= 2; x += 2) {
     let candidate = vec2f(f32(x), 0.0);
     let error = motionError(uv, candidate, texel);

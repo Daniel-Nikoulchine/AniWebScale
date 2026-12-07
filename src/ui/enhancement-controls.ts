@@ -7,8 +7,6 @@ export interface EnhancementSelects {
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
   realesrganCap?: HTMLSelectElement;
-  profile: HTMLSelectElement;
-  advanced: HTMLDetailsElement;
 }
 
 export interface ToggleSpec {
@@ -40,27 +38,6 @@ const REALESRGAN_CAP_OPTIONS: readonly SelectOption[] = [
   { value: '405', key: 'realesrganCap405', fallback: '405p · Faster' },
   { value: '360', key: 'realesrganCap360', fallback: '360p · Lowest load' },
 ];
-
-const QUICK_PROFILES = {
-  standard: { mode: 'A', quality: 'M' },
-  soft: { mode: 'B', quality: 'M' },
-  denoise: { mode: 'C', quality: 'M' },
-} as const;
-
-const PROFILE_OPTIONS: readonly SelectOption[] = [
-  { value: 'standard', key: 'profileStandard', fallback: 'Standard' },
-  { value: 'soft', key: 'profileSoft', fallback: 'Soft contours' },
-  { value: 'denoise', key: 'profileDenoise', fallback: 'Denoise' },
-  { value: 'custom', key: 'profileCustom', fallback: 'Custom / advanced' },
-];
-
-export function syncQuickProfile(controls: Pick<EnhancementSelects, 'mode' | 'quality' | 'profile' | 'advanced'>): void {
-  const match = Object.entries(QUICK_PROFILES).find(([, preset]) => (
-    preset.mode === controls.mode.value && preset.quality === controls.quality.value
-  ));
-  controls.profile.value = match?.[0] ?? 'custom';
-  if (!match) controls.advanced.open = true;
-}
 
 function createSelectField(
   labelKey: string,
@@ -97,7 +74,6 @@ function updateSelectLabels(select: HTMLSelectElement): void {
 }
 
 export function refreshEnhancementControlLabels(controls: EnhancementSelects): void {
-  updateSelectLabels(controls.profile);
   updateSelectLabels(controls.quality);
   updateSelectLabels(controls.backend);
   if (controls.realesrganCap) updateSelectLabels(controls.realesrganCap);
@@ -111,17 +87,9 @@ export function renderEnhancementSelects(
 ): EnhancementSelects {
   root.replaceChildren();
 
-  const { label: profileLabel, select: profile } = createSelectField('quickProfile', 'Profile', 'quick-profile', PROFILE_OPTIONS);
-  profileLabel.className = 'quick-profile-field';
-  const advanced = document.createElement('details');
-  advanced.className = 'enhancement-advanced';
-  const summary = document.createElement('summary');
-  summary.dataset.i18n = 'advancedControls';
-  summary.textContent = message('advancedControls', 'Advanced');
-  const advancedFields = document.createElement('div');
-  advancedFields.className = 'enhancement-advanced-grid';
-  advanced.append(summary, advancedFields);
-  root.append(profileLabel, advanced);
+  const fields = document.createElement('div');
+  fields.className = 'enhancement-fields-grid';
+  root.append(fields);
 
   const modeLabel = document.createElement('label');
   modeLabel.className = 'mode-select-field';
@@ -137,23 +105,13 @@ export function renderEnhancementSelects(
   const { label: qualityLabel, select: quality } = createSelectField('quality', 'Quality', 'quality', QUALITY_OPTIONS);
   const { label: backendLabel, select: backend } = createSelectField('backend', 'Backend', 'backend', BACKEND_OPTIONS);
 
-  advancedFields.append(modeLabel, qualityLabel, backendLabel);
-  const controls: EnhancementSelects = { mode, quality, backend, profile, advanced };
-  const sync = () => syncQuickProfile(controls);
-  mode.addEventListener('change', sync);
-  quality.addEventListener('change', sync);
-  profile.addEventListener('change', () => {
-    const preset = Object.entries(QUICK_PROFILES).find(([key]) => key === profile.value)?.[1];
-    if (!preset) { advanced.open = true; return; }
-    mode.value = preset.mode;
-    mode.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  sync();
+  fields.append(modeLabel, qualityLabel, backendLabel);
+  const controls: EnhancementSelects = { mode, quality, backend };
   if (options.includeRealEsrganCap === false) return controls;
   const { label: capLabel, select: realesrganCap } = createSelectField(
     'realesrganCap', 'Real-ESRGAN detail', 'realesrgan-cap', REALESRGAN_CAP_OPTIONS,
   );
-  advancedFields.append(capLabel);
+  fields.append(capLabel);
   return { ...controls, realesrganCap };
 }
 

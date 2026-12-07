@@ -30,27 +30,37 @@ describe('tile plan coverage fuzz', () => {
       const height = 1 + Math.floor(rand() * 160);
       const geometry = adaptiveRealEsrganTiling(width, height, {});
       const plan = planRealEsrganTiles(width, height, geometry);
-      expect(plan.tiles.length).toBeGreaterThan(0);
-      const first = plan.tiles[0]!;
+      let failure: string | null = null;
+      const fail = (message: string) => {
+        if (failure === null) failure = `${width}x${height}: ${message}`;
+      };
+      if (plan.tiles.length === 0) fail('no tiles');
+      const first = plan.tiles[0];
       const covered = new Uint8Array(width * height);
-      for (const tile of plan.tiles) {
-        expect(tile.width).toBe(first.width);
-        expect(tile.height).toBe(first.height);
-        expect(tile.width).toBeGreaterThan(0);
-        expect(tile.height).toBeGreaterThan(0);
-        expect(tile.x).toBeGreaterThanOrEqual(0);
-        expect(tile.y).toBeGreaterThanOrEqual(0);
-        expect(tile.x + tile.width).toBeLessThanOrEqual(width);
-        expect(tile.y + tile.height).toBeLessThanOrEqual(height);
-        for (let y = tile.y; y < tile.y + tile.height; y += 1) {
-          for (let x = tile.x; x < tile.x + tile.width; x += 1) {
-            covered[y * width + x] = 1;
+      if (first) {
+        for (const tile of plan.tiles) {
+          if (tile.width !== first.width) fail(`tile width ${tile.width} differs from first ${first.width}`);
+          if (tile.height !== first.height) fail(`tile height ${tile.height} differs from first ${first.height}`);
+          if (tile.width <= 0) fail(`tile width ${tile.width} is not positive`);
+          if (tile.height <= 0) fail(`tile height ${tile.height} is not positive`);
+          if (tile.x < 0) fail(`tile x ${tile.x} is negative`);
+          if (tile.y < 0) fail(`tile y ${tile.y} is negative`);
+          if (tile.x + tile.width > width) fail(`tile right edge ${tile.x + tile.width} exceeds width ${width}`);
+          if (tile.y + tile.height > height) fail(`tile bottom edge ${tile.y + tile.height} exceeds height ${height}`);
+          for (let y = tile.y; y < tile.y + tile.height; y += 1) {
+            for (let x = tile.x; x < tile.x + tile.width; x += 1) {
+              covered[y * width + x] = 1;
+            }
+          }
+        }
+        for (let i = 0; i < covered.length; i += 1) {
+          if (covered[i] !== 1) {
+            fail(`pixel ${i} is uncovered`);
+            break;
           }
         }
       }
-      for (let i = 0; i < covered.length; i += 1) {
-        expect(covered[i]).toBe(1);
-      }
+      expect(failure).toBeNull();
     }
   });
 

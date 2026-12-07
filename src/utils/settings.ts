@@ -14,7 +14,6 @@ import {
 } from '../shared/presets';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { resolveEnhancementGraph } from './effect-chain-templates';
-import { RENDER_SETTING_KEYS } from './settings-change';
 
 function isBackend(value: unknown): value is RenderBackend {
   return value === 'auto' || value === 'webgpu' || value === 'native';
@@ -71,7 +70,7 @@ export function defaultForSettingKey(key: string): string | number | boolean | u
 }
 
 export async function getSettings(): Promise<Anime4KWebExtSettings> {
-  const data = await chrome.storage.local.get([...RENDER_SETTING_KEYS, 'selectedModeId']);
+  const data = await chrome.storage.local.get([...Object.keys(SETTINGS_SCHEMA), 'selectedModeId']);
   const mode: EnhancementMode = isEnhancementMode(data.mode)
     ? data.mode
     : ID_TO_MODE[String(data.selectedModeId ?? '')] ?? SETTINGS_SCHEMA.mode.default;

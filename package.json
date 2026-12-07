@@ -52,7 +52,7 @@
     "bench:js": "vitest bench --run",
     "bench:js:save": "vitest bench --run --outputJson artifacts/bench-baseline.json",
     "bench:js:compare": "vitest bench --run --compare artifacts/bench-baseline.json",
-    "bench:anime4k:build": "python3 scripts/generate-anime4k-webgpu-models.py && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright npx webpack --config tests/bench/webpack.config.cjs",
+    "bench:anime4k:build": "node scripts/prune-anime4k-webgpu.mjs && python3 scripts/generate-anime4k-webgpu-models.py && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright npx webpack --config tests/bench/webpack.config.cjs",
     "bench:anime4k": "npm run bench:anime4k:build && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright node tests/bench/run-bench.mjs --profile 720p-1080p --iterations 20 --report artifacts/anime4k-bench-720p-1080p.json"
   },
   "devDependencies": {

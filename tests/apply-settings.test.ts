@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applySettings, applySiteProfileToggle } from '../src/utils/apply-settings';
-import { createSiteProfileWriter } from '../src/utils/site-settings';
-import { parseRuntimeRequest } from '../src/shared/runtime-messages';
+import { applySettings } from '../src/utils/apply-settings';
 import { DEFAULT_SETTINGS } from '../src/utils/settings';
 
-function installChromeMock(sendResponse: unknown = { ok: true }) {
+function installChromeMock(sendResponse: unknown = { ok: true, applied: true }) {
   const callbacks: Array<() => void> = [];
   const set = vi.fn((_values: Record<string, unknown>, callback: () => void) => {
     callbacks.push(callback);
@@ -54,6 +52,16 @@ describe('settings application', () => {
     await expect(result).resolves.toBe('applied');
     expect(set.mock.calls[0][0]).toMatchObject({ mode: 'A' });
     expect(set.mock.calls[1][0]).toEqual({ verboseLogging: true });
+  });
+
+  it('reports saved-not-applied when the background accepts but nothing applied', async () => {
+    const { callbacks } = installChromeMock({ ok: true, applied: false });
+
+    const result = applySettings({ mode: 'B' });
+    await vi.waitFor(() => expect(callbacks).toHaveLength(1));
+    callbacks[0]();
+
+    await expect(result).resolves.toBe('saved-not-applied');
   });
 
   it('reports saved-not-applied when the background refuses the update', async () => {
@@ -113,71 +121,5 @@ describe('settings application', () => {
     expect(set.mock.calls[0][0]).toEqual(DEFAULT_SETTINGS);
     expect('output' in (set.mock.calls[0][0] as Record<string, unknown>)).toBe(false);
     expect(set.mock.calls[1][0]).toEqual({ verboseLogging: false });
-  });
-});
-
-describe('website profile toggle', () => {
-  const profileKey = 'aniwebscaleSiteProfileV1:https://anime.example';
-
-  function installProfileChromeMock(notifyResponse: () => Promise<unknown>) {
-    const storage: Record<string, unknown> = {};
-    const writer = createSiteProfileWriter();
-    const sendMessage = vi.fn(async (request: unknown) => {
-      const parsed = parseRuntimeRequest(request);
-      if (parsed.kind === 'message' && parsed.message.type === 'SITE_PROFILE_CHANGE') {
-        return writer(parsed.message.change);
-      }
-      return notifyResponse();
-    });
-    vi.stubGlobal('chrome', {
-      runtime: { lastError: null, sendMessage },
-      storage: { local: {
-        get: async (keys: string[] | string | null) => keys === null
-          ? { ...storage }
-          : Object.fromEntries((typeof keys === 'string' ? [keys] : keys).map(key => [key, storage[key]])),
-        set: async (values: Record<string, unknown>) => { Object.assign(storage, values); },
-        remove: async (keys: string | string[]) => {
-          for (const key of typeof keys === 'string' ? [keys] : keys) delete storage[key];
-        },
-      } },
-    });
-    return { storage, sendMessage };
-  }
-
-  it('enabling persists the submitted image settings as the profile and notifies', async () => {
-    const { storage, sendMessage } = installProfileChromeMock(async () => ({ ok: true }));
-    const result = await applySiteProfileToggle('https://anime.example/watch/1', true, { mode: 'C', statsEnabled: true });
-    expect(result).toBe('applied');
-    expect(storage[profileKey]).toMatchObject({ mode: 'C' });
-    expect('statsEnabled' in (storage[profileKey] as Record<string, unknown>)).toBe(false);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[0][0]).toMatchObject({ type: 'SITE_PROFILE_CHANGE' });
-    expect(sendMessage.mock.calls[1][0]).toMatchObject({ type: 'SETTINGS_UPDATED' });
-  });
-
-  it('disabling removes the profile and notifies', async () => {
-    const { storage, sendMessage } = installProfileChromeMock(async () => ({ ok: true }));
-    await applySiteProfileToggle('https://anime.example', true, { mode: 'C' });
-    const result = await applySiteProfileToggle('https://anime.example', false, {});
-    expect(result).toBe('applied');
-    expect(storage[profileKey]).toBeUndefined();
-    expect(sendMessage).toHaveBeenCalledTimes(4);
-  });
-
-  it('reports saved-not-applied when the background refuses the notify', async () => {
-    installProfileChromeMock(async () => ({ ok: false }));
-    await expect(applySiteProfileToggle('https://anime.example', true, { mode: 'B' }))
-      .resolves.toBe('saved-not-applied');
-  });
-
-  it('reports failed when the profile write itself is refused', async () => {
-    const sendMessage = vi.fn(async () => ({ ok: false }));
-    vi.stubGlobal('chrome', {
-      runtime: { lastError: null, sendMessage },
-      storage: { local: { get: vi.fn(), set: vi.fn(), remove: vi.fn() } },
-    });
-    await expect(applySiteProfileToggle('https://anime.example', true, { mode: 'B' }))
-      .resolves.toBe('failed');
-    expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 });

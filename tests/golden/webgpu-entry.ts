@@ -1,4 +1,7 @@
-import * as Anime4K from 'anime4k-webgpu';
+import { ClampHighlights } from 'anime4k-webgpu/common';
+import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
+import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
+import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
@@ -89,7 +92,18 @@ async function runGolden(
     { width: SOURCE_WIDTH, height: SOURCE_HEIGHT },
     { width: targetWidth, height: targetHeight },
   ).effects;
-  const module = Anime4K as Record<string, unknown>;
+  const module = {
+    ClampHighlights,
+    CNNM,
+    CNNSoftM,
+    CNNx2M,
+    CNNVL,
+    CNNSoftVL,
+    CNNx2VL,
+    DenoiseCNNx2VL,
+    CNNUL,
+    CNNx2UL,
+  } as Record<string, unknown>;
   const local: Record<string, PipelineConstructor> = {
     CNNSoftUL: createGeneratedPipelineClass('CNNSoftUL', GENERATED_KERNELS.CNNSoftUL),
     DenoiseCNNx2M: createGeneratedPipelineClass('DenoiseCNNx2M', GENERATED_KERNELS.DenoiseCNNx2M),

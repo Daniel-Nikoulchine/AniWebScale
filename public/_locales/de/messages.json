@@ -422,62 +422,11 @@
   "nativeConsentPrompt": {
     "message": "AniWebScale erlauben, diesen Browser-Tab mit dem lokalen Windows-Renderer für {origin} aufzuzeichnen?\n\nDRM-Wiedergabe erfordert, dass die Hardwarebeschleunigung des Browsers deaktiviert und der Browser neu gestartet wird. Andernfalls kann geschütztes Video schwarz erscheinen. Der Renderer empfängt nur zusammengesetzte Pixel und umgeht DRM nicht."
   },
-  "quickProfile": {
-    "message": "Profil"
-  },
-  "profileStandard": {
-    "message": "Standard"
-  },
-  "profileSoft": {
-    "message": "Weiche Konturen"
-  },
-  "profileDenoise": {
-    "message": "Entrauschen"
-  },
-  "profileCustom": {
-    "message": "Benutzerdefiniert / erweitert"
-  },
-  "advancedControls": {
-    "message": "Erweitert"
-  },
   "nativeWindowsAvailable": {
     "message": "Windows-Aufnahme verfügbar"
   },
   "nativeVulkanAvailable": {
     "message": "Linux-Vulkan-Inferenz verfügbar"
-  },
-  "rememberSiteProfile": {
-    "message": "Einstellungen für diese Website merken"
-  },
-  "siteProfileGlobal": {
-    "message": "Globale Einstellungen aktiv. Änderungen gelten für alle Websites."
-  },
-  "siteProfileLocal": {
-    "message": "Änderungen gelten nur für {site}."
-  },
-  "siteProfileUnavailable": {
-    "message": "Website-Profile sind auf HTTP(S)-Seiten verfügbar."
-  },
-  "siteProfiles": {
-    "message": "Website-Profile"
-  },
-  "siteProfilesDescription": {
-    "message": "Gespeicherte Bildeinstellungen überschreiben die globalen Vorgaben für die jeweilige Website."
-  },
-  "noSiteProfiles": {
-    "message": "Keine Website-Profile gespeichert."
-  },
-  "clearSiteProfiles": {
-    "message": "Auf allen Websites globale Vorgaben verwenden"
-  },
-  "siteProfileChangeFailed": {
-    "message": "Website-Profile konnten nicht geändert werden. Bitte erneut versuchen."
-  },
-  "siteProfileRemoved": {
-    "message": "Website-Profil entfernt. Es gelten die globalen Vorgaben."
-  },
-  "siteProfileSaved": {
-    "message": "Website-Einstellungen gespeichert."
   },
   "diagnosticsTarget": {
     "message": "Video-Tab für die Diagnose"

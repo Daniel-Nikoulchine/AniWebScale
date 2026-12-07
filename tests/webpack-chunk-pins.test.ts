@@ -24,8 +24,4 @@ describe('runtime asset paths are pinned to webpack CopyPlugin entries', () => {
   it('the model asset directory the Modell-Auswahl resolves is copied', () => {
     expect(config).toContain("{ from: 'models', to: 'models'");
   });
-
-  it('the browser setup wasmPaths root matches the copied ort runtime', () => {
-    expect(config).toContain("to: 'ort/");
-  });
 });

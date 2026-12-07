@@ -18,10 +18,6 @@ function parseRealEsrganCap(value: string): RealEsrganCapHeight | null {
   return isRealEsrganCapHeight(parsed) ? parsed : null;
 }
 
-export function defaultForKey(key: string): string | number | boolean | undefined {
-  return defaultForSettingKey(key);
-}
-
 export function collectRenderSettings(controls: RenderControlElements): SettingsUpdate {
   const update: SettingsUpdate = {
     mode: controls.mode.value as EnhancementMode,
@@ -55,7 +51,7 @@ export function syncRenderSettings(
 
   for (const [key, select] of Object.entries(selectBindings)) {
     const change = changes[key];
-    const value = change ? change.newValue ?? defaultForKey(key) : undefined;
+    const value = change ? change.newValue ?? defaultForSettingKey(key) : undefined;
     if ((typeof value === 'string' || typeof value === 'number') && select.value !== String(value)) {
       const next = String(value);
       if (Array.from(select.options).some(option => option.value === next)) {
@@ -66,7 +62,7 @@ export function syncRenderSettings(
   }
   for (const [key, input] of Object.entries(booleanBindings)) {
     const change = changes[key];
-    const value = change ? change.newValue ?? defaultForKey(key) : undefined;
+    const value = change ? change.newValue ?? defaultForSettingKey(key) : undefined;
     if (typeof value === 'boolean' && input.checked !== value) {
       input.checked = value;
       changed = true;
@@ -80,7 +76,6 @@ export interface SettingsControllerOptions {
   additionalControls?: HTMLElement[];
   collectSettings?: () => SettingsUpdate;
   getLocalSettings?: () => Partial<LocalSettings>;
-  getSiteOrigin?: () => string | null;
   onChange?: () => void;
   showStatus: (text: string) => void;
   appliedFor?: (update: SettingsUpdate) => string | undefined;
@@ -115,15 +110,12 @@ export function createSettingsController(options: SettingsControllerOptions): Se
     saveTimer = undefined;
     options.showStatus(messages.saving);
     const collected = options.collectSettings?.() ?? collectRenderSettings(options.controls);
-    const siteOrigin = options.getSiteOrigin?.();
     const submittedKeys = new Set(dirtyKeys);
     dirtyKeys.clear();
-    const update: SettingsUpdate = siteOrigin
-      ? Object.fromEntries(Object.entries(collected).filter(([key]) => submittedKeys.has(key)))
-      : collected;
+    const update: SettingsUpdate = collected;
     const result = await applySettings(
       update,
-      { local: options.getLocalSettings?.(), siteOrigin },
+      { local: options.getLocalSettings?.() },
     ).catch(() => 'failed' as const);
 
     if (result === 'failed') for (const key of submittedKeys) dirtyKeys.add(key);

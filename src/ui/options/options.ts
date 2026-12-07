@@ -3,9 +3,6 @@ import '../form-controls.css';
 import './options.css';
 import { applySettings } from '../../utils/apply-settings';
 import { getSettings, DEFAULT_SETTINGS } from '../../utils/settings';
-import { getSiteSettings, clearSiteProfiles } from '../../utils/site-settings';
-import { isSiteProfileKey } from '../../utils/settings-change';
-import { createSiteProfilesController } from './site-profiles';
 import {
   DEFAULT_THEME,
   DEFAULT_UI_LANGUAGE,
@@ -15,7 +12,7 @@ import {
   readVerboseLogging,
 } from '../../utils/local-settings';
 import { themeManager, type ThemeMode } from '../theme-manager';
-import { syncQuickProfile, renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
+import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { createSettingsController, syncRenderSettings, type SettingsController } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
@@ -85,7 +82,6 @@ async function initOptions(): Promise<void> {
     diagnosticsTab.disabled = true;
   }
   const permissionController = createPermissionController(showStatus);
-  const renderSiteProfiles = createSiteProfilesController(showStatus);
   const { renderWebsitePermissions, renderNativePermissions } = permissionController;
 
   const storedLocal = await chrome.storage.local.get(['theme', 'verboseLogging', 'uiLanguage']);
@@ -150,7 +146,6 @@ async function initOptions(): Promise<void> {
   updateNavActive();
 
   const updateModeUi = () => {
-    syncQuickProfile(controls);
     refreshModeUi({
     mode,
     quality,
@@ -190,7 +185,6 @@ async function initOptions(): Promise<void> {
     updateModeUi();
     void renderWebsitePermissions();
     void renderNativePermissions();
-    void renderSiteProfiles();
   };
 
   theme.addEventListener('change', () => {
@@ -212,7 +206,6 @@ async function initOptions(): Promise<void> {
       themeManager.setTheme(changes.theme.newValue);
       refreshThemeUi();
     }
-    if (Object.keys(changes).some(isSiteProfileKey)) void renderSiteProfiles();
     if ('anime4kNativeConsentByOrigin' in changes) {
       void renderNativePermissions();
     }
@@ -267,13 +260,6 @@ async function initOptions(): Promise<void> {
       showStatus(message('settingsSaveFailed', 'Could not save settings.'));
       return;
     }
-    try {
-      await clearSiteProfiles();
-    } catch {
-      showStatus(message('settingsSaveFailed', 'Could not save settings.'));
-      await refreshFromStorage();
-      return;
-    }
     themeManager.setTheme(DEFAULT_THEME);
     await setUiLanguage(DEFAULT_UI_LANGUAGE).catch(() => undefined);
     await refreshFromStorage();
@@ -302,7 +288,7 @@ async function initOptions(): Promise<void> {
   copyDiagnostics.addEventListener('click', async () => {
     const selectedTab = diagnosticTabs.find(tab => String(tab.id) === diagnosticsTab.value);
     const videos = selectedTab?.id !== undefined ? await collectVideoDiagnostics(selectedTab.id) : [];
-    const currentSettings = await getSiteSettings(selectedTab?.url);
+    const currentSettings = await getSettings();
     const ok = await copyText(buildDiagnosticsText({
       version: version.textContent ?? chrome.runtime.getManifest().version,
       platform: navigator.platform || 'unknown',
@@ -330,7 +316,6 @@ async function initOptions(): Promise<void> {
     renderWebsitePermissions(),
     renderNativePermissions(),
     renderSystemStatus(),
-    renderSiteProfiles(),
   ]);
   const systemStatus = capabilities[2];
   webgpuStatus = systemStatus.webgpu;

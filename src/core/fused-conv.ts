@@ -73,6 +73,81 @@ export class FusedConv2d implements Anime4KPipeline {
   }
 }
 
+export class FusedFinalDepthConv2d implements Anime4KPipeline {
+  readonly outputTexture: GPUTexture;
+  private readonly pipeline: GPUComputePipeline;
+  private readonly bindGroup: GPUBindGroup;
+  private readonly width: number;
+  private readonly height: number;
+
+  constructor(options: {
+    device: GPUDevice;
+    inputTextures: GPUTexture[];
+    shaders: string[];
+    originTexture: GPUTexture;
+    shaderWGSL?: string;
+    name?: string;
+  }) {
+    const fused = options.shaderWGSL ?? fuseConvShaders(options.shaders, { expandDepth: true });
+    if (!fused) throw new Error('FusedFinalDepthConv2d: shaders cannot be fused with depth expansion');
+    const name = options.name ?? 'fused final depth conv2d';
+    const inputTextures = [...options.inputTextures];
+    const width = inputTextures[0].width;
+    const height = inputTextures[0].height;
+    this.width = width;
+    this.height = height;
+    this.outputTexture = options.device.createTexture({
+      label: `${name}_depth_texture`,
+      size: [width * 2, height * 2, 1],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    });
+    const module = options.device.createShaderModule({ label: `${name} module`, code: fused });
+    const sampler = options.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    const entries: GPUBindGroupLayoutEntry[] = [];
+    inputTextures.forEach((_, i) => {
+      entries.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: {} });
+    });
+    entries.push({ binding: inputTextures.length, visibility: GPUShaderStage.COMPUTE, sampler: {} });
+    entries.push({ binding: inputTextures.length + 1, visibility: GPUShaderStage.COMPUTE, texture: {} });
+    entries.push({
+      binding: inputTextures.length + 2,
+      visibility: GPUShaderStage.COMPUTE,
+      storageTexture: { access: 'write-only', format: 'rgba16float' },
+    });
+    const layout = options.device.createBindGroupLayout({ label: `${name} layout`, entries });
+    const bindEntries: GPUBindGroupEntry[] = inputTextures.map((texture, i) => ({
+      binding: i,
+      resource: texture.createView(),
+    }));
+    bindEntries.push({ binding: inputTextures.length, resource: sampler });
+    bindEntries.push({ binding: inputTextures.length + 1, resource: options.originTexture.createView() });
+    bindEntries.push({ binding: inputTextures.length + 2, resource: this.outputTexture.createView() });
+    this.bindGroup = options.device.createBindGroup({ label: `${name} bind group`, layout, entries: bindEntries });
+    this.pipeline = options.device.createComputePipeline({
+      label: `${name} pipeline`,
+      layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      compute: { module, entryPoint: 'computeMain' },
+    });
+  }
+
+  pass(encoder: GPUCommandEncoder): void {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, this.bindGroup);
+    pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(this.height / 8));
+    pass.end();
+  }
+
+  getOutputTexture(): GPUTexture {
+    return this.outputTexture;
+  }
+
+  destroy(): void {
+    this.outputTexture.destroy();
+  }
+}
+
 const FUSED_DEPTH_OVERLAY_WGSL = `
 @group(0) @binding(0) var tex_0: texture_2d<f32>;
 @group(0) @binding(1) var tex_1: texture_2d<f32>;

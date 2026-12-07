@@ -140,11 +140,11 @@ describe('generated network topologies', () => {
     expect(fake.labels).toContain('denoise_m_conv_0: conv2d_texture');
   });
 
-  it('assembles the denoise UL network as fused groups with a three-kernel tail', () => {
+  it('assembles the denoise UL network as fused groups with a folded depth tail', () => {
     const { counts, fake } = build('DenoiseCNNx2UL', kernelSet(7, 3, 3));
 
-    expect(counts).toEqual({ dispatches: 9, renders: 0 });
-    expect(fake.shaderCodes).toHaveLength(9);
+    expect(counts).toEqual({ dispatches: 8, renders: 0 });
+    expect(fake.shaderCodes).toHaveLength(8);
     expect(fake.labels).toContain('denoise_ul_conv_6_0');
   });
 

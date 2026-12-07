@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectRenderSettings,
-  defaultForKey,
   syncRenderSettings,
   type RenderControlElements,
 } from '../src/ui/settings-controller';
+import { defaultForSettingKey } from '../src/utils/settings';
 
 function makeSelect(values: string[]): HTMLSelectElement {
   const select = document.createElement('select');
@@ -31,22 +31,22 @@ function makeControls(): RenderControlElements {
   };
 }
 
-describe('defaultForKey', () => {
+describe('defaultForSettingKey', () => {
   it('returns the schema default for every render key', () => {
-    expect(defaultForKey('mode')).toBe('A');
-    expect(defaultForKey('quality')).toBe('M');
-    expect(defaultForKey('backend')).toBe('auto');
-    expect(defaultForKey('realesrganCapHeight')).toBe(480);
-    expect(defaultForKey('statsEnabled')).toBe(false);
-    expect(defaultForKey('frameGenerationEnabled')).toBe(false);
-    expect(defaultForKey('extensionEnabled')).toBe(true);
-    expect(defaultForKey('autoFullscreenEnabled')).toBe(true);
-    expect(defaultForKey('verboseLogging')).toBe(false);
+    expect(defaultForSettingKey('mode')).toBe('A');
+    expect(defaultForSettingKey('quality')).toBe('M');
+    expect(defaultForSettingKey('backend')).toBe('auto');
+    expect(defaultForSettingKey('realesrganCapHeight')).toBe(480);
+    expect(defaultForSettingKey('statsEnabled')).toBe(false);
+    expect(defaultForSettingKey('frameGenerationEnabled')).toBe(false);
+    expect(defaultForSettingKey('extensionEnabled')).toBe(true);
+    expect(defaultForSettingKey('autoFullscreenEnabled')).toBe(true);
+    expect(defaultForSettingKey('verboseLogging')).toBe(false);
   });
 
   it('returns undefined for keys without a built-in default', () => {
-    expect(defaultForKey('theme')).toBeUndefined();
-    expect(defaultForKey('selectedModeId')).toBeUndefined();
+    expect(defaultForSettingKey('theme')).toBeUndefined();
+    expect(defaultForSettingKey('selectedModeId')).toBeUndefined();
   });
 });
 

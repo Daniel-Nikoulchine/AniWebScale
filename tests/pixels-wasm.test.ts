@@ -5,6 +5,7 @@ vi.hoisted(() => {
 });
 import {
   composeTilesToRgba8,
+  downscaleRgba8Box,
   planUniformTiles,
   defaultSingleTileMaxHeight,
   splitBatchedOutput,
@@ -21,6 +22,9 @@ interface PixelsModule {
   compose_single_exec: (pixelCount: number) => void;
   compose_output_ptr: () => number;
   compose_output_len: () => number;
+  downscale_exec: (srcW: number, srcH: number, dstW: number, dstH: number) => void;
+  downscale_output_ptr: () => number;
+  downscale_output_len: () => number;
 }
 
 let pixels: PixelsModule;
@@ -30,7 +34,7 @@ beforeAll(async () => {
   const bytes = readFileSync('wasm/pixels.wasm');
   const { instance } = await WebAssembly.instantiate(bytes, {});
   pixels = instance.exports as unknown as PixelsModule;
-  for (const name of ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len']) {
+  for (const name of ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len', 'downscale_exec', 'downscale_output_ptr', 'downscale_output_len']) {
     expect(pixels, `wasm export ${name}`).toHaveProperty(name);
   }
 });
@@ -73,6 +77,20 @@ function composeViaJs(
     fakeOut[i] = Math.min(1, batch[i % batch.length] * 2);
   }
   return composeTilesToRgba8(splitBatchedOutput(fakeOut, tiles), outW, outH, feather);
+}
+
+function downscaledViaWasm(w: number, h: number, dw: number, dh: number, seed: number): { rgba: Uint8Array; out: Uint8Array } {
+  const rand = lcg(seed);
+  const rgb = new Float32Array(3 * w * h);
+  for (let i = 0; i < rgb.length; i += 1) rgb[i] = rand();
+  const u8 = () => new Uint8Array(pixels.memory.buffer);
+  const offset = pixels.stage_ptr(0, rgb.byteLength);
+  u8().set(new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.byteLength), offset);
+  pixels.compose_single_exec(w * h);
+  const rgba = u8().slice(pixels.compose_output_ptr(), pixels.compose_output_ptr() + pixels.compose_output_len());
+  pixels.downscale_exec(w, h, dw, dh);
+  const out = u8().slice(pixels.downscale_output_ptr(), pixels.downscale_output_ptr() + pixels.downscale_output_len());
+  return { rgba, out };
 }
 
 function tileDescs(tiles: Array<{ x: number; y: number }>): Array<[number, number]> {
@@ -170,6 +188,20 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
     const outB = composeViaWasm(fakeB, tileDescs(tilesB), tilesB[0]!.width * 4, tilesB[0]!.height * 4, 256, 2400, 48);
     expect(outB.length).toBe(256 * 2400 * 4);
     expect(outB.every(value => value === 255)).toBe(true);
+  });
+
+  it('downscale_exec is byte-identical to the JS box downscale on pow2 ratios', () => {
+    for (const [w, h, dw, dh, seed] of [[64, 48, 32, 24, 1], [64, 48, 16, 12, 2], [256, 256, 64, 64, 8]] as const) {
+      const { rgba, out } = downscaledViaWasm(w, h, dw, dh, seed);
+      expect(out).toEqual(downscaleRgba8Box(rgba, w, h, dw, dh));
+    }
+  });
+
+  it('downscale_exec is byte-identical to the JS box downscale on general ratios', () => {
+    for (const [w, h, dw, dh, seed] of [[63, 47, 29, 19, 3], [128, 96, 100, 75, 4], [320, 240, 213, 157, 6], [17, 13, 5, 4, 7]] as const) {
+      const { rgba, out } = downscaledViaWasm(w, h, dw, dh, seed);
+      expect(out).toEqual(downscaleRgba8Box(rgba, w, h, dw, dh));
+    }
   });
 
 });

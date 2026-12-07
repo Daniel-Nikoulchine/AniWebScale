@@ -6,20 +6,55 @@ export interface RealEsrganFrameJob<TCapture, TResult> {
   infer: (capture: TCapture) => Promise<TResult>;
 }
 
+export interface RealEsrganFrameJobGate {
+  claimPresentation(frame: number): boolean;
+  shouldStaleSkip(frame: number, threshold: number): boolean;
+  notePresentedDropped(): void;
+  noteStaleSkipped(): void;
+}
+
 export class RealEsrganFrameJobRunner<TCapture, TResult> {
   private presentedFrame = -1;
+  private presentedDroppedCount = 0;
+  private staleSkippedCount = 0;
 
   constructor(private readonly scheduler: RealEsrganFrameScheduler) {}
 
   public submit(job: RealEsrganFrameJob<TCapture, TResult>, depth = 1): boolean {
-    const slots = Math.max(1, Math.floor(depth));
-    if (!this.scheduler.shouldProcess(job.frame, slots)) {
-      this.scheduler.noteSkipped(job.frame);
+    if (!this.tryAdmit(job.frame, depth)) return false;
+    void this.execute(job);
+    return true;
+  }
+
+  public submitStagingFrame(
+    frame: number,
+    claim: TCapture,
+    releaseClaim: (claim: TCapture) => void,
+    depth: number,
+    drain: (claim: TCapture, frame: number) => Promise<void>,
+  ): boolean {
+    if (!this.tryAdmit(frame, depth)) {
+      releaseClaim(claim);
       return false;
     }
+    void (async () => {
+      try {
+        await drain(claim, frame);
+      } finally {
+        this.scheduler.markCompleted(frame);
+        releaseClaim(claim);
+      }
+    })().catch(() => undefined);
+    return true;
+  }
 
-    this.scheduler.markStarted(job.frame);
-    void this.execute(job);
+  private tryAdmit(frame: number, depth: number): boolean {
+    const slots = Math.max(1, Math.floor(depth));
+    if (!this.scheduler.shouldProcess(frame, slots)) {
+      this.scheduler.noteSkipped(frame);
+      return false;
+    }
+    this.scheduler.markStarted(frame);
     return true;
   }
 
@@ -31,6 +66,22 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
 
   public noteSkipped(frame: number): void {
     this.scheduler.noteSkipped(frame);
+  }
+
+  public notePresentedDropped(): void {
+    this.presentedDroppedCount += 1;
+  }
+
+  public noteStaleSkipped(): void {
+    this.staleSkippedCount += 1;
+  }
+
+  public get presentedDropped(): number {
+    return this.presentedDroppedCount;
+  }
+
+  public get staleSkippedFrames(): number {
+    return this.staleSkippedCount;
   }
 
   public newestInFlightFrame(): number {
@@ -47,6 +98,8 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
 
   public reset(): void {
     this.presentedFrame = -1;
+    this.presentedDroppedCount = 0;
+    this.staleSkippedCount = 0;
     this.scheduler.reset();
   }
 

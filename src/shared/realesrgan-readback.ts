@@ -35,11 +35,6 @@ export function planUpload(width: number, height: number): ReadbackPlan {
   return { bytesPerRow, byteLength: bytesPerRow * height };
 }
 
-export function decodeFloat16(bits: number): number {
-  const table = ensureF16Tables().f32;
-  return table[bits & 0xffff]!;
-}
-
 function decodeFloat16Scalar(bits: number): number {
   const sign = (bits & 0x8000) ? -1 : 1;
   const exponent = (bits & 0x7c00) >> 10;
@@ -210,25 +205,32 @@ export function unpackReadbackToPlanarRgb(
   if (data.length !== 3 * pixels) {
     throw new Error(`unpackReadbackToPlanarRgb: out buffer must hold ${3 * pixels} floats, got ${data.length}.`);
   }
-  const r = data.subarray(0, pixels);
-  const g = data.subarray(pixels, 2 * pixels);
-  const b = data.subarray(2 * pixels, 3 * pixels);
 
   if (format === 'rgba8unorm') {
     const byteToF32 = ensureByteToF32();
     const words = packedRgbaView(padded);
     if (words) {
       const strideWords = bytesPerRow / 4;
-      for (let row = 0; row < height; row += 1) {
-        const srcRow = row * strideWords;
-        const dstBase = row * width;
-        for (let col = 0; col < width; col += 1) {
-          const word = words[srcRow + col]!;
-          const p = dstBase + col;
-          r[p] = byteToF32[word & 0xff]!;
-          g[p] = byteToF32[(word >>> 8) & 0xff]!;
-          b[p] = byteToF32[(word >>> 16) & 0xff]!;
+      if (strideWords === width) {
+        for (let p = 0; p < pixels; p += 1) {
+          const word = words[p]!;
+          data[p] = byteToF32[word & 0xff]!;
+          data[pixels + p] = byteToF32[(word >>> 8) & 0xff]!;
+          data[2 * pixels + p] = byteToF32[(word >>> 16) & 0xff]!;
         }
+        return { data, channels: 3 };
+      }
+      const padWords = strideWords - width;
+      let s = 0;
+      let p = 0;
+      for (let row = 0; row < height; row += 1) {
+        for (let col = 0; col < width; col += 1, s += 1, p += 1) {
+          const word = words[s]!;
+          data[p] = byteToF32[word & 0xff]!;
+          data[pixels + p] = byteToF32[(word >>> 8) & 0xff]!;
+          data[2 * pixels + p] = byteToF32[(word >>> 16) & 0xff]!;
+        }
+        s += padWords;
       }
       return { data, channels: 3 };
     }
@@ -238,9 +240,9 @@ export function unpackReadbackToPlanarRgb(
       for (let col = 0; col < width; col += 1) {
         const o = srcBase + col * 4;
         const p = dstBase + col;
-        r[p] = byteToF32[padded[o]!]!;
-        g[p] = byteToF32[padded[o + 1]!]!;
-        b[p] = byteToF32[padded[o + 2]!]!;
+        data[p] = byteToF32[padded[o]!]!;
+        data[pixels + p] = byteToF32[padded[o + 1]!]!;
+        data[2 * pixels + p] = byteToF32[padded[o + 2]!]!;
       }
     }
     return { data, channels: 3 };
@@ -257,9 +259,9 @@ export function unpackReadbackToPlanarRgb(
         const w0 = u32f[srcRow + col * 2]!;
         const w1 = u32f[srcRow + col * 2 + 1]!;
         const p = dstBase + col;
-        r[p] = qlut[w0 & 0xffff]!;
-        g[p] = qlut[(w0 >>> 16) & 0xffff]!;
-        b[p] = qlut[w1 & 0xffff]!;
+        data[p] = qlut[w0 & 0xffff]!;
+        data[pixels + p] = qlut[(w0 >>> 16) & 0xffff]!;
+        data[2 * pixels + p] = qlut[w1 & 0xffff]!;
       }
     }
     return { data, channels: 3 };
@@ -273,9 +275,9 @@ export function unpackReadbackToPlanarRgb(
       for (let col = 0; col < width; col += 1) {
         const srcU = srcRow + col * 4;
         const p = dstBase + col;
-        r[p] = qlut[u16[srcU]!]!;
-        g[p] = qlut[u16[srcU + 1]!]!;
-        b[p] = qlut[u16[srcU + 2]!]!;
+        data[p] = qlut[u16[srcU]!]!;
+        data[pixels + p] = qlut[u16[srcU + 1]!]!;
+        data[2 * pixels + p] = qlut[u16[srcU + 2]!]!;
       }
     }
     return { data, channels: 3 };
@@ -288,9 +290,9 @@ export function unpackReadbackToPlanarRgb(
     for (let col = 0; col < width; col += 1) {
       const o = srcBase + col * 8;
       const p = dstBase + col;
-      r[p] = qlut[view.getUint16(o, true)]!;
-      g[p] = qlut[view.getUint16(o + 2, true)]!;
-      b[p] = qlut[view.getUint16(o + 4, true)]!;
+      data[p] = qlut[view.getUint16(o, true)]!;
+      data[pixels + p] = qlut[view.getUint16(o + 2, true)]!;
+      data[2 * pixels + p] = qlut[view.getUint16(o + 4, true)]!;
     }
   }
   return { data, channels: 3 };

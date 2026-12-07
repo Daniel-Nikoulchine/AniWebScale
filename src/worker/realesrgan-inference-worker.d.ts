@@ -34,6 +34,7 @@ export declare function stackTilesToBatch(
   sourceWidth: number,
   sourceHeight: number,
   tiles: Array<{ x: number; y: number; width: number; height: number }>,
+  outBuffer?: Float32Array,
 ): Float32Array;
 
 export declare function extractTilePlanar(
@@ -44,6 +45,7 @@ export declare function extractTilePlanar(
   y: number,
   tileWidth: number,
   tileHeight: number,
+  outBuffer?: Float32Array,
 ): Float32Array;
 
 export declare function splitBatchedOutput(

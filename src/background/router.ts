@@ -1,43 +1,36 @@
-import { type NativeConfiguration } from '../native/protocol';
 import { parseRuntimeRequest } from '../shared/runtime-messages';
 import type { NativeFallbackRequest } from '../shared/native-fallback-request';
 import type { FrameAccessReply } from './iframe-site-access';
 import type { RealEsrganHttpEndpoint } from './realesrgan-http-info';
-import { parseHttpOrigin } from '../shared/native-session-messages';
-import type { SiteProfileChange } from '../shared/site-profile';
 import type {
-  NativeSessionControlMessage,
-  NativeSessionIdentity,
-} from '../shared/native-session-messages';
+  NativePlaybackStateRequest,
+  NativeStopRequest,
+  NativeUpdateConfigurationRequest,
+} from '../shared/runtime-messages';
 
 export interface BackgroundEnhancementOperations {
   claim(videoId: string, sender: chrome.runtime.MessageSender): Promise<unknown>;
   release(videoId: string, sender: chrome.runtime.MessageSender): Promise<void>;
   loadActive(): Promise<{ tabId?: number } | null>;
-  clearActive(): Promise<void>;
 }
 
 export interface BackgroundNativeOperations {
   startFallback(request: NativeFallbackRequest, sender: chrome.runtime.MessageSender): Promise<unknown>;
-  activeSession(): NativeSessionIdentity | null;
-  hasActiveSession(): boolean;
-  isControlAuthorized(message: NativeSessionControlMessage, sender: chrome.runtime.MessageSender): boolean;
-  isPlaybackStateAuthorized(message: NativeSessionControlMessage, sender: chrome.runtime.MessageSender): boolean;
-  isSenderAuthorized(sender: chrome.runtime.MessageSender): boolean;
-  updateConfiguration(configuration: NativeConfiguration): Promise<void>;
-  stopSession(reason: string, notify: boolean, restoreTab?: boolean, sessionId?: string): Promise<void>;
-  sendPlaybackState(sessionId: string, playbackActive: boolean, mediaTime: number): Promise<void>;
-  readConfiguration(): Promise<NativeConfiguration | null>;
+  stopFromControlMessage(message: NativeStopRequest, sender: chrome.runtime.MessageSender): Promise<unknown>;
+  updateConfigurationFromControlMessage(message: NativeUpdateConfigurationRequest, sender: chrome.runtime.MessageSender): Promise<void>;
+  playbackStateFromControlMessage(message: NativePlaybackStateRequest, sender: chrome.runtime.MessageSender): Promise<unknown>;
+  refreshStoredConfiguration(): Promise<boolean>;
+  disableForSettings(): Promise<void>;
 }
 
 export interface BackgroundPlatformOperations {
   serialized<T>(task: () => Promise<T>): Promise<T>;
   isExtensionEnabled(): Promise<boolean>;
+  broadcastSettingsUpdated(): Promise<boolean>;
   updateSiteAccess(): Promise<void>;
   requestFrameSiteAccess(origin: string, sender: chrome.runtime.MessageSender): Promise<FrameAccessReply>;
   resetConsent(origin?: string): Promise<void>;
   realEsrganHttpInfo(): Promise<RealEsrganHttpEndpoint>;
-  changeSiteProfile(change: SiteProfileChange, sender: chrome.runtime.MessageSender): Promise<unknown>;
 }
 
 export interface BackgroundRouterDependencies {
@@ -61,10 +54,6 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
     const message = parsed.message;
 
     switch (message.type) {
-      case 'SITE_PROFILE_CHANGE':
-        return deps.platform.changeSiteProfile(message.change, sender);
-      case 'SETTINGS_CONTEXT':
-        return { origin: parseHttpOrigin(sender.tab?.url) };
       case 'ENHANCEMENT_CLAIM':
         return deps.enhancement.claim(message.videoId, sender);
 
@@ -85,12 +74,7 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
           return { ok: false, message: 'AniWebScale is disabled.' };
         }
         try {
-          await deps.platform.serialized(async () => {
-            if (!deps.native.hasActiveSession() || !deps.native.isControlAuthorized(message, sender)) {
-              throw new Error('The native configuration update did not come from the active video.');
-            }
-            await deps.native.updateConfiguration(message.configuration);
-          });
+          await deps.native.updateConfigurationFromControlMessage(message, sender);
           return { ok: true };
         } catch (error) {
           return { ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -98,24 +82,10 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
       }
 
       case 'NATIVE_STOP':
-        return deps.platform.serialized(async () => {
-          if (!deps.native.hasActiveSession()) return { ok: true };
-          if (!deps.native.isControlAuthorized(message, sender)) {
-            return { ok: false, message: 'The native stop request did not belong to the active session.' };
-          }
-          await deps.native.stopSession('Stopped by the user.', true);
-          return { ok: true };
-        });
+        return deps.native.stopFromControlMessage(message, sender);
 
       case 'NATIVE_PLAYBACK_STATE':
-        return deps.platform.serialized(async () => {
-          const session = deps.native.activeSession();
-          if (!session || !deps.native.isPlaybackStateAuthorized(message, sender)) {
-            return { ok: false, message: 'Invalid native playback state.' };
-          }
-          await deps.native.sendPlaybackState(session.sessionId, message.playbackActive, message.mediaTime);
-          return { ok: true };
-        });
+        return deps.native.playbackStateFromControlMessage(message, sender);
 
       case 'NATIVE_RESET_CONSENT':
         await deps.platform.resetConsent(message.origin);
@@ -123,20 +93,16 @@ export function createBackgroundRouter(deps: BackgroundRouterDependencies): Back
 
       case 'SETTINGS_UPDATED': {
         const extensionEnabled = await deps.platform.isExtensionEnabled();
-        const current = await deps.enhancement.loadActive();
         if (!extensionEnabled) {
-          await deps.platform.serialized(() => deps.native.stopSession('AniWebScale was disabled.', true));
-          await deps.enhancement.clearActive();
-          return { ok: true };
+          await deps.native.disableForSettings();
+          return { ok: true, applied: true };
         }
-        if (current && deps.native.hasActiveSession()) {
-          await deps.platform.serialized(async () => {
-            if (!deps.native.hasActiveSession()) return;
-            const configuration = await deps.native.readConfiguration();
-            if (configuration) await deps.native.updateConfiguration(configuration);
-          });
-        }
-        return { ok: true };
+        const current = await deps.enhancement.loadActive();
+        const nativeUpdated = current
+          ? await deps.native.refreshStoredConfiguration().catch(() => false)
+          : false;
+        const tabApplied = await deps.platform.broadcastSettingsUpdated().catch(() => false);
+        return { ok: true, applied: nativeUpdated || tabApplied };
       }
 
       case 'SITE_ACCESS_SYNC':

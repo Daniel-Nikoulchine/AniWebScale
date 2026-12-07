@@ -1,15 +1,13 @@
-import { ANIME4K_APPLIED_ATTR } from '../constants';
 import type { Anime4KWebExtSettings } from '../types';
-import { getPageSettings as getSettings } from '../utils/site-settings';
+import { getSettings } from '../utils/settings';
 import {
+  adoptStashedEnhancer,
   associateEnhancer,
-  clearEnhancerStash,
-  dissociateEnhancer,
-  findAndUnstashEnhancer,
+  destroyAllManagedEnhancers,
   getAllManagedVideos,
   getEnhancer,
   hasEnhancer,
-  stashEnhancer,
+  retireVideoEnhancer,
 } from './video-population';
 import { VideoEnhancer } from './video-enhancer';
 import { walkElementTree, walkTree } from './dom-tree-walker';
@@ -46,38 +44,10 @@ class VideoDiscovery {
     this.handlePageUnload();
   };
 
-  private cleanupVideoEnhancer(video: HTMLVideoElement, allowStash = true): void {
-    const enhancer = getEnhancer(video);
-    if (!enhancer) return;
-
-    const stashed = allowStash
-      && video.hasAttribute(ANIME4K_APPLIED_ATTR)
-      && stashEnhancer(enhancer);
-    try {
-      if (!stashed) enhancer.destroy();
-    } finally {
-      dissociateEnhancer(video);
-    }
-  }
-
   private processVideoElement(video: HTMLVideoElement, source: string): void {
     if (hasEnhancer(video) || !video.isConnected) return;
 
-    const stashedEnhancer = findAndUnstashEnhancer(video);
-    if (stashedEnhancer) {
-      associateEnhancer(video, stashedEnhancer);
-      void stashedEnhancer.reattach(video).then(() => {
-        if (!video.isConnected) {
-          dissociateEnhancer(video);
-          stashedEnhancer.destroy();
-        }
-      }).catch(error => {
-        console.error('[Anime4K] Failed to reattach a replaced video element.', error);
-        dissociateEnhancer(video);
-        stashedEnhancer.destroy();
-      });
-      return;
-    }
+    if (adoptStashedEnhancer(video)) return;
 
     try {
       associateEnhancer(video, VideoEnhancer.create(video));
@@ -111,7 +81,7 @@ class VideoDiscovery {
 
   private cleanupElementTree(element: Element, allowStash: boolean): void {
     walkElementTree(element, current => {
-      if (isVideoElement(current)) this.cleanupVideoEnhancer(current, allowStash);
+      if (isVideoElement(current)) retireVideoEnhancer(current, allowStash);
       if (current.shadowRoot) this.removeRootObservation(current.shadowRoot);
     });
   }
@@ -156,15 +126,6 @@ class VideoDiscovery {
     return observer;
   }
 
-  private destroyAllEnhancers(): void {
-    for (const video of getAllManagedVideos()) {
-      const enhancer = getEnhancer(video);
-      enhancer?.destroy();
-      dissociateEnhancer(video);
-    }
-    clearEnhancerStash();
-  }
-
   private handlePageUnload(): void {
     this.initializationRevision += 1;
     this.initializationPromise = null;
@@ -175,7 +136,7 @@ class VideoDiscovery {
     this.hosterObserver?.disconnect();
     this.hosterObserver = undefined;
     for (const root of Array.from(this.observedRoots.keys())) this.removeRootObservation(root);
-    this.destroyAllEnhancers();
+    destroyAllManagedEnhancers();
     this.initialized = false;
   }
 

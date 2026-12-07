@@ -13,8 +13,14 @@ import {
   nativeSessionEventMessage,
   nativeSetTitleNonceMessage,
 } from '../shared/runtime-messages';
+import type {
+  NativePlaybackStateRequest,
+  NativeStopRequest,
+  NativeUpdateConfigurationRequest,
+} from '../shared/runtime-messages';
 import {
   type NativeConfiguration,
+  isNativeConfiguration,
   type NativeEvent,
   type NativeRequest,
   type NativeStatusEvent,
@@ -52,18 +58,24 @@ import {
   type NativeEventHandler,
   type NativeSessionTransport,
 } from './native-session-transport';
-import {
-  readMeasurementReply,
-  readPrepareReply,
-  readTitleNonceReply,
-} from './native-session-replies';
 import type {
   NativeSessionRecord,
   NativeStatusSnapshot,
+  PopupMeasurement,
   PreparedVideo,
 } from '../background-types';
+import { getSettings } from '../utils/settings';
 
 type SessionScopedNativeEvent = NativeEvent & { sessionId: string };
+
+interface TitleNonceReply {
+  ok?: boolean;
+  originalTitle?: string;
+}
+
+function asObjectReply<T>(value: unknown): T | null {
+  return value !== null && typeof value === 'object' ? (value as T) : null;
+}
 
 export interface NativeFallbackStartResult {
   ok: boolean;
@@ -330,7 +342,7 @@ export class NativeSession {
     session: NativeSessionRecord,
   ): Promise<ReturnType<typeof calculateVideoCaptureRegion> | undefined> {
     await new Promise<void>(resolve => setTimeout(resolve, 250));
-    const captureMeasurement = readMeasurementReply(await this.deps.sendToFrame(
+    const captureMeasurement = asObjectReply<PopupMeasurement>(await this.deps.sendToFrame(
       session.tabId, session.frameId,
       nativeMeasureFullscreenMessage({ sessionId: session.sessionId, videoId: session.videoId })).catch(() => null));
     if (!captureMeasurement?.ok || !captureMeasurement.videoRect) {
@@ -521,14 +533,14 @@ export class NativeSession {
   }
 
   private async prepareDirectFullscreen(session: NativeSessionRecord): Promise<PreparedVideo> {
-    const prepared = readPrepareReply(await this.deps.sendToFrame(session.tabId, session.frameId,
+    const prepared = asObjectReply<PreparedVideo>(await this.deps.sendToFrame(session.tabId, session.frameId,
       nativePrepareFullscreenMessage({ sessionId: session.sessionId, nonce: session.nonce, videoId: session.videoId })));
     if (!prepared?.ok) throw new Error(prepared?.message ?? 'The selected video is not in player fullscreen.');
     if (session.frameId === 0) {
       session.originalTitle = prepared.originalTitle;
       return prepared;
     }
-    const title = readTitleNonceReply(await this.deps.sendToFrame(session.tabId, 0,
+    const title = asObjectReply<TitleNonceReply>(await this.deps.sendToFrame(session.tabId, 0,
       nativeSetTitleNonceMessage({ sessionId: session.sessionId, nonce: session.nonce, captureKind: 'direct-fullscreen' })));
     if (!title?.ok) throw new Error('The fullscreen browser window could not be marked for capture.');
     session.originalTitle = title.originalTitle;
@@ -751,6 +763,107 @@ export class NativeSession {
       sessionId,
       playbackActive,
       mediaTime,
+    });
+  }
+
+  async stopFromControlMessage(
+    message: NativeStopRequest,
+    sender: chrome.runtime.MessageSender,
+  ): Promise<{ ok: boolean; message?: string }> {
+    return this.runSerialized(async () => {
+      if (!this.hasActiveSession()) return { ok: true };
+      if (!this.isControlAuthorized(message, sender)) {
+        return { ok: false, message: 'The native stop request did not belong to the active session.' };
+      }
+      await this.stopNativeSession('Stopped by the user.', true);
+      return { ok: true };
+    });
+  }
+
+  async updateConfigurationFromControlMessage(
+    message: NativeUpdateConfigurationRequest,
+    sender: chrome.runtime.MessageSender,
+  ): Promise<void> {
+    await this.runSerialized(async () => {
+      if (!this.hasActiveSession() || !this.isControlAuthorized(message, sender)) {
+        throw new Error('The native configuration update did not come from the active video.');
+      }
+      await this.updateNativeConfiguration(message.configuration);
+    });
+  }
+
+  async playbackStateFromControlMessage(
+    message: NativePlaybackStateRequest,
+    sender: chrome.runtime.MessageSender,
+  ): Promise<{ ok: boolean; message?: string }> {
+    return this.runSerialized(async () => {
+      const session = this.store.activeSession;
+      if (!session || !this.isPlaybackStateAuthorized(message, sender)) {
+        return { ok: false, message: 'Invalid native playback state.' };
+      }
+      await this.sendPlaybackState(session.sessionId, message.playbackActive, message.mediaTime);
+      return { ok: true };
+    });
+  }
+
+  async refreshStoredConfiguration(): Promise<boolean> {
+    return this.runSerialized(async () => {
+      if (!this.hasActiveSession()) return false;
+      const configuration = await this.readStoredConfiguration();
+      if (!configuration) return false;
+      await this.updateNativeConfiguration(configuration);
+      return true;
+    });
+  }
+
+  private async readStoredConfiguration(): Promise<NativeConfiguration | null> {
+    const settings = await getSettings();
+    const configuration = {
+      mode: settings.mode,
+      quality: settings.quality,
+      frameGenerationEnabled: settings.frameGenerationEnabled,
+    };
+    return isNativeConfiguration(configuration) ? configuration : null;
+  }
+
+  async disableForSettings(): Promise<void> {
+    await this.runSerialized(async () => {
+      await this.stopNativeSession('AniWebScale was disabled.', true);
+      await this.store.persistActiveEnhancement(null);
+    });
+  }
+
+  async handleTabNavigated(tabId: number): Promise<void> {
+    await this.runSerialized(async () => {
+      const current = await this.store.loadActiveEnhancement();
+      if (current?.tabId === tabId) await this.store.persistActiveEnhancement(null);
+      const session = this.store.activeSession;
+      if (session?.tabId === tabId) {
+        await this.stopNativeSession('The source tab navigated.', true, true, session.sessionId);
+      }
+    });
+  }
+
+  async handleTabRemoved(tabId: number): Promise<void> {
+    await this.runSerialized(async () => {
+      const current = await this.store.loadActiveEnhancement();
+      if (current?.tabId === tabId) await this.store.persistActiveEnhancement(null);
+      const session = this.store.activeSession;
+      if (session?.tabId === tabId) {
+        await this.stopNativeSession('The source tab was closed.', true, false, session.sessionId);
+      }
+    });
+  }
+
+  async handleWindowRemoved(windowId: number): Promise<void> {
+    await this.runSerialized(async () => {
+      const session = this.store.activeSession;
+      const captureWindowId = session?.captureKind === 'direct-fullscreen'
+        ? session.sourceWindowId
+        : session?.popupWindowId;
+      if (session && captureWindowId === windowId && session.phase !== 'stopping') {
+        await this.stopNativeSession('The capture browser window was closed.', true, true, session.sessionId);
+      }
     });
   }
 }

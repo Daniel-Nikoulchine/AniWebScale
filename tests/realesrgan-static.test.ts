@@ -23,14 +23,28 @@ import {
 const MODEL_DIR = 'models/realesrgan';
 const BASE_PATH = join(MODEL_DIR, 'RealESR-AnimeVideo-v3_x4.onnx');
 
-function loadBase() {
-  return parseProto(readFileSync(BASE_PATH));
+type ProtoNode = ReturnType<typeof parseProto>[number];
+
+function cloneProtoTree(nodes: ProtoNode[]): ProtoNode[] {
+  return nodes.map(node => ({
+    ...node,
+    ...(node.children ? { children: cloneProtoTree(node.children) } : {}),
+    ...(node.bytes ? { bytes: Buffer.from(node.bytes) } : {}),
+    ...(node.fixed ? { fixed: Buffer.from(node.fixed) } : {}),
+  }));
+}
+
+let cachedBaseTree: ProtoNode[] | null = null;
+
+function loadBase(): ProtoNode[] {
+  cachedBaseTree ??= parseProto(readFileSync(BASE_PATH));
+  return cloneProtoTree(cachedBaseTree);
 }
 
 describe('protobuf codec', () => {
   it('round-trips the base model byte-identically', () => {
     const bytes = readFileSync(BASE_PATH);
-    expect(serializeProto(parseProto(bytes)).equals(bytes)).toBe(true);
+    expect(serializeProto(loadBase()).equals(bytes)).toBe(true);
   });
 
   it('reads symbolic base shapes, rejects them as concrete', () => {
@@ -112,7 +126,7 @@ describe('Hebel 2.3 graph census gate', () => {
     const dir = mkdtempSync(join(tmpdir(), 'srvgg-proof-'));
     copyFileSync(BASE_PATH, join(dir, 'RealESR-AnimeVideo-v3_x4.onnx'));
     const { file } = buildVariantTo(405, 720, dir, true);
-    const baseTree = parseProto(readFileSync(join(dir, 'RealESR-AnimeVideo-v3_x4.onnx')));
+    const baseTree = loadBase();
     const derivedTree = parseProto(readFileSync(join(dir, file)));
     expect(() => assertDimOnlyDiff(baseTree, derivedTree, 405, 720)).not.toThrow();
     expect(extractIoShapes(derivedTree)).toEqual({ input: [1, 3, 405, 720], output: [1, 3, 1620, 2880] });

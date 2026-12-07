@@ -267,6 +267,26 @@ describe('conv shader fusion', () => {
     expect(fuseConvShaders([first])).toBeNull();
   });
 
+  it('expands three kernels into one depth-to-space output', () => {
+    const third = convKernel('out_c', '1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1', '0, 0, 0, 0');
+    const code = fuseConvShaders([first, second, third], { expandDepth: true }) as string;
+
+    expect(code).toContain('@group(0) @binding(3) var depthSampler: sampler;');
+    expect(code).toContain('@group(0) @binding(4) var tex_origin_depth: texture_2d<f32>;');
+    expect(code).toContain('@group(0) @binding(5) var tex_out_depth: texture_storage_2d<rgba16float, write>;');
+    expect(code).not.toContain('var out_0:');
+    expect(code.match(/textureStore\(tex_out_depth,/g)).toHaveLength(4);
+    expect(code).toContain('vec4f(r0.x, r1.x, r2.x, r2.x)');
+    expect(code).toContain('vec4f(r0.y, r1.y, r2.y, r2.y)');
+    expect(code).toContain('vec4f(r0.z, r1.z, r2.z, r2.z)');
+    expect(code).toContain('vec4f(r0.w, r1.w, r2.w, r2.w)');
+    expect(code).toContain('textureSampleLevel(tex_origin_depth, depthSampler,');
+  });
+
+  it('refuses depth expansion for fewer than three kernels', () => {
+    expect(fuseConvShaders([first, second], { expandDepth: true })).toBeNull();
+  });
+
   it('refuses to fuse shaders with different sampled inputs', () => {
     const other = second.replace('var in2: texture_2d<f32>;', 'var extra: texture_2d<f32>;');
     expect(fuseConvShaders([first, other])).toBeNull();

@@ -80,7 +80,7 @@ function safeText(error: unknown): string {
   try {
     const message = (error as { message?: unknown })?.message;
     if (typeof message === 'string' && message) return message.slice(0, 80);
-  } catch { /* fall through */ }
+  } catch { }
   try { return String(error).slice(0, 80); } catch { return 'unreadable'; }
 }
 
@@ -136,7 +136,7 @@ writeFileSync(path.join(tmp, 'manifest.json'), JSON.stringify({
   name: 'soaktest',
   version: '1.0',
   browser_specific_settings: { gecko: { id: 'soaktest@example.com', strict_min_version: '115.0' } },
-  content_scripts: [{ matches: ['http://*/*', 'https://*/*'], js: ['client-bundle.js'] }],
+  content_scripts: [{ matches: ['http://**'], js: ['client-bundle.js'] }],
 }));
 writeFileSync(path.join(tmp, 'client-bundle.js'), readFileSync(path.join(workspace, '.tmp/soaktest/client-bundle.js')));
 

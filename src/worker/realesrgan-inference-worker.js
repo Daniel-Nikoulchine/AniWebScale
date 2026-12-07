@@ -149,10 +149,13 @@ export function packRgbaWord(r, g, b) {
 export const generatedPixelsEnd = 'generated-pixels-end';
 
 export const generatedComposeKernelsBegin = 'generated-compose-kernels-begin';
-export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight) {
+export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight, outBuffer) {
   const sourcePixels = sourceWidth * sourceHeight;
   const tilePixels = tileWidth * tileHeight;
-  const out = new Float32Array(3 * tilePixels);
+  const out = outBuffer ?? new Float32Array(3 * tilePixels);
+  if (out.length !== 3 * tilePixels) {
+    throw new Error(`extractTilePlanar: out buffer must hold ${3 * tilePixels} floats, got ${out.length}.`);
+  }
   for (let c = 0; c < 3; c += 1) {
     const srcPlane = inputRgb.subarray(c * sourcePixels, (c + 1) * sourcePixels);
     const dstPlane = out.subarray(c * tilePixels, (c + 1) * tilePixels);
@@ -164,14 +167,17 @@ export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, til
   return out;
 }
 
-export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles) {
+export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, outBuffer) {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(inputRgb instanceof Float32Array) || inputRgb.length !== 3 * sourceWidth * sourceHeight) {
     throw new Error('Invalid planar input for tile batching.');
   }
   const tile = tiles[0];
   const tilePixels = tile.width * tile.height;
-  const batch = new Float32Array(tiles.length * 3 * tilePixels);
+  const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
+  if (batch.length !== tiles.length * 3 * tilePixels) {
+    throw new Error(`stackTilesToBatch: out buffer must hold ${tiles.length * 3 * tilePixels} floats, got ${batch.length}.`);
+  }
   const sourcePixels = sourceWidth * sourceHeight;
   for (let b = 0; b < tiles.length; b += 1) {
     const t = tiles[b];
@@ -313,17 +319,18 @@ export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight
     const area = fx * fy;
     const half = area / 2;
     for (let dy = 0; dy < dstHeight; dy += 1) {
+      const rowBase = dy * fy * srcWidth;
       for (let dx = 0; dx < dstWidth; dx += 1) {
         let r = 0;
         let g = 0;
         let b = 0;
-        for (let sy = 0; sy < fy; sy += 1) {
-          const srcRow = ((dy * fy + sy) * srcWidth + dx * fx) * 4;
-          for (let sx = 0; sx < fx; sx += 1) {
-            const srcOffset = srcRow + sx * 4;
-            r += rgba[srcOffset];
-            g += rgba[srcOffset + 1];
-            b += rgba[srcOffset + 2];
+        let srcOffset = (rowBase + dx * fx) * 4;
+        for (let sy = 0; sy < fy; sy += 1, srcOffset += srcWidth * 4) {
+          let o = srcOffset;
+          for (let sx = 0; sx < fx; sx += 1, o += 4) {
+            r += rgba[o];
+            g += rgba[o + 1];
+            b += rgba[o + 2];
           }
         }
         const dstOffset = (dy * dstWidth + dx) * 4;
@@ -335,22 +342,32 @@ export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight
     }
     return out;
   }
+  const colStarts = new Float64Array(dstWidth);
+  const colEnds = new Float64Array(dstWidth);
+  const colFirst = new Int32Array(dstWidth);
+  for (let dx = 0; dx < dstWidth; dx += 1) {
+    const xStart = (dx * srcWidth) / dstWidth;
+    colStarts[dx] = xStart;
+    colEnds[dx] = ((dx + 1) * srcWidth) / dstWidth;
+    colFirst[dx] = xStart | 0;
+  }
   for (let dy = 0; dy < dstHeight; dy += 1) {
     const yStart = (dy * srcHeight) / dstHeight;
     const yEnd = ((dy + 1) * srcHeight) / dstHeight;
     for (let dx = 0; dx < dstWidth; dx += 1) {
-      const xStart = (dx * srcWidth) / dstWidth;
-      const xEnd = ((dx + 1) * srcWidth) / dstWidth;
+      const xStart = colStarts[dx];
+      const xEnd = colEnds[dx];
       let r = 0;
       let g = 0;
       let b = 0;
       let area = 0;
       for (let sy = Math.floor(yStart); sy < yEnd && sy < srcHeight; sy += 1) {
         const yOverlap = Math.min(sy + 1, yEnd) - Math.max(sy, yStart);
-        for (let sx = Math.floor(xStart); sx < xEnd && sx < srcWidth; sx += 1) {
+        const rowOffset = sy * srcWidth;
+        for (let sx = colFirst[dx]; sx < xEnd && sx < srcWidth; sx += 1) {
           const xOverlap = Math.min(sx + 1, xEnd) - Math.max(sx, xStart);
           const weight = xOverlap * yOverlap;
-          const srcOffset = (sy * srcWidth + sx) * 4;
+          const srcOffset = (rowOffset + sx) * 4;
           r += rgba[srcOffset] * weight;
           g += rgba[srcOffset + 1] * weight;
           b += rgba[srcOffset + 2] * weight;
@@ -661,18 +678,32 @@ function pixelsViews(mod) {
   };
 }
 
-function composeSingleWasm(mod, rgb, width, height) {
+function takeDownscaled(mod, srcWidth, srcHeight, target) {
+
+
+  if (!target || typeof mod.downscale_exec !== 'function') return null;
+  mod.downscale_exec(srcWidth, srcHeight, target.width, target.height);
+  const ptr = mod.downscale_output_ptr();
+  const len = mod.downscale_output_len();
+  const expected = target.width * target.height * 4;
+  if (len !== expected) throw new Error(`pixels.wasm downscale output ${len}, expected ${expected}.`);
+  return pixelsViews(mod).u8().slice(ptr, ptr + len);
+}
+
+function composeSingleWasm(mod, rgb, width, height, downscaleTarget) {
   const views = pixelsViews(mod);
   const staged = mod.stage_ptr(0, rgb.byteLength);
   views.u8().set(new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.byteLength), staged);
   mod.compose_single_exec(width * height);
+  const downscaled = takeDownscaled(mod, width, height, downscaleTarget);
+  if (downscaled) return { rgba: downscaled, downscaled: true };
   const ptr = mod.compose_output_ptr();
   const len = mod.compose_output_len();
   if (len !== width * height * 4) throw new Error(`pixels.wasm single output ${len}, expected ${width * height * 4}.`);
-  return pixelsViews(mod).u8().slice(ptr, ptr + len);
+  return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
 }
 
-function composeMultiWasm(mod, batched, planTiles, tileOutW, tileOutH, outWidth, outHeight, featherWindow) {
+function composeMultiWasm(mod, batched, planTiles, tileOutW, tileOutH, outWidth, outHeight, featherWindow, downscaleTarget) {
   const views = pixelsViews(mod);
   const batchOff = mod.stage_ptr(0, batched.byteLength);
   views.u8().set(new Uint8Array(batched.buffer, batched.byteOffset, batched.byteLength), batchOff);
@@ -684,32 +715,37 @@ function composeMultiWasm(mod, batched, planTiles, tileOutW, tileOutH, outWidth,
   const descOff = mod.stage_ptr(1, descs.byteLength);
   views.u32().set(descs, descOff / 4);
   mod.compose_exec(outWidth, outHeight, featherWindow, planTiles.length, tileOutW, tileOutH);
+  const downscaled = takeDownscaled(mod, outWidth, outHeight, downscaleTarget);
+  if (downscaled) return { rgba: downscaled, downscaled: true };
   const ptr = mod.compose_output_ptr();
   const len = mod.compose_output_len();
   if (len !== outWidth * outHeight * 4) {
     throw new Error(`pixels.wasm multi output ${len}, expected ${outWidth * outHeight * 4}.`);
   }
-  return pixelsViews(mod).u8().slice(ptr, ptr + len);
+  return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
 }
 
-async function composeFrameOutput(inferred, planTiles, tileW, tileH, outWidth, outHeight, featherWindow) {
+async function composeFrameOutput(inferred, planTiles, tileW, tileH, outWidth, outHeight, featherWindow, downscaleTarget) {
   const mod = await ensurePixelsModule();
   if (planTiles.length === 1 && inferred.tiles.length === 1) {
     const rgb = inferred.tiles[0].rgb;
     if (mod !== null) {
       try {
-        return { rgba: composeSingleWasm(mod, rgb, outWidth, outHeight), path: 'cpu-single-wasm' };
+        const composed = composeSingleWasm(mod, rgb, outWidth, outHeight, downscaleTarget);
+        return { rgba: composed.rgba, path: 'cpu-single-wasm', downscaled: composed.downscaled };
       } catch (error) {
         disablePixelsModule(error);
       }
     }
-    return { rgba: composeSingleTileToRgba8(rgb, outWidth, outHeight), path: 'cpu-single-gpu' };
+    return { rgba: composeSingleTileToRgba8(rgb, outWidth, outHeight), path: 'cpu-single-gpu', downscaled: false };
   }
   if (mod !== null && inferred.batched) {
     try {
+      const composed = composeMultiWasm(mod, inferred.batched, planTiles, tileW * 4, tileH * 4, outWidth, outHeight, featherWindow, downscaleTarget);
       return {
-        rgba: composeMultiWasm(mod, inferred.batched, planTiles, tileW * 4, tileH * 4, outWidth, outHeight, featherWindow),
+        rgba: composed.rgba,
         path: 'cpu-tiles-wasm',
+        downscaled: composed.downscaled,
       };
     } catch (error) {
       disablePixelsModule(error);
@@ -720,7 +756,22 @@ async function composeFrameOutput(inferred, planTiles, tileW, tileH, outWidth, o
     path: planTiles.length > 1
       ? (inferred.batched ? 'cpu-tiles-batched-gpu' : 'cpu-tiles-sequential-gpu')
       : 'cpu-tiles-gpu',
+    downscaled: false,
   };
+}
+
+
+
+
+const floatBatchPool = [];
+function acquireFloatBatch(floats) {
+  for (let i = floatBatchPool.length - 1; i >= 0; i -= 1) {
+    if (floatBatchPool[i].length === floats) return floatBatchPool.splice(i, 1)[0];
+  }
+  return new Float32Array(floats);
+}
+function releaseFloatBatch(buffer) {
+  if (floatBatchPool.length < 4) floatBatchPool.push(buffer);
 }
 
 async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
@@ -732,20 +783,25 @@ async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
   const session = sessInfo.session;
   const inputName = session.inputNames[0] ?? 'input';
   const outputName = session.outputNames[0] ?? 'output';
-  const batch = stackTilesToBatch(message.data, message.width, message.height, tiles);
-  const tensor = new ort.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
-  const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
-    purgeModelSessions(message.modelUrl);
-    const fresh = await getSession(
-      message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, false,
-    );
-    probe.url = fresh.url;
-    return fresh;
-  });
-  const output = result[outputName];
-  if (!output) throw new Error('RealESRGAN inference returned no output tensor.');
-  const batched = await tensorFloats(output);
-  return { tiles: splitBatchedOutput(batched, tiles), batched };
+  const batch = acquireFloatBatch(tiles.length * 3 * tileW * tileH);
+  try {
+    stackTilesToBatch(message.data, message.width, message.height, tiles, batch);
+    const tensor = new ort.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
+    const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
+      purgeModelSessions(message.modelUrl);
+      const fresh = await getSession(
+        message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, false,
+      );
+      probe.url = fresh.url;
+      return fresh;
+    });
+    const output = result[outputName];
+    if (!output) throw new Error('RealESRGAN inference returned no output tensor.');
+    const batched = await tensorFloats(output);
+    return { tiles: splitBatchedOutput(batched, tiles), batched };
+  } finally {
+    releaseFloatBatch(batch);
+  }
 }
 
 async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
@@ -758,19 +814,24 @@ async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
   const outputName = session.outputNames[0] ?? 'output';
   const composed = [];
   for (const tile of tiles) {
-    const tileRgb = extractTilePlanar(message.data, message.width, message.height, tile.x, tile.y, tile.width, tile.height);
-    const tensor = new ort.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
-    const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
-      purgeModelSessions(message.modelUrl);
-      const fresh = await getSession(
-        message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, false,
-      );
-      probe.url = fresh.url;
-      return fresh;
-    });
-    const output = result[outputName];
-    if (!output) throw new Error('RealESRGAN inference returned no output tensor.');
-    composed.push({ ...tile, rgb: await tensorFloats(output) });
+    const tileRgb = acquireFloatBatch(3 * tile.width * tile.height);
+    try {
+      extractTilePlanar(message.data, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
+      const tensor = new ort.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
+      const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
+        purgeModelSessions(message.modelUrl);
+        const fresh = await getSession(
+          message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, false,
+        );
+        probe.url = fresh.url;
+        return fresh;
+      });
+      const output = result[outputName];
+      if (!output) throw new Error('RealESRGAN inference returned no output tensor.');
+      composed.push({ ...tile, rgb: await tensorFloats(output) });
+    } finally {
+      releaseFloatBatch(tileRgb);
+    }
   }
   return composed;
 }
@@ -789,12 +850,24 @@ export async function handleInfer(message) {
   }
   const outWidth = width * 4;
   const outHeight = height * 4;
+    const downscaleTarget = (() => {
+      const targetWidth = message.targetWidth;
+      const targetHeight = message.targetHeight;
+      if (Number.isInteger(targetWidth) && Number.isInteger(targetHeight)
+          && targetWidth > 0 && targetHeight > 0
+          && targetWidth <= outWidth && targetHeight <= outHeight
+          && (targetWidth !== outWidth || targetHeight !== outHeight)) {
+        return { width: targetWidth, height: targetHeight };
+      }
+      return null;
+    })();
     const { tiles, featherWindow } = planWorkerFrame(width, height);
     const tileH = tiles[0].height;
     const tileW = tiles[0].width;
 
     let lastFramePath = 'cpu-tiles-gpu';
     let rgba = null;
+    let frameDownscaled = false;
     let servedFp16 = false;
     for (let fp16Fallback = 0; ; fp16Fallback += 1) {
       const probe = { url: null };
@@ -828,10 +901,11 @@ export async function handleInfer(message) {
           };
         }
         const composedResult = await composeFrameOutput(
-          inferred, tiles, tileW, tileH, outWidth, outHeight, featherWindow,
+          inferred, tiles, tileW, tileH, outWidth, outHeight, featherWindow, downscaleTarget,
         );
         rgba = composedResult.rgba;
         lastFramePath = composedResult.path;
+        frameDownscaled = composedResult.downscaled === true;
         servedFp16 = message.modelUrlFp16 != null
           && message.modelUrlFp16 !== message.modelUrl
           && probe.url === message.modelUrlFp16;
@@ -851,15 +925,12 @@ export async function handleInfer(message) {
 
     let finalWidth = outWidth;
     let finalHeight = outHeight;
-    const targetWidth = message.targetWidth;
-    const targetHeight = message.targetHeight;
-    if (Number.isInteger(targetWidth) && Number.isInteger(targetHeight)
-        && targetWidth > 0 && targetHeight > 0
-        && targetWidth <= outWidth && targetHeight <= outHeight
-        && (targetWidth !== outWidth || targetHeight !== outHeight)) {
-      rgba = downscaleRgba8Box(rgba, outWidth, outHeight, targetWidth, targetHeight);
-      finalWidth = targetWidth;
-      finalHeight = targetHeight;
+    if (downscaleTarget) {
+      if (!frameDownscaled) {
+        rgba = downscaleRgba8Box(rgba, outWidth, outHeight, downscaleTarget.width, downscaleTarget.height);
+      }
+      finalWidth = downscaleTarget.width;
+      finalHeight = downscaleTarget.height;
       lastFramePath = `${lastFramePath}-downscaled`;
     }
 
@@ -885,6 +956,7 @@ export async function handleInfer(message) {
 export function resetWorkerStateForTests() {
   ort = null;
   sessions.clear();
+  floatBatchPool.length = 0;
   fp16Disabled = false;
   batchedTilesDisabled = false;
   batchedDowngradeLogged = false;

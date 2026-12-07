@@ -9,6 +9,11 @@ export class EnhancerLifecycle {
     return this.serializer(operation);
   }
 
+  transition(work: (revision: number) => Promise<void>): Promise<void> {
+    const revision = this.begin();
+    return work(revision);
+  }
+
   begin(): number {
     this.revision += 1;
     return this.revision;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
 import { adaptiveRealEsrganTiling, defaultSingleTileMaxHeight, planRealEsrganTiles } from '../src/shared/realesrgan-tile-geometry.js';
-import { planReadback, decodeFloat16, unpackReadback, unpackReadbackToPlanarRgb, copyMappedRange } from '../src/shared/realesrgan-readback';
+import { planReadback, unpackReadback, unpackReadbackToPlanarRgb, copyMappedRange } from '../src/shared/realesrgan-readback';
 import { RealEsrganFrameScheduler } from '../src/shared/realesrgan-pacing';
 import { RealEsrganFrameJobRunner } from '../src/core/realesrgan-frame-job';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
@@ -133,7 +133,7 @@ describe('planRealEsrganTiles', () => {
   });
 });
 
-describe('planReadback / decodeFloat16 / unpackReadback', () => {
+describe('planReadback / unpackReadback', () => {
   it('aligns bytesPerRow to 256', () => {
     const plan = planReadback(640, 480, 'rgba8unorm');
     expect(plan.bytesPerRow % 256).toBe(0);
@@ -141,14 +141,6 @@ describe('planReadback / decodeFloat16 / unpackReadback', () => {
     expect(plan.bytesPerRow).toBe(2560);
     const plan2 = planReadback(641, 480, 'rgba8unorm');
     expect(plan2.bytesPerRow).toBe(2816);
-  });
-
-  it('decodes f16 special values', () => {
-    expect(decodeFloat16(0x3c00)).toBeCloseTo(1.0, 5);
-    expect(decodeFloat16(0x3800)).toBeCloseTo(0.5, 5);
-    expect(decodeFloat16(0x7c00)).toBe(Infinity);
-    expect(Number.isNaN(decodeFloat16(0x7e00))).toBe(true);
-    expect(decodeFloat16(0x0001)).toBeGreaterThan(0);
   });
 
   it('strips padding for rgba8unorm', () => {

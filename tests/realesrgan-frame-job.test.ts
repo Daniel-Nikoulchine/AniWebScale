@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RealEsrganFrameScheduler } from '../src/shared/realesrgan-pacing';
 import { RealEsrganFrameJobRunner } from '../src/core/realesrgan-frame-job';
 
@@ -56,5 +56,49 @@ describe('RealEsrganFrameJobRunner pacing delegation', () => {
     runner.noteSkipped(4);
     expect(runner.skippedFrames).toBe(0);
     expect(scheduler.skippedFrames).toBe(0);
+  });
+
+  it('counts presented drops and stale skips locally and resets them', () => {
+    const runner = new RealEsrganFrameJobRunner<string, string>(new RealEsrganFrameScheduler());
+    runner.notePresentedDropped();
+    runner.notePresentedDropped();
+    runner.noteStaleSkipped();
+    expect(runner.presentedDropped).toBe(2);
+    expect(runner.staleSkippedFrames).toBe(1);
+
+    runner.reset();
+    expect(runner.presentedDropped).toBe(0);
+    expect(runner.staleSkippedFrames).toBe(0);
+  });
+
+  it('submitStagingFrame releases the claim exactly once after the drain settles', async () => {
+    const runner = new RealEsrganFrameJobRunner<string, void>(new RealEsrganFrameScheduler());
+    const released: string[] = [];
+    const drain = vi.fn(async () => undefined);
+
+    expect(runner.submitStagingFrame(1, 'claim-1', claim => released.push(claim), 1, drain)).toBe(true);
+    await vi.waitFor(() => expect(released).toEqual(['claim-1']));
+    expect(drain).toHaveBeenCalledWith('claim-1', 1);
+  });
+
+  it('submitStagingFrame releases the claim when admission rejects the frame', async () => {
+    const runner = new RealEsrganFrameJobRunner<string, void>(new RealEsrganFrameScheduler());
+    const released: string[] = [];
+    const drain = vi.fn(async () => undefined);
+    expect(runner.submitStagingFrame(10, 'in-flight', claim => released.push(claim), 1, () => new Promise<void>(() => { void 0; }))).toBe(true);
+
+    expect(runner.submitStagingFrame(11, 'claim-11', claim => released.push(claim), 1, drain)).toBe(false);
+    expect(released).toEqual(['claim-11']);
+    expect(drain).not.toHaveBeenCalled();
+  });
+
+  it('submitStagingFrame still releases the claim when the drain throws', async () => {
+    const runner = new RealEsrganFrameJobRunner<string, void>(new RealEsrganFrameScheduler());
+    const released: string[] = [];
+
+    expect(runner.submitStagingFrame(1, 'claim-1', claim => released.push(claim), 1, async () => {
+      throw new Error('drain failed');
+    })).toBe(true);
+    await vi.waitFor(() => expect(released).toEqual(['claim-1']));
   });
 });

@@ -19,7 +19,8 @@ const profile = value('--profile') ?? '720p-1080p';
 const only = value('--only') ? new Set(value('--only').split(',').map(s => s.trim())) : null;
 const iterations = Number(value('--iterations') ?? 20);
 const warmup = Number(value('--warmup') ?? 3);
-const variants = (value('--variants') ?? 'vendor,generated').split(',').map(s => s.trim()).filter(Boolean);
+const variants = (value('--variants') ?? 'production,generated').split(',').map(s => s.trim()).filter(Boolean);
+const showPasses = args.includes('--passes');
 const chainArg = value('--chain');
 const reportPath = value('--report') ? path.resolve(value('--report')) : null;
 
@@ -84,6 +85,7 @@ try {
       }
       const vendor = perVariant.vendor;
       const generated = perVariant.generated;
+      const first = Object.values(perVariant)[0];
       const speedup = vendor && generated && Number.isFinite(generated.gpuMsMedian) && generated.gpuMsMedian > 0
         ? ` speedup=${(vendor.gpuMsMedian / generated.gpuMsMedian).toFixed(2)}x`
         : '';
@@ -93,13 +95,21 @@ try {
       const errorDetail = Object.entries(perVariant)
         .flatMap(([name, r]) => (r.errors ?? []).map(message => `\n      [${name}] ${message}`))
         .join('');
-      rows.push(`${caseName.padEnd(20)} out=${vendor?.outputWidth ?? '?'}x${vendor?.outputHeight ?? '?'} ${detail}${speedup}${errorDetail}`);
+      rows.push(`${caseName.padEnd(20)} out=${first?.outputWidth ?? '?'}x${first?.outputHeight ?? '?'} ${detail}${speedup}${errorDetail}`);
     }
   }
   console.log(`profile=${profile} source=${dimensions.sourceWidth}x${dimensions.sourceHeight} target=${dimensions.targetWidth}x${dimensions.targetHeight}`);
   console.log(`adapter=${results[0]?.adapter ?? 'unknown'} iterations=${iterations} warmup=${warmup}`);
   console.log('-----------------------------------------------');
   rows.forEach(row => console.log(row));
+  if (showPasses) {
+    console.log('-----------------------------------------------');
+    for (const result of results) {
+      if (!result.passes?.length) continue;
+      const detail = result.passes.map(p => `${p.className}=${p.gpuMsMedian.toFixed(2)}ms`).join(' ');
+      console.log(`${result.case}/${result.variant} passes: ${detail}`);
+    }
+  }
   if (reportPath) {
     await mkdir(path.dirname(reportPath), { recursive: true });
     await writeFile(reportPath, `${JSON.stringify({ profile, dimensions, iterations, warmup, results }, null, 2)}\n`, 'utf8');

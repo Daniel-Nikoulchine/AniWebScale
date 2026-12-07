@@ -10,7 +10,7 @@ import {
 } from '../src/worker/realesrgan-inference-worker.js';
 import {
   composeTileResults,
-  rgbPlanarToRgba,
+  rgbPlanarToPaddedRgba,
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
@@ -37,7 +37,7 @@ describe('compose parity (tensor vs worker)', () => {
     ];
     const tiled: TiledInferenceResult = { tiles, featherWindow: 4, outWidth: 3 * 4, outHeight: 2 * 4 };
     const tensor = composeTileResults(tiled);
-    const tensorBytes = rgbPlanarToRgba(tensor.rgb, tensor.width, tensor.height);
+    const tensorBytes = rgbPlanarToPaddedRgba(tensor.rgb, tensor.width, tensor.height, tensor.width * 4);
     const workerBytes = composeTilesToRgba8(tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow);
     expect(Array.from(workerBytes)).toEqual(Array.from(tensorBytes));
   });
@@ -50,7 +50,7 @@ describe('compose parity (tensor vs worker)', () => {
       outWidth: 8,
       outHeight: 8,
     });
-    const tensorBytes = rgbPlanarToRgba(tensor.rgb, tensor.width, tensor.height);
+    const tensorBytes = rgbPlanarToPaddedRgba(tensor.rgb, tensor.width, tensor.height, tensor.width * 4);
     const workerBytes = composeSingleTileToRgba8(rgb, 8, 8);
     expect(Array.from(workerBytes)).toEqual(Array.from(tensorBytes));
   });

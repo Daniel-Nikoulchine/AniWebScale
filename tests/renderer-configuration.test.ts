@@ -27,6 +27,7 @@ function configurableRenderer(): any {
     flush: vi.fn(),
     markPausedForSeek: vi.fn(),
   };
+  renderer.presentation = { attach: vi.fn() };
   renderer.processFrame = vi.fn(async () => {
     renderer.firstFrameRendered = true;
     return true;

@@ -140,6 +140,10 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
   const message = parsed.message;
 
   switch (message.type) {
+    case 'SETTINGS_APPLY': {
+      const result = await reapplySettings();
+      return { ok: true, applied: result.status === 'SUCCESS' };
+    }
     case 'ANIME4K_DIAGNOSTICS':
       return { videos: getManagedEnhancers().map(enhancer => enhancer.getDiagnostics()) };
     case 'ANIME4K_FORCE_STOP': {

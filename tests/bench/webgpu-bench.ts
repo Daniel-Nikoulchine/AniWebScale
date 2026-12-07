@@ -1,4 +1,8 @@
 import * as Anime4K from 'anime4k-webgpu';
+import { ClampHighlights } from 'anime4k-webgpu/common';
+import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
+import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
+import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { GENERATED_ANIME4K_WEBGPU_MODELS } from '../../.tmp/anime4k-bench/generated-anime4k-webgpu-models';
@@ -9,7 +13,7 @@ import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
 
-type BenchVariant = 'vendor' | 'generated';
+type BenchVariant = 'vendor' | 'generated' | 'production';
 
 interface BenchSpec {
   mode: Anime4KMode;
@@ -24,6 +28,12 @@ interface BenchSpec {
   chain?: { className: string; upscaleFactor?: number }[];
 }
 
+interface BenchPassResult {
+  index: number;
+  className: string;
+  gpuMsMedian: number;
+}
+
 interface BenchResult {
   adapter: string;
   pipelineCount: number;
@@ -34,6 +44,7 @@ interface BenchResult {
   gpuMsP95: number;
   wallMsMedian: number;
   errors: string[];
+  passes?: BenchPassResult[];
 }
 
 let device: GPUDevice | null = null;
@@ -46,6 +57,19 @@ const localConstructors: Record<string, PipelineConstructor> = {
   DenoiseCNNx2UL: createGeneratedPipelineClass('DenoiseCNNx2UL', GENERATED_KERNELS.DenoiseCNNx2UL),
 };
 
+const productionModule = {
+  ClampHighlights,
+  CNNM,
+  CNNSoftM,
+  CNNx2M,
+  CNNVL,
+  CNNSoftVL,
+  CNNx2VL,
+  DenoiseCNNx2VL,
+  CNNUL,
+  CNNx2UL,
+} as Record<string, unknown>;
+
 const tiledConstructors: Record<string, PipelineConstructor> = Object.fromEntries(
   Object.entries(GENERATED_ANIME4K_WEBGPU_MODELS)
     .map(([className, model]) => [className, createAnime4kWebgpuPipelineClass(model)]),
@@ -57,6 +81,10 @@ function constructorFor(className: string, variant: BenchVariant): PipelineConst
     const tiled = tiledConstructors[className];
     if (tiled) return tiled;
   }
+  if (variant === 'production') {
+    return localConstructors[className]
+      ?? productionModule[className] as PipelineConstructor | undefined;
+  }
   return localConstructors[className] ?? module[className] as PipelineConstructor | undefined;
 }
 
@@ -65,7 +93,7 @@ function buildPipelines(
   pipelineDevice: GPUDevice,
   input: GPUTexture,
   spec: BenchSpec,
-): { pipelines: Anime4KPipeline[]; width: number; height: number } {
+): { pipelines: Anime4KPipeline[]; classNames: string[]; width: number; height: number } {
   const source = { width: spec.sourceWidth, height: spec.sourceHeight };
   const target = { width: spec.targetWidth, height: spec.targetHeight };
   const effects = spec.chain
@@ -88,7 +116,7 @@ function buildPipelines(
     width *= effect.upscaleFactor ?? 1;
     height *= effect.upscaleFactor ?? 1;
   }
-  return { pipelines, width, height };
+  return { pipelines, classNames: effects.map(effect => effect.className), width, height };
 }
 
 async function initialize(sourceWidth: number, sourceHeight: number): Promise<void> {
@@ -157,45 +185,46 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
   };
   gpu.addEventListener('uncapturederror', onUncaptured);
   gpu.pushErrorScope('validation');
-  let built: { pipelines: Anime4KPipeline[]; width: number; height: number };
+  let built: { pipelines: Anime4KPipeline[]; classNames: string[]; width: number; height: number };
   try {
     built = buildPipelines(gpu, pipelineDevice, input, spec);
   } catch (error) {
     errors.push(`build: ${String(error)}`);
-    built = { pipelines: [], width: 0, height: 0 };
+    built = { pipelines: [], classNames: [], width: 0, height: 0 };
   }
   const buildError = await gpu.popErrorScope();
   if (buildError) errors.push(`build-scope: ${buildError.message}`);
-  const { pipelines, width, height } = built;
+  const { pipelines, classNames, width, height } = built;
 
   const hasTimestamps = gpu.features.has('timestamp-query');
   let querySet: GPUQuerySet | null = null;
   let resolveBuffer: GPUBuffer | null = null;
   let readBuffer: GPUBuffer | null = null;
   let timestampPeriod = 1;
+  const queryCount = pipelines.length + 1;
   if (hasTimestamps) {
-    querySet = gpu.createQuerySet({ type: 'timestamp', count: 2 });
-    resolveBuffer = gpu.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    readBuffer = gpu.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    querySet = gpu.createQuerySet({ type: 'timestamp', count: queryCount });
+    resolveBuffer = gpu.createBuffer({ size: queryCount * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    readBuffer = gpu.createBuffer({ size: queryCount * 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     timestampPeriod = (gpu.queue as GPUQueue & { getTimestampPeriod?: () => number }).getTimestampPeriod?.() ?? 1;
   }
 
   const encodeFrame = (): GPUBuffer => {
     const encoder = gpu.createCommandEncoder({ label: 'Anime4K bench frame' });
-    if (querySet) {
-      const startPass = encoder.beginComputePass({
-        timestampWrites: { querySet, beginningOfPassWriteIndex: 0 },
+    const marker = (boundary: number) => {
+      const pass = encoder.beginComputePass({
+        timestampWrites: { querySet: querySet as GPUQuerySet, beginningOfPassWriteIndex: boundary },
       });
-      startPass.end();
-    }
-    pipelines.forEach(pipeline => pipeline.pass(encoder));
+      pass.end();
+    };
+    if (querySet) marker(0);
+    pipelines.forEach((pipeline, index) => {
+      pipeline.pass(encoder);
+      if (querySet) marker(index + 1);
+    });
     if (querySet) {
-      const endPass = encoder.beginComputePass({
-        timestampWrites: { querySet, endOfPassWriteIndex: 1 },
-      });
-      endPass.end();
-      encoder.resolveQuerySet(querySet, 0, 2, resolveBuffer as GPUBuffer, 0);
-      encoder.copyBufferToBuffer(resolveBuffer as GPUBuffer, 0, readBuffer as GPUBuffer, 0, 16);
+      encoder.resolveQuerySet(querySet, 0, queryCount, resolveBuffer as GPUBuffer, 0);
+      encoder.copyBufferToBuffer(resolveBuffer as GPUBuffer, 0, readBuffer as GPUBuffer, 0, queryCount * 8);
     }
     gpu.queue.submit([encoder.finish()]);
     return readBuffer as GPUBuffer;
@@ -203,6 +232,7 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
 
   const total = spec.warmup + spec.iterations;
   const gpuSamples: number[] = [];
+  const passSamples: number[][] = pipelines.map(() => []);
   const wallSamples: number[] = [];
   for (let index = 0; index < total; index += 1) {
     const started = performance.now();
@@ -211,8 +241,14 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
       await read.mapAsync(GPUMapMode.READ);
       const view = new BigUint64Array(read.getMappedRange().slice(0));
       read.unmap();
-      const tickDelta = Number(view[1] - view[0]);
-      if (index >= spec.warmup) gpuSamples.push(tickDelta * timestampPeriod / 1e6);
+      const tickDelta = Number(view[queryCount - 1] - view[0]);
+      if (index >= spec.warmup) {
+        gpuSamples.push(tickDelta * timestampPeriod / 1e6);
+        pipelines.forEach((_, passIndex) => {
+          const delta = Number(view[passIndex + 1] - view[passIndex]);
+          passSamples[passIndex].push(delta * timestampPeriod / 1e6);
+        });
+      }
     } else {
       await gpu.queue.onSubmittedWorkDone();
     }
@@ -229,6 +265,11 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
     gpuMsP95: gpuSamples.length ? percentile(gpuSamples, 0.95) : Number.NaN,
     wallMsMedian: wallSamples.length ? median(wallSamples) : Number.NaN,
     errors,
+    passes: pipelines.map((_, index) => ({
+      index,
+      className: classNames[index] ?? `pipeline_${index}`,
+      gpuMsMedian: passSamples[index].length ? median(passSamples[index]) : Number.NaN,
+    })),
   };
 
   gpu.removeEventListener('uncapturederror', onUncaptured);

@@ -3,6 +3,7 @@ struct Composer {
     acc: Vec<f32>,
     weights: Vec<f32>,
     rgba: Vec<u8>,
+    downscaled: Vec<u8>,
     fx: Vec<f32>,
     batch_stage: Vec<f32>,
     tiles_stage: Vec<u32>,
@@ -20,6 +21,7 @@ fn composer() -> &'static mut Composer {
                 acc: Vec::new(),
                 weights: Vec::new(),
                 rgba: Vec::new(),
+                downscaled: Vec::new(),
                 fx: Vec::new(),
                 batch_stage: Vec::new(),
                 tiles_stage: Vec::new(),
@@ -200,6 +202,113 @@ pub extern "C" fn compose_single_exec(pixels: u32) {
         out[2] = (b_plane[i].max(0.0).min(1.0) as f64 * 255.0 + 0.5) as u8;
         out[3] = 255;
     }
+}
+
+#[inline]
+fn js_round_to_u8(value: f64) -> u8 {
+
+    (value.round() as i64).rem_euclid(256) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn downscale_exec(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) {
+    assert!(dst_w > 0 && dst_h > 0, "pixels.wasm downscale: empty destination");
+    let c = composer();
+    let src_pixels = checked_out_pixels(src_w, src_h);
+    assert_eq!(c.rgba.len(), 4 * src_pixels, "pixels.wasm downscale: source buffer mismatch");
+    let dst_pixels = checked_out_pixels(dst_w, dst_h);
+    let mut src = std::mem::take(&mut c.rgba);
+    let mut dst = std::mem::take(&mut c.downscaled);
+    dst.resize(4 * dst_pixels, 0);
+    let is_pow2 = |v: u32| v > 0 && (v & (v - 1)) == 0;
+    if src_w % dst_w == 0 && src_h % dst_h == 0 && is_pow2(src_w / dst_w) && is_pow2(src_h / dst_h) {
+        let fx = (src_w / dst_w) as u64;
+        let fy = (src_h / dst_h) as u64;
+        let area = fx * fy;
+        let half = area / 2;
+        let shift = (src_w / dst_w).trailing_zeros() + (src_h / dst_h).trailing_zeros();
+        let src_w_usize = src_w as usize;
+        for dy in 0..dst_h as u64 {
+            for dx in 0..dst_w as u64 {
+                let mut r: u64 = 0;
+                let mut g: u64 = 0;
+                let mut b: u64 = 0;
+                for sy in 0..fy {
+                    let mut o = (((dy * fy + sy) as usize) * src_w_usize + (dx * fx) as usize) * 4;
+                    for _ in 0..fx {
+                        r += src[o] as u64;
+                        g += src[o + 1] as u64;
+                        b += src[o + 2] as u64;
+                        o += 4;
+                    }
+                }
+                let d = ((dy * dst_w as u64 + dx) * 4) as usize;
+                dst[d] = ((r + half) >> shift) as u8;
+                dst[d + 1] = ((g + half) >> shift) as u8;
+                dst[d + 2] = ((b + half) >> shift) as u8;
+                dst[d + 3] = 255;
+            }
+        }
+        c.rgba = src;
+        c.downscaled = dst;
+        return;
+    }
+    let src_w_f = src_w as f64;
+    let src_h_f = src_h as f64;
+    let dst_w_f = dst_w as f64;
+    let dst_h_f = dst_h as f64;
+    let mut col_starts = Vec::with_capacity(dst_w as usize);
+    let mut col_ends = Vec::with_capacity(dst_w as usize);
+    for dx in 0..dst_w {
+        col_starts.push((dx as f64 * src_w_f) / dst_w_f);
+        col_ends.push(((dx + 1) as f64 * src_w_f) / dst_w_f);
+    }
+    for dy in 0..dst_h {
+        let y_start = (dy as f64 * src_h_f) / dst_h_f;
+        let y_end = ((dy + 1) as f64 * src_h_f) / dst_h_f;
+        for dx in 0..dst_w {
+            let x_start = col_starts[dx as usize];
+            let x_end = col_ends[dx as usize];
+            let mut r = 0.0f64;
+            let mut g = 0.0f64;
+            let mut b = 0.0f64;
+            let mut area = 0.0f64;
+            let mut sy = y_start.floor() as i64;
+            while (sy as f64) < y_end && sy < src_h as i64 {
+                let y_overlap = ((sy as f64) + 1.0).min(y_end) - (sy as f64).max(y_start);
+                let row_offset = (sy * src_w as i64) as usize;
+                let mut sx = x_start.floor() as i64;
+                while (sx as f64) < x_end && sx < src_w as i64 {
+                    let x_overlap = ((sx as f64) + 1.0).min(x_end) - (sx as f64).max(x_start);
+                    let weight = x_overlap * y_overlap;
+                    let o = (row_offset + sx as usize) * 4;
+                    r += src[o] as f64 * weight;
+                    g += src[o + 1] as f64 * weight;
+                    b += src[o + 2] as f64 * weight;
+                    area += weight;
+                    sx += 1;
+                }
+                sy += 1;
+            }
+            let d = ((dy * dst_w + dx) * 4) as usize;
+            dst[d] = js_round_to_u8(r / area);
+            dst[d + 1] = js_round_to_u8(g / area);
+            dst[d + 2] = js_round_to_u8(b / area);
+            dst[d + 3] = 255;
+        }
+    }
+    c.rgba = src;
+    c.downscaled = dst;
+}
+
+#[no_mangle]
+pub extern "C" fn downscale_output_ptr() -> u32 {
+    composer().downscaled.as_ptr() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn downscale_output_len() -> u32 {
+    composer().downscaled.len() as u32
 }
 
 #[cfg(test)]

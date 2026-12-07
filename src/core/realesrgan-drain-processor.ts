@@ -13,6 +13,7 @@ import {
 import { planInferenceInput, selectRunnerPath } from '../shared/realesrgan-inference-path';
 import { withRealEsrganCode, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 import type { RealEsrganOutputWriter } from './realesrgan-output-writer';
+import type { RealEsrganFrameJobGate } from './realesrgan-frame-job';
 import type { RealEsrganStagingClaim } from './realesrgan-staging-slots';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-worker-client';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
@@ -41,11 +42,6 @@ export interface RealEsrganDrainHost {
   isDestroyed(): boolean;
   isFirstResultLanded(): boolean;
   markFirstResultLanded(): void;
-  shouldStaleSkip(frame: number, threshold: number): boolean;
-  claimPresentation(frame: number): boolean;
-  notePresentedDropped(): void;
-  noteStaleSkipped(): void;
-  releaseStagingClaim(claim: RealEsrganStagingClaim): void;
   recordPhaseSample(
     tCopy: number, tUnpack: number, tKernel: number,
     tCompose: number, tUpload: number,
@@ -63,14 +59,14 @@ export class RealEsrganDrainProcessor {
   constructor(
     private readonly host: RealEsrganDrainHost,
     private readonly inference: RealEsrganInferenceCoordinator,
+    private readonly frameJobs: RealEsrganFrameJobGate,
   ) {}
 
   async drain(claim: RealEsrganStagingClaim, frame: number): Promise<void> {
     const host = this.host;
     if (host.isFirstResultLanded() && !host.isDestroyed()
-        && host.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
-      host.noteStaleSkipped();
-      host.releaseStagingClaim(claim);
+        && this.frameJobs.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
+      this.frameJobs.noteStaleSkipped();
       return;
     }
     const pixels = host.inferenceWidth * host.inferenceHeight;
@@ -96,9 +92,12 @@ export class RealEsrganDrainProcessor {
     let drainStage = 'enter';
     let t1 = performance.now();
     try {
+
+
+      const tightDirect = useFastRgba && host.readbackByteLength === 4 * pixels;
       readbackBytes = host.pool.acquire(host.readbackByteLength);
       inputRgbBuffer = useFastRgba ? null : host.pool.acquire(3 * pixels * 4);
-      tightRgbaBuffer = useFastRgba ? host.pool.acquire(4 * pixels) : null;
+      tightRgbaBuffer = useFastRgba && !tightDirect ? host.pool.acquire(4 * pixels) : null;
       drainStage = 'map';
       await Promise.race([
         claim.buffer.mapAsync(GPUMapMode.READ),
@@ -121,7 +120,9 @@ export class RealEsrganDrainProcessor {
       drainStage = 'unpack';
       let inputRgb: Float32Array | null = null;
       let tightRgba: Uint8Array | null = null;
-      if (useFastRgba && tightRgbaBuffer) {
+      if (tightDirect) {
+        tightRgba = mapped;
+      } else if (useFastRgba && tightRgbaBuffer) {
         tightRgba = unpackReadback(mapped, host.inferenceWidth, host.inferenceHeight, host.readbackFormat, new Uint8Array(tightRgbaBuffer));
       } else if (inputRgbBuffer) {
         inputRgb = new Float32Array(inputRgbBuffer);
@@ -186,8 +187,8 @@ export class RealEsrganDrainProcessor {
         }
       }
       if (host.isFirstResultLanded() && !host.isDestroyed()
-          && host.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
-        host.noteStaleSkipped();
+          && this.frameJobs.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
+        this.frameJobs.noteStaleSkipped();
         staleSkipped = true;
         return;
       }
@@ -227,7 +228,7 @@ export class RealEsrganDrainProcessor {
         if (host.isDestroyed()) return;
         t1 = performance.now();
         drainStage = 'present';
-        if (host.claimPresentation(frame)) {
+        if (this.frameJobs.claimPresentation(frame)) {
           if (cropActive) {
             host.outputWriter.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
           } else {
@@ -238,7 +239,7 @@ export class RealEsrganDrainProcessor {
           this.lastServedNative = servedNative;
           host.markFirstResultLanded();
         } else {
-          host.notePresentedDropped();
+          this.frameJobs.notePresentedDropped();
         }
         tCompose = performance.now() - t1;
         host.logOutputColorDiag(result);
@@ -254,7 +255,7 @@ export class RealEsrganDrainProcessor {
         if (host.isDestroyed()) return;
         t1 = performance.now();
         drainStage = 'present';
-        if (host.claimPresentation(frame)) {
+        if (this.frameJobs.claimPresentation(frame)) {
           if (cropActive) {
             composeUsedGpu = host.outputWriter.writeCroppedComposedResult(tiled, crop);
           } else {
@@ -264,7 +265,7 @@ export class RealEsrganDrainProcessor {
           this.lastServedNative = false;
           host.markFirstResultLanded();
         } else {
-          host.notePresentedDropped();
+          this.frameJobs.notePresentedDropped();
         }
         tCompose = performance.now() - t1;
       } else {
@@ -283,7 +284,6 @@ export class RealEsrganDrainProcessor {
       if (!heldPresented && !staleSkipped) {
         host.recordPhaseSample(tCopy, tUnpack, tKernel, tCompose, tUpload, composeUsedGpu, inferUsedRunner, servedNative, servedWorkerFp16);
       }
-      host.releaseStagingClaim(claim);
     }
   }
 }

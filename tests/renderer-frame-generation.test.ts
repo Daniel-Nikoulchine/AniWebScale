@@ -31,7 +31,6 @@ function frameGenerationHost(overrides: Partial<FrameGenerationHost> = {}): Fram
   return { ...base, ...overrides };
 }
 
-/** Build the history and seed it with one frame so it is ready to present. */
 function seedHistory(generation: FrameGeneration): void {
   generation.createResources();
   generation.prepareFrame({ copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder);
@@ -79,8 +78,6 @@ describe('frame-generation presentation resources', () => {
     generation.createResources();
     expect(generation.historyAvailable).toBe(true);
     generation.createResources();
-    // Each createResources releases the previous history before ensuring the
-    // new one, so the host has released twice after the rebuild.
     expect(releaseHistory).toHaveBeenCalledTimes(2);
     generation.destroyResources();
     expect(releaseHistory).toHaveBeenCalledTimes(3);
@@ -132,7 +129,6 @@ describe('frame-generation presentation resources', () => {
     expect(presentFrame).toHaveBeenCalledOnce();
     expect(Array.from(presentFrame.mock.calls[0][0] as Float32Array)).toEqual([1, 0, 0, 0]);
 
-    // The pending flag was consumed: a second flush stays quiet.
     generation.flush();
     expect(presentFrame).toHaveBeenCalledOnce();
   });
@@ -272,7 +268,7 @@ describe('frame-generation presentation resources', () => {
     renderer.copyCurrentVideoFrame = vi.fn(async () => undefined);
     renderer.pipelines = [];
     renderer.frameGeneration = { prepareFrame: vi.fn(() => false), scheduleIntermediate: vi.fn() };
-    renderer.encodePresentation = vi.fn();
+    renderer.presentation = { encode: vi.fn() };
     renderer.recordStats = vi.fn();
     renderer.firstFrameRendered = false;
     renderer.onFirstFrameRendered = vi.fn();
@@ -288,8 +284,6 @@ describe('frame-generation presentation resources', () => {
 
     await expect(renderer.processFrame()).resolves.toBe(true);
     expect(renderer.device.queue.submit).toHaveBeenCalledOnce();
-    // The frame loop must not wait for the GPU round trip: bookkeeping runs
-    // only once the queue reports the submitted work as done.
     expect(renderer.recordStats).not.toHaveBeenCalled();
     expect(renderer.onFirstFrameRendered).not.toHaveBeenCalled();
 
@@ -347,7 +341,7 @@ describe('frame-generation presentation resources', () => {
     renderer.frameGeneration = {
       prepareFrame: vi.fn(() => { throw new Error('lost device'); }),
     };
-    renderer.encodePresentation = vi.fn();
+    renderer.presentation = { encode: vi.fn() };
     renderer.runAfterSubmit = vi.fn();
     renderer.droppedFrames = 0;
     renderer.onError = vi.fn();
@@ -356,12 +350,9 @@ describe('frame-generation presentation resources', () => {
       queue: {},
     };
 
-    // A throwing prepareFrame used to escape into drainFrames' onError and
-    // stop the whole frame loop; like the pass/presentation guards it must
-    // drop exactly this frame.
     await expect(renderer.processFrame()).resolves.toBe(false);
     expect(renderer.droppedFrames).toBe(1);
-    expect(renderer.encodePresentation).not.toHaveBeenCalled();
+    expect(renderer.presentation.encode).not.toHaveBeenCalled();
     expect(renderer.runAfterSubmit).toHaveBeenCalledOnce();
     expect(renderer.onError).not.toHaveBeenCalled();
   });
@@ -373,8 +364,6 @@ describe('source texture format detection', () => {
   function formatProbeRenderer(format: string | null): any {
     const renderer = Object.create(Renderer.prototype) as any;
     renderer.destroyed = false;
-    // Production always injects the GPU provider (initialize rejects otherwise);
-    // an empty provider keeps the new VideoFrame path under test.
     renderer.gpu = {};
     renderer.video = { readyState: 2, HAVE_CURRENT_DATA: 2 };
     renderer.videoFrameTexture = { ...texture(640, 360), format };
@@ -397,8 +386,6 @@ describe('source texture format detection', () => {
     expect(renderer.sourceTextureFormat).toBe('rgba16float');
     expect(renderer.sourceFormatStale).toBe(true);
 
-    // The stale flag must route the next frame through the rebuild path
-    // instead of copying into a texture with the wrong format.
     renderer.video.videoWidth = 640;
     renderer.video.videoHeight = 360;
     renderer.rebuilding = false;

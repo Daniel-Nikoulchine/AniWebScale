@@ -1,18 +1,10 @@
-/*
- * Anime4K preset benchmark entry. Runs in Chromium WebGPU and reports
- * GPU time (timestamp-query) plus wall time for the enhancement chain.
- *
- * The benchmark intentionally mirrors the production preset assembly
- * (resolvePresetGraph + scheduleEffectsForTarget + vendor/local constructors)
- * so the numbers reflect the shipped path, not a reimplementation.
- */
 import * as Anime4K from 'anime4k-webgpu';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { GENERATED_ANIME4K_WEBGPU_MODELS } from '../../.tmp/anime4k-bench/generated-anime4k-webgpu-models';
 import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
 import { createAnime4kWebgpuPipelineClass } from './anime4k-webgpu-pipeline';
-import { createAnime4KShaderDevice } from '../../src/shared/wgsl-fidelity';
+import { createAnime4KShaderDevice } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
@@ -85,9 +77,6 @@ function buildPipelines(
   for (const effect of effects) {
     const Constructor = constructorFor(effect.className, spec.variant);
     if (!Constructor) throw new Error(`Missing WebGPU kernel ${effect.className}`);
-    // Enabled-shader path uses the raw device (the generated kernels clamp
-    // themselves); the vendor path uses the fidelity proxy exactly like the
-    // production renderer.
     const pipeline = new Constructor({
       device: spec.variant === 'generated' ? gpu : pipelineDevice,
       inputTexture: current,

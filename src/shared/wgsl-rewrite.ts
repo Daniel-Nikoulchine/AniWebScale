@@ -23,8 +23,6 @@ function skipLineComment(source: string, start: number): number {
 }
 
 function skipBlockComment(source: string, start: number): number {
-  // WGSL permits nested block comments. Keeping their nesting prevents comment
-  // punctuation from being mistaken for part of a textureLoad call.
   let depth = 1;
   let cursor = start + 2;
   while (cursor < source.length && depth > 0) {
@@ -173,14 +171,6 @@ function parseCall(source: string, openParenthesis: number): ParsedCall | null {
   return null;
 }
 
-/**
- * Makes Anime4K's integer texel reads match the clamp-to-edge sampling used by
- * the official GLSL. WebGPU leaves out-of-bounds textureLoad values undefined;
- * those values otherwise compound into visible edge errors in repeated passes.
- *
- * Calls are parsed with balanced delimiters instead of a regular expression
- * because the generated CNN coordinates contain nested constructors/comments.
- */
 export function clampTextureLoadCoordinates(source: string): string {
   if (source.startsWith(PATCH_MARKER)) return source;
 
@@ -221,8 +211,6 @@ export function clampTextureLoadCoordinates(source: string): string {
     const parsed = parseCall(source, openParenthesis);
     if (!parsed) break;
 
-    // Anime4K's CNN WGSL uses only 2D sampled textures at mip zero. Storage
-    // reads, array reads and nonzero mip reads are deliberately left alone.
     const mip = parsed.arguments.length === 3
       ? zeroLiteralIgnoringTrivia(parsed.arguments[2])
       : null;
@@ -245,42 +233,214 @@ export function clampTextureLoadCoordinates(source: string): string {
   return `${PATCH_MARKER}\n${chunks.join('')}`;
 }
 
-/**
- * The upstream WebGPU helper clips every residual-overlay result to [0, 1].
- * Official Anime4K GLSL returns the sum unchanged, preserving negative and
- * over-range RGBA16F values for a following restore/upscale pass. Clipping is
- * especially visible in A+A after its second pass, so remove only the exact
- * known helper statement and leave every model-authored clamp untouched.
- */
 export function preserveAnime4KIntermediateRange(source: string): string {
   if (!ANIME4K_OVERLAY_SIGNATURES.every(signature => source.includes(signature))) return source;
   return source.replace(CLAMPED_OVERLAY_RETURN, 'return color_bilinear + color_addon;');
 }
 
-/**
- * Facade used only for Anime4K pipelines. Canvas/context APIs keep the native
- * GPUDevice identity, while every WebGPU method remains bound to that device.
- */
+export function stripOutOfBoundsGuard(source: string): string {
+  const guardPattern = /let dim_out: vec2u = textureDimensions\(\w+\);\s*if \(pixel\.x >= dim_out\.x \|\| pixel\.y >= dim_out\.y\) \{\s*return;\s*\}/g;
+  let result = source;
+  let match: RegExpExecArray | null;
+  guardPattern.lastIndex = 0;
+  while ((match = guardPattern.exec(source)) !== null) {
+    const dimUses = source.match(/\bdim_out\b/g)?.length ?? 0;
+    if (dimUses !== 3) continue;
+    result = result.replace(match[0], '');
+    guardPattern.lastIndex = match.index + 1;
+  }
+  return result;
+}
+
+interface HelperInfo {
+  sampledIndex: number;
+  neg: boolean;
+  rel: boolean;
+}
+
+interface ConvTerm {
+  mat: string;
+  helperName: string;
+  ox: number;
+  oy: number;
+}
+
+interface ParsedConvShader {
+  sampledNames: string[];
+  helpers: Map<string, HelperInfo>;
+  terms: ConvTerm[];
+  bias: string | null;
+  hasMax4: boolean;
+}
+
+function parseConvShader(code: string): ParsedConvShader | null {
+  const bindings = [...code.matchAll(/@binding\((\d+)\)\s+var\s+(\w+):\s*([^;]+);/g)]
+    .map(m => ({ binding: Number(m[1]), name: m[2], type: m[3].trim() }))
+    .sort((a, b) => a.binding - b.binding);
+  const sampled = bindings.filter(b => b.type.startsWith('texture_2d'));
+  const storage = bindings.filter(b => b.type.startsWith('texture_storage_2d'));
+  if (sampled.length === 0 || storage.length !== 1) return null;
+  if (sampled.some((b, i) => b.binding !== i) || storage[0].binding !== sampled.length) return null;
+  const sampledIndexByName = new Map(sampled.map((b, i) => [b.name, i]));
+  const helpers = new Map<string, HelperInfo>();
+  const helperPatterns = [
+    /fn (go_\d+)\(pos: vec2u, x_off: i32, y_off: i32\) -> vec4f \{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*vec2i\(i32\(pos\.x\) \+ x_off, i32\(pos\.y\) \+ y_off\)/g,
+    /fn (g_\d+)\(pos: vec2u\) -> vec4f \{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*pos,/g,
+  ];
+  for (const pattern of helperPatterns) {
+    for (const m of code.matchAll(pattern)) {
+      const sampledIndex = sampledIndexByName.get(m[4]);
+      if (sampledIndex === undefined) return null;
+      helpers.set(m[1], { sampledIndex, neg: m[3] === '-', rel: Boolean(m[2]) });
+    }
+  }
+  const terms: ConvTerm[] = [];
+  for (const m of code.matchAll(/mat4x4<f32>\(([^)]*)\)\s*\*\s*(go_\d+)\(pixel\.xy,\s*(-?\d+),\s*(-?\d+)\)/g)) {
+    terms.push({ mat: m[1], helperName: m[2], ox: Number(m[3]), oy: Number(m[4]) });
+  }
+  for (const m of code.matchAll(/mat4x4<f32>\(([^)]*)\)\s*\*\s*(g_\d+)\(pixel\.xy\)/g)) {
+    terms.push({ mat: m[1], helperName: m[2], ox: 0, oy: 0 });
+  }
+  if (terms.length === 0) return null;
+  if (terms.some(t => !helpers.has(t.helperName))) return null;
+  const biasMatches = [...code.matchAll(/result \+= vec4f\(([^)]*)\);/g)];
+  const bias = biasMatches.length > 0 ? biasMatches[biasMatches.length - 1][1] : null;
+  if (!/textureStore\(\w+,\s*pixel\.xy,\s*result\);/.test(code)) return null;
+  return {
+    sampledNames: sampled.map(b => b.name),
+    helpers,
+    terms,
+    bias,
+    hasMax4: /fn max4\(/.test(code),
+  };
+}
+
+function helperExpr(helper: HelperInfo, valueName: string): string {
+  const core = helper.neg ? `-${valueName}` : valueName;
+  return helper.rel ? `max4(${core}, 0.0)` : core;
+}
+
+export function fuseConvShaders(shaders: string[]): string | null {
+  if (shaders.length < 2) return null;
+  const parsedList = shaders.map(parseConvShader);
+  if (parsedList.some(p => p === null)) return null;
+  const parsed = parsedList as ParsedConvShader[];
+  const first = parsed[0];
+  for (const p of parsed) {
+    if (p.sampledNames.length !== first.sampledNames.length) return null;
+    if (p.sampledNames.some((name, i) => name !== first.sampledNames[i])) return null;
+  }
+  const relByKey = new Map<string, boolean>();
+  for (const p of parsed) {
+    for (const helper of p.helpers.values()) {
+      const key = `${helper.sampledIndex}|${helper.neg ? 1 : 0}`;
+      const existing = relByKey.get(key);
+      if (existing !== undefined && existing !== helper.rel) return null;
+      relByKey.set(key, helper.rel);
+    }
+  }
+  const loadVarByKey = new Map<string, string>();
+  let loadBody = '';
+  let loadCounter = 0;
+  const varFor = (sampledIndex: number, ox: number, oy: number): string => {
+    const key = `${sampledIndex}|${ox}|${oy}`;
+    const existing = loadVarByKey.get(key);
+    if (existing) return existing;
+    const name = `v${loadCounter}`;
+    loadCounter += 1;
+    loadVarByKey.set(key, name);
+    loadBody += `  let ${name}: vec4f = textureLoad(${first.sampledNames[sampledIndex]}, vec2i(i32(pixel.x) + (${ox}), i32(pixel.y) + (${oy})), 0);\n`;
+    return name;
+  };
+  const termsPerOutput = parsed.map(p => p.terms.map(t => {
+    const helper = p.helpers.get(t.helperName) as HelperInfo;
+    const valueName = varFor(helper.sampledIndex, t.ox, t.oy);
+    return { mat: t.mat, expr: helperExpr(helper, valueName) };
+  }));
+  const inputCount = first.sampledNames.length;
+  const declarations = first.sampledNames.map((name, i) => `@group(0) @binding(${i}) var ${name}: texture_2d<f32>;`);
+  shaders.forEach((_, o) => {
+    declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
+  });
+  const max4Decl = [...relByKey.values()].some(Boolean)
+    ? `\nfn max4(vector: vec4f, value: f32) -> vec4f {\n  return max(vector, vec4f(value));\n}\n`
+    : '';
+  let body = loadBody;
+  shaders.forEach((_, o) => { body += `  var r${o}: vec4f = vec4f(0.0);\n`; });
+  termsPerOutput.forEach((terms, o) => {
+    for (const t of terms) body += `  r${o} += mat4x4<f32>(${t.mat}) * ${t.expr};\n`;
+  });
+  parsed.forEach((p, o) => {
+    if (p.bias !== null) body += `  r${o} += vec4f(${p.bias});\n`;
+  });
+  shaders.forEach((_, o) => { body += `  textureStore(out_${o}, pixel.xy, r${o});\n`; });
+  return `${declarations.join('\n')}\n${max4Decl}\n@compute\n@workgroup_size(8, 8)\nfn computeMain(@builtin(global_invocation_id) pixel: vec3u) {\n${body}}\n`;
+}
+
+export function foldShaderIntoOrigin(shader: string): string | null {
+  const storageMatch = shader.match(/@group\(0\) @binding\((\d+)\) var (\w+): texture_storage_2d<rgba16float, write>;/);
+  if (!storageMatch) return null;
+  let out = shader.replace(
+    storageMatch[0],
+    `@group(0) @binding(${storageMatch[1]}) var tex_origin_fold: texture_2d<f32>;\n@group(0) @binding(${Number(storageMatch[1]) + 1}) var ${storageMatch[2]}: texture_storage_2d<rgba16float, write>;`,
+  );
+  out = out.replace(/textureStore\((\w+),\s*pixel\.xy,\s*result\);/, 'textureStore($1, pixel.xy, result + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));');
+  return out === shader ? null : out;
+}
+
+export function convGroupBase(shader: string): { base: string; index: number } | null {
+  const m = shader.match(/\/\/ Name: ([^\n\r]+)/);
+  if (!m) return null;
+  const mm = m[1].trim().match(/^(.+tf)([12])?$/);
+  if (!mm) return null;
+  return { base: mm[1], index: mm[2] ? Number(mm[2]) : 0 };
+}
+
+interface VendorShaderPolicy {
+  fuseConvShaders: typeof fuseConvShaders;
+  foldShaderIntoOrigin: typeof foldShaderIntoOrigin;
+  convGroupBase: typeof convGroupBase;
+  stripOutOfBoundsGuard: typeof stripOutOfBoundsGuard;
+}
+
+interface VendorCoreState {
+  byDevice: WeakMap<object, unknown[]>;
+  producerByTexture: WeakMap<object, unknown>;
+  shaderPolicy?: VendorShaderPolicy;
+}
+
+function installVendorShaderPolicy(): void {
+  const key = Symbol.for('aniwebscale.core.v1');
+  const scope = globalThis as unknown as { [symbol: symbol]: VendorCoreState | undefined };
+  const state = scope[key] ?? (scope[key] = {
+    byDevice: new WeakMap(),
+    producerByTexture: new WeakMap(),
+  });
+  state.shaderPolicy = {
+    fuseConvShaders,
+    foldShaderIntoOrigin,
+    convGroupBase,
+    stripOutOfBoundsGuard,
+  };
+}
+
 export function createAnime4KShaderDevice(
   device: GPUDevice,
   onTextureCreated?: (texture: GPUTexture) => void,
 ): GPUDevice {
   const createShaderModule = device.createShaderModule.bind(device);
   const createTexture = device.createTexture.bind(device);
+  installVendorShaderPolicy();
   return new Proxy(device, {
     get(target, property) {
       if (property === 'createShaderModule') {
         return (descriptor: GPUShaderModuleDescriptor): GPUShaderModule => createShaderModule({
           ...descriptor,
-          code: preserveAnime4KIntermediateRange(clampTextureLoadCoordinates(descriptor.code)),
+          code: stripOutOfBoundsGuard(preserveAnime4KIntermediateRange(clampTextureLoadCoordinates(descriptor.code))),
         });
       }
       if (property === 'createTexture') {
         return (descriptor: GPUTextureDescriptor): GPUTexture => {
-          // The frame generation history copies the final pipeline output with
-          // copyTextureToTexture, which requires COPY_SRC on it. The output of
-          // the chain is only known after construction, so every pipeline
-          // texture carries the flag; intermediates simply never use it.
           const texture = createTexture({
             ...descriptor,
             usage: descriptor.usage | GPUTextureUsage.COPY_SRC,

@@ -2,7 +2,7 @@ import * as Anime4K from 'anime4k-webgpu';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
-import { createAnime4KShaderDevice } from '../../src/shared/wgsl-fidelity';
+import { createAnime4KShaderDevice } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';

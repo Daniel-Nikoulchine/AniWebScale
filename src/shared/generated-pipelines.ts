@@ -1,5 +1,7 @@
-import { Conv2d, DepthToSpace, Overlay } from 'anime4k-webgpu/core';
+import { Conv2d, Overlay } from 'anime4k-webgpu/core';
 import { CNN_SOFT_UL_OUTPUT } from './generated-soft-output';
+import { FusedConv2d, FusedDepthOverlay } from '../core/fused-conv';
+import { fuseConvShaders, stripOutOfBoundsGuard } from './wgsl-rewrite';
 import type {
   Anime4KPipeline,
   GeneratedKernelSet,
@@ -9,17 +11,63 @@ import type {
 interface PipelineDescriptor {
   device: GPUDevice;
   inputTexture: GPUTexture;
-  /**
-   * Optional per-effect runtime parameters. Anime4K ignores
-   * this; RealESRGAN reads `maxInferenceHeight` from it. Optional so existing
-   * call sites that only need device+inputTexture keep working unchanged.
-   */
   params?: { [key: string]: unknown };
+}
+
+type OverlayKind = 'soft' | 'depth';
+
+interface NetworkTopology {
+  readonly prefix: string;
+  readonly layers: number;
+  readonly kernelsPerLayer: 1 | 3;
+  readonly finalKernels: 1 | 3;
+  readonly overlay: OverlayKind;
+  readonly concatFromLayer: number;
+  readonly includesSource: boolean;
+}
+
+const TOPOLOGIES: Record<string, NetworkTopology> = {
+  CNNSoftUL: {
+    prefix: 'soft_ul',
+    layers: 8,
+    kernelsPerLayer: 3,
+    finalKernels: 1,
+    overlay: 'soft',
+    concatFromLayer: 3,
+    includesSource: true,
+  },
+  DenoiseCNNx2M: {
+    prefix: 'denoise_m',
+    layers: 7,
+    kernelsPerLayer: 1,
+    finalKernels: 1,
+    overlay: 'depth',
+    concatFromLayer: 0,
+    includesSource: false,
+  },
+  DenoiseCNNx2UL: {
+    prefix: 'denoise_ul',
+    layers: 7,
+    kernelsPerLayer: 3,
+    finalKernels: 3,
+    overlay: 'depth',
+    concatFromLayer: 2,
+    includesSource: false,
+  },
+};
+
+function layerKeys(topology: NetworkTopology, layer: number): string[] {
+  const prefix = layer === 0 ? 'conv2dtf' : `conv2d${layer}tf`;
+  return [prefix, `${prefix}1`, `${prefix}2`].slice(0, topology.kernelsPerLayer);
+}
+
+function finalKeys(topology: NetworkTopology): string[] {
+  if (topology.finalKernels === 1) return ['conv2dlasttf'];
+  return ['conv2dlasttf', 'conv2dlasttf1', 'conv2dlasttf2'];
 }
 
 abstract class GeneratedPipeline implements Anime4KPipeline {
   protected pipelines: Anime4KPipeline[] = [];
-
 
   public pass(encoder: GPUCommandEncoder): void {
     this.pipelines.forEach(pipeline => pipeline.pass(encoder));
@@ -39,119 +87,78 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     shaderWGSL: string,
     name: string,
   ): Anime4KPipeline {
-    const pipeline = new Conv2d({ device, inputTextures, shaderWGSL, name });
+    const pipeline = new Conv2d({ device, inputTextures, shaderWGSL: stripOutOfBoundsGuard(shaderWGSL), name });
     this.pipelines.push(pipeline);
     return pipeline;
   }
-}
 
-function createCnnSoftUl(kernels: GeneratedKernelSet): PipelineConstructor {
-  return class CNNSoftUL extends GeneratedPipeline {
-    constructor({ device, inputTexture }: PipelineDescriptor) {
-      super();
-      const groups: GPUTexture[][] = [];
+  protected convGroup(
+    device: GPUDevice,
+    inputTextures: GPUTexture[],
+    shaders: string[],
+    name: string,
+  ): GPUTexture[] {
+    if (shaders.length > 1 && fuseConvShaders(shaders)) {
+      const fused = new FusedConv2d({ device, inputTextures, shaders, name });
+      this.pipelines.push(fused);
+      return fused.outputTextures;
+    }
+    return shaders.map((shader, index) =>
+      this.conv(device, inputTextures, shader, shaders.length === 1 ? name : `${name}_${index}`).getOutputTexture());
+  }
 
-      groups.push([
-        this.conv(device, [inputTexture], kernels.conv2dtf, 'soft_ul_conv_0_0').getOutputTexture(),
-        this.conv(device, [inputTexture], kernels.conv2dtf1, 'soft_ul_conv_0_1').getOutputTexture(),
-        this.conv(device, [inputTexture], kernels.conv2dtf2, 'soft_ul_conv_0_2').getOutputTexture(),
-      ]);
+  protected assemble(
+    device: GPUDevice,
+    inputTexture: GPUTexture,
+    kernels: GeneratedKernelSet,
+    topology: NetworkTopology,
+  ): void {
+    const layers: GPUTexture[][] = [];
+    for (let layer = 0; layer < topology.layers; layer += 1) {
+      const inputs = layer === 0 ? [inputTexture] : layers[layer - 1];
+      layers.push(this.convGroup(
+        device,
+        inputs,
+        layerKeys(topology, layer).map(key => kernels[key]),
+        `${topology.prefix}_conv_${layer}`,
+      ));
+    }
 
-      for (let layer = 1; layer <= 7; layer += 1) {
-        const previous = groups[layer - 1];
-        groups.push([
-          this.conv(device, previous, kernels[`conv2d${layer}tf`], `soft_ul_conv_${layer}_0`).getOutputTexture(),
-          this.conv(device, previous, kernels[`conv2d${layer}tf1`], `soft_ul_conv_${layer}_1`).getOutputTexture(),
-          this.conv(device, previous, kernels[`conv2d${layer}tf2`], `soft_ul_conv_${layer}_2`).getOutputTexture(),
-        ]);
-      }
+    const features = topology.includesSource
+      ? [inputTexture, ...layers.slice(topology.concatFromLayer).flat()]
+      : layers.slice(topology.concatFromLayer).flat();
+    const finalShaders = topology.overlay === 'soft'
+      ? [CNN_SOFT_UL_OUTPUT]
+      : finalKeys(topology).map(key => kernels[key]);
+    const outputs = this.convGroup(device, features, finalShaders, `${topology.prefix}_output`);
 
-      const outputInputs = [inputTexture, ...groups.slice(3).flat()];
-      const correction = this.conv(device, outputInputs, CNN_SOFT_UL_OUTPUT, 'soft_ul_output');
+    if (topology.overlay === 'soft') {
       this.pipelines.push(new Overlay({
         device,
-        inputTextures: [inputTexture, correction.getOutputTexture()],
+        inputTextures: [inputTexture, outputs[0]],
         outputTextureSize: [inputTexture.width, inputTexture.height],
-        name: 'soft_ul_overlay',
+        name: `${topology.prefix}_overlay`,
       }));
+      return;
     }
-  };
+
+    this.pipelines.push(new FusedDepthOverlay({
+      device,
+      diffTextures: outputs.length === 3 ? outputs : [outputs[0], outputs[0], outputs[0]],
+      originTexture: inputTexture,
+      name: `${topology.prefix}_depth_overlay`,
+    }));
+  }
 }
 
-function createDenoiseCnnX2M(kernels: GeneratedKernelSet): PipelineConstructor {
-  return class DenoiseCNNx2M extends GeneratedPipeline {
+function pipelineFromTopology(
+  topology: NetworkTopology,
+  kernels: GeneratedKernelSet,
+): PipelineConstructor {
+  return class extends GeneratedPipeline {
     constructor({ device, inputTexture }: PipelineDescriptor) {
       super();
-      const featureTextures: GPUTexture[] = [];
-      let currentInputs = [inputTexture];
-
-      for (let layer = 0; layer <= 6; layer += 1) {
-        const key = layer === 0 ? 'conv2dtf' : `conv2d${layer}tf`;
-        const pipeline = this.conv(device, currentInputs, kernels[key], `denoise_m_conv_${layer}`);
-        const output = pipeline.getOutputTexture();
-        featureTextures.push(output);
-        currentInputs = [output];
-      }
-
-      const finalFeatures = this.conv(
-        device,
-        featureTextures,
-        kernels.conv2dlasttf,
-        'denoise_m_last',
-      ).getOutputTexture();
-      this.pipelines.push(new DepthToSpace({
-        device,
-        inputTextures: [finalFeatures, finalFeatures, finalFeatures],
-        name: 'denoise_m_depth_to_space',
-      }));
-      this.pipelines.push(new Overlay({
-        device,
-        inputTextures: [inputTexture, this.getOutputTexture()],
-        outputTextureSize: [inputTexture.width * 2, inputTexture.height * 2],
-        name: 'denoise_m_overlay',
-      }));
-    }
-  };
-}
-
-function createDenoiseCnnX2Ul(kernels: GeneratedKernelSet): PipelineConstructor {
-  return class DenoiseCNNx2UL extends GeneratedPipeline {
-    constructor({ device, inputTexture }: PipelineDescriptor) {
-      super();
-      const groups: GPUTexture[][] = [];
-
-      groups.push([
-        this.conv(device, [inputTexture], kernels.conv2dtf, 'denoise_ul_conv_0_0').getOutputTexture(),
-        this.conv(device, [inputTexture], kernels.conv2dtf1, 'denoise_ul_conv_0_1').getOutputTexture(),
-        this.conv(device, [inputTexture], kernels.conv2dtf2, 'denoise_ul_conv_0_2').getOutputTexture(),
-      ]);
-
-      for (let layer = 1; layer <= 6; layer += 1) {
-        const previous = groups[layer - 1];
-        groups.push([
-          this.conv(device, previous, kernels[`conv2d${layer}tf`], `denoise_ul_conv_${layer}_0`).getOutputTexture(),
-          this.conv(device, previous, kernels[`conv2d${layer}tf1`], `denoise_ul_conv_${layer}_1`).getOutputTexture(),
-          this.conv(device, previous, kernels[`conv2d${layer}tf2`], `denoise_ul_conv_${layer}_2`).getOutputTexture(),
-        ]);
-      }
-
-      const finalInputs = groups.slice(2).flat();
-      const finalOutputs = [
-        this.conv(device, finalInputs, kernels.conv2dlasttf, 'denoise_ul_last_0').getOutputTexture(),
-        this.conv(device, finalInputs, kernels.conv2dlasttf1, 'denoise_ul_last_1').getOutputTexture(),
-        this.conv(device, finalInputs, kernels.conv2dlasttf2, 'denoise_ul_last_2').getOutputTexture(),
-      ];
-      this.pipelines.push(new DepthToSpace({
-        device,
-        inputTextures: finalOutputs,
-        name: 'denoise_ul_depth_to_space',
-      }));
-      this.pipelines.push(new Overlay({
-        device,
-        inputTextures: [inputTexture, this.getOutputTexture()],
-        outputTextureSize: [inputTexture.width * 2, inputTexture.height * 2],
-        name: 'denoise_ul_overlay',
-      }));
+      this.assemble(device, inputTexture, kernels, topology);
     }
   };
 }
@@ -160,9 +167,5 @@ export function createGeneratedPipelineClass(
   className: 'CNNSoftUL' | 'DenoiseCNNx2M' | 'DenoiseCNNx2UL',
   kernels: GeneratedKernelSet,
 ): PipelineConstructor {
-  switch (className) {
-    case 'CNNSoftUL': return createCnnSoftUl(kernels);
-    case 'DenoiseCNNx2M': return createDenoiseCnnX2M(kernels);
-    case 'DenoiseCNNx2UL': return createDenoiseCnnX2Ul(kernels);
-  }
+  return pipelineFromTopology(TOPOLOGIES[className], kernels);
 }

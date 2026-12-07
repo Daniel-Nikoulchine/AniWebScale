@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clampTextureLoadCoordinates,
+  convGroupBase,
   createAnime4KShaderDevice,
+  foldShaderIntoOrigin,
+  fuseConvShaders,
   preserveAnime4KIntermediateRange,
-} from '../src/shared/wgsl-fidelity';
+  stripOutOfBoundsGuard,
+} from '../src/shared/wgsl-rewrite';
 
 describe('WGSL texture-load fidelity patch', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -133,8 +137,6 @@ fn load(tex: texture_2d<f32>, pos: vec2u) -> vec4f {
       format: 'rgba8unorm',
       usage: 0x04,
     })).toBe(texture);
-    // COPY_SRC is injected so the final pipeline output can feed the frame
-    // generation history copy; GPUTextureUsage.COPY_SRC === 0x01.
     expect(textureDescriptor?.usage).toBe(0x04 | 0x01);
     expect(textureReceiver).toBe(device);
     expect(trackedTexture).toBe(texture);
@@ -168,5 +170,137 @@ fn main(value: vec4f) -> vec4f {
   return clamp(value, vec4f(0), vec4f(1));
 }`;
     expect(preserveAnime4KIntermediateRange(modelShader)).toBe(modelShader);
+  });
+});
+
+describe('WGSL out-of-bounds guard strip', () => {
+  it('removes the standard guard when dim_out is only used there', () => {
+    const source = `
+@compute
+@workgroup_size(8, 8)
+fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
+  let dim_out: vec2u = textureDimensions(tex_out);
+  if (pixel.x >= dim_out.x || pixel.y >= dim_out.y) {
+    return;
+  }
+  textureStore(tex_out, pixel.xy, vec4f(0.0));
+}`;
+    const stripped = stripOutOfBoundsGuard(source);
+    expect(stripped).not.toContain('dim_out');
+    expect(stripped).toContain('textureStore(tex_out, pixel.xy, vec4f(0.0));');
+    expect(stripOutOfBoundsGuard(stripped)).toBe(stripped);
+  });
+
+  it('keeps the guard when dim_out is used elsewhere', () => {
+    const source = `
+fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
+  let dim_out: vec2u = textureDimensions(tex_out);
+  if (pixel.x >= dim_out.x || pixel.y >= dim_out.y) {
+    return;
+  }
+  let scale: vec2f = vec2f(dim_out);
+}`;
+    expect(stripOutOfBoundsGuard(source)).toBe(source);
+  });
+});
+
+function convKernel(outputName: string, matrix: string, bias: string): string {
+  return `
+@group(0) @binding(0) var in0: texture_2d<f32>;
+@group(0) @binding(1) var in1: texture_2d<f32>;
+@group(0) @binding(2) var in2: texture_2d<f32>;
+@group(0) @binding(3) var ${outputName}: texture_storage_2d<rgba16float, write>;
+fn max4(vector: vec4f, value: f32) -> vec4f {
+  return max(vector, vec4f(value));
+}
+
+fn go_0(pos: vec2u, x_off: i32, y_off: i32) -> vec4f {
+  return max4(textureLoad(in0, vec2i(i32(pos.x) + x_off, i32(pos.y) + y_off), 0), 0.0);
+}
+
+fn go_1(pos: vec2u, x_off: i32, y_off: i32) -> vec4f {
+  return max4(-textureLoad(in2, vec2i(i32(pos.x) + x_off, i32(pos.y) + y_off), 0), 0.0);
+}
+
+@compute
+@workgroup_size(8, 8)
+fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
+  let dim_out: vec2u = textureDimensions(${outputName});
+  if (pixel.x >= dim_out.x || pixel.y >= dim_out.y) {
+    return;
+  }
+
+  var result: vec4f = vec4f(0.0);
+  result += mat4x4<f32>(${matrix}) * go_0(pixel.xy, -1, -1);
+  result += mat4x4<f32>(${matrix}) * go_1(pixel.xy, 0, 1);
+  result += vec4f(${bias});
+  textureStore(${outputName}, pixel.xy, result);
+}
+`;
+}
+
+describe('conv shader fusion', () => {
+  const first = convKernel('out_a', '0.5, 0.25, 0.125, 0.0625, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12', '0.5, -0.5, 0.25, -0.25');
+  const second = convKernel('out_b', '1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1', '0.125, 0.25, 0.5, 1');
+
+  it('emits one dispatch with one shared load per tap', () => {
+    const code = fuseConvShaders([first, second]) as string;
+
+    expect(code).toContain('fn computeMain');
+    expect(code.match(/fn computeMain/g)).toHaveLength(1);
+    expect(code.match(/let v0: vec4f = textureLoad\(in0, vec2i\(i32\(pixel\.x\) \+ \(-1\), i32\(pixel\.y\) \+ \(-1\)\), 0\);/g)).toHaveLength(1);
+    expect(code).toContain('@group(0) @binding(3) var out_0: texture_storage_2d<rgba16float, write>;');
+    expect(code).toContain('@group(0) @binding(4) var out_1: texture_storage_2d<rgba16float, write>;');
+    expect(code).toContain('r0 += vec4f(0.5, -0.5, 0.25, -0.25);');
+    expect(code).toContain('r1 += vec4f(0.125, 0.25, 0.5, 1);');
+    expect(code).toContain('textureStore(out_1, pixel.xy, r1);');
+    expect(code).toContain('fn max4(vector: vec4f, value: f32) -> vec4f');
+    expect(code).not.toContain('dim_out');
+  });
+
+  it('keeps the relative reach helper intact', () => {
+    const code = fuseConvShaders([first, second]) as string;
+    expect(code).toContain('max4(-v');
+  });
+
+  it('refuses to fuse a single shader', () => {
+    expect(fuseConvShaders([first])).toBeNull();
+  });
+
+  it('refuses to fuse shaders with different sampled inputs', () => {
+    const other = second.replace('var in2: texture_2d<f32>;', 'var extra: texture_2d<f32>;');
+    expect(fuseConvShaders([first, other])).toBeNull();
+  });
+
+  it('refuses to fuse shaders that are not plain conv kernels', () => {
+    expect(fuseConvShaders([first, 'fn computeMain() {}'])).toBeNull();
+  });
+});
+
+describe('conv group folding', () => {
+  const shader = `
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(3) var depth_out: texture_storage_2d<rgba16float, write>;
+fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
+  var result: vec4f = textureLoad(tex, vec2i(pixel.xy), 0);
+  textureStore(depth_out, pixel.xy, result);
+}`;
+
+  it('moves the origin into the compute pass', () => {
+    const folded = foldShaderIntoOrigin(shader) as string;
+    expect(folded).toContain('@group(0) @binding(3) var tex_origin_fold: texture_2d<f32>;');
+    expect(folded).toContain('@group(0) @binding(4) var depth_out: texture_storage_2d<rgba16float, write>;');
+    expect(folded).toContain('textureStore(depth_out, pixel.xy, result + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));');
+  });
+
+  it('returns null when there is nothing to fold', () => {
+    expect(foldShaderIntoOrigin('fn computeMain() {}')).toBeNull();
+  });
+
+  it('reads the group index from the kernel name', () => {
+    expect(convGroupBase('// Name: conv2d1tf1\nfn go_0() {}')).toEqual({ base: 'conv2d1tf', index: 1 });
+    expect(convGroupBase('// Name: conv2dtf\nfn go_0() {}')).toEqual({ base: 'conv2dtf', index: 0 });
+    expect(convGroupBase('// Name: conv2dlasttf2\nfn go_0() {}')).toEqual({ base: 'conv2dlasttf', index: 2 });
+    expect(convGroupBase('fn go_0() {}')).toBeNull();
   });
 });

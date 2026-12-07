@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { parse } from 'acorn';
+import { CONV2D_MODULE, DEPTH_TO_SPACE_MODULE, OVERLAY_MODULE } from './anime4k-fused-core.mjs';
 
 const sourcePath = path.resolve('node_modules/anime4k-webgpu/lib/index.js');
 const outputDirectory = path.resolve('.generated/anime4k-webgpu');
@@ -35,10 +36,6 @@ function visit(node) {
 
 visit(ast);
 
-// Locate the webpack module table by its bootstrap marker
-// (`"use strict";var <id>={...modules...}`) rather than by object size. The
-// marker is stable for the pinned vendor bundle; the size heuristic remains
-// only as a fallback for unexpected bootstrap shapes.
 function locateModuleObject() {
   const bootstrap = /"use strict";\s*var\s+[A-Za-z_$][\w$]*\s*=\s*/.exec(source);
   if (bootstrap) {
@@ -81,6 +78,12 @@ function findExportModule(exportName) {
   return candidates[0][0];
 }
 
+const coreReplacementSources = new Map([
+  [findExportModule('Conv2d'), CONV2D_MODULE],
+  [findExportModule('DepthToSpace'), DEPTH_TO_SPACE_MODULE],
+  [findExportModule('Overlay'), OVERLAY_MODULE],
+]);
+
 function renderBundle(exportNames) {
   const syntheticEntryId = '999999';
   const exportModules = Object.fromEntries(
@@ -91,6 +94,7 @@ function renderBundle(exportNames) {
     .join(',');
   const syntheticEntry = `${syntheticEntryId}:(r,e,t)=>{t.r(e),t.d(e,{${exportGetters}})}`;
   const bundleSources = new Map(moduleSources);
+  for (const [moduleId, replacement] of coreReplacementSources) bundleSources.set(moduleId, moduleId + ':' + replacement);
   bundleSources.set(syntheticEntryId, syntheticEntry);
 
   const bundleDependencies = new Map(dependencies);

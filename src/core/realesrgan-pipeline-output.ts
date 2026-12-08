@@ -48,25 +48,27 @@ export class RealEsrganPipelineOutput {
     this.composer = RealEsrganGpuComposer.tryCreate(device as unknown as GPUDevice, outputTexture);
   }
 
-  private withCpuComposedTiles<T>(
+  private withCpuComposedTiles(
     tiled: TiledInferenceResult,
-    present: (composed: ReturnType<typeof composeTileResults>) => T,
-  ): T {
+    present: (composed: ReturnType<typeof composeTileResults>) => boolean,
+  ): boolean {
     if (isSingleFullCoverTile(tiled)) {
       return present(composeTileResults(tiled));
     }
     const outPixels = tiled.outWidth * tiled.outHeight;
     const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
-    const weightSumBuffer = this.pool.acquire(outPixels * 4);
     try {
-      return present(composeTileResults(
-        tiled,
-        new Float32Array(accumulatorBuffer),
-        new Float32Array(weightSumBuffer),
-      ));
+      let composed: ReturnType<typeof composeTileResults>;
+      try {
+        composed = composeTileResults(tiled, new Float32Array(accumulatorBuffer));
+      } catch (error) {
+        log.warn('[RealESRGAN] CPU compose unavailable; dropping frame', error);
+        this.notePresentedDropped();
+        return false;
+      }
+      return present(composed);
     } finally {
       this.pool.release(accumulatorBuffer);
-      this.pool.release(weightSumBuffer);
     }
   }
 

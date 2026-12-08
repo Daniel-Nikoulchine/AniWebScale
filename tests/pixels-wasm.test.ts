@@ -1,5 +1,5 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { describe, expect, it, beforeAll, vi } from 'vitest';
+import { describe, expect, it, beforeAll, afterEach, vi } from 'vitest';
 vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
 });
@@ -16,6 +16,10 @@ import {
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
+import {
+  __setPixelsModuleForTests,
+  type PixelsWasmModule,
+} from '../src/shared/pixels-wasm';
 
 interface PixelsModule {
   memory: WebAssembly.Memory;
@@ -249,7 +253,47 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
 
 });
 
+function composePlanarOracle(tiled: TiledInferenceResult): Float32Array {
+  const outWidth = tiled.outWidth;
+  const outHeight = tiled.outHeight;
+  const outPixels = outWidth * outHeight;
+  const acc = new Float32Array(3 * outPixels);
+  const weights = new Float32Array(outPixels);
+  const ramp = (index: number, length: number): number =>
+    Math.min(Math.min(index, length - 1 - index) + 1, tiled.featherWindow);
+  for (const tile of tiled.tiles) {
+    const upW = tile.width * 4;
+    const upH = tile.height * 4;
+    const tilePixels = upW * upH;
+    for (let row = 0; row < upH; row += 1) {
+      const wy = ramp(row, upH);
+      const srcRow = row * upW;
+      const outRowBase = (tile.y * 4 + row) * outWidth + tile.x * 4;
+      for (let col = 0; col < upW; col += 1) {
+        const weight = Math.min(ramp(col, upW), wy);
+        const srcIndex = srcRow + col;
+        const outIndex = outRowBase + col;
+        acc[outIndex] = acc[outIndex]! + tile.rgb[srcIndex]! * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tile.rgb[tilePixels + srcIndex]! * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tile.rgb[2 * tilePixels + srcIndex]! * weight;
+        weights[outIndex] = weights[outIndex]! + weight;
+      }
+    }
+  }
+  for (let i = 0; i < outPixels; i += 1) {
+    const w = weights[i] || 1;
+    acc[i] = acc[i]! / w;
+    acc[outPixels + i] = acc[outPixels + i]! / w;
+    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
+  }
+  return acc;
+}
+
 describe.skipIf(!pixelsAvailable)('pixels.wasm compose_planar', () => {
+  afterEach(() => {
+    __setPixelsModuleForTests(null);
+  });
+
   it('compose_planar_exec matches composeTileResults including uncovered pixels', () => {
     const makeRgb = (seed: number): Float32Array => {
       const rand = lcg(seed);
@@ -265,15 +309,17 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose_planar', () => {
       { x: 1, y: 0, width: 2, height: 2, rgb: makeRgb(22) },
     ];
     const tiled: TiledInferenceResult = { tiles, featherWindow: 4, outWidth: 14, outHeight: 8 };
-    const expected = composeTileResults(tiled);
+    const expected = composePlanarOracle(tiled);
     const batch = new Float32Array(tiles[0]!.rgb.length + tiles[1]!.rgb.length);
     batch.set(tiles[0]!.rgb, 0);
     batch.set(tiles[1]!.rgb, tiles[0]!.rgb.length);
     stageBatchValues(batch);
     stageTilePairs(tiles.map((tile) => [tile.x * 4, tile.y * 4] as const));
     pixels.compose_planar_exec(14, 8, 4, tiles.length, 8, 8);
-    const actual = readAccFloats(expected.rgb.length);
-    expectCloseF32(actual, expected.rgb);
+    const actual = readAccFloats(expected.length);
+    expectCloseF32(actual, expected);
+    __setPixelsModuleForTests(pixels as unknown as PixelsWasmModule);
+    expectCloseF32(composeTileResults(tiled).rgb, expected);
     for (let row = 0; row < 8; row += 1) {
       for (let col = 12; col < 14; col += 1) {
         const p = row * 14 + col;

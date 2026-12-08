@@ -90,7 +90,6 @@ interface ComposeOptions {
   singleTileMaxHeight: number;
   infer: TileInference;
   accumulator?: Float32Array;
-  weightSum?: Float32Array;
 }
 
 interface ComposedResult {
@@ -166,7 +165,6 @@ export function splitBatchedOutputTiles(
 export function composeTileResults(
   tiled: TiledInferenceResult,
   accumulator?: Float32Array,
-  weightSum?: Float32Array,
 ): ComposedResult {
   const outWidth = tiled.outWidth;
   const outHeight = tiled.outHeight;
@@ -178,53 +176,11 @@ export function composeTileResults(
   if (acc.length !== 3 * outPixels) {
     throw new Error(`composeTileResults: accumulator must hold ${3 * outPixels} floats, got ${acc.length}.`);
   }
-  const weights = weightSum ?? new Float32Array(outPixels);
-  if (weights.length !== outPixels) {
-    throw new Error(`composeTileResults: weightSum must hold ${outPixels} floats, got ${weights.length}.`);
+  const mod = readyPixelsModule();
+  if (!mod) throw new Error('composeTileResults: pixels.wasm module unavailable');
+  if (!composePlanarTilesWasm(mod, tiled.tiles, outWidth, outHeight, tiled.featherWindow, acc)) {
+    throw new Error('composeTileResults: pixels.wasm compose failed or tiles are not uniform');
   }
-  acc.fill(0);
-  weights.fill(0);
-  const featherWindow = tiled.featherWindow;
-
-  const pixelsModule = readyPixelsModule();
-  if (pixelsModule && composePlanarTilesWasm(pixelsModule, tiled.tiles, outWidth, outHeight, featherWindow, acc)) {
-    return { rgb: acc, width: outWidth, height: outHeight };
-  }
-
-  for (const tile of tiled.tiles) {
-    const upW = tile.width * 4;
-    const upH = tile.height * 4;
-    const baseX = tile.x * 4;
-    const baseY = tile.y * 4;
-
-    const fx = featherRamp(upW, featherWindow);
-    const fy = featherRamp(upH, featherWindow);
-
-    const tilePixels = upW * upH;
-    const tileRgb = tile.rgb;
-    for (let row = 0; row < upH; row += 1) {
-      const wy = fy[row]!;
-      const srcRow = row * upW;
-      const outRowBase = (baseY + row) * outWidth + baseX;
-      for (let col = 0; col < upW; col += 1) {
-        const weight = Math.min(fx[col]!, wy);
-        const srcIndex = srcRow + col;
-        const outIndex = outRowBase + col;
-        acc[outIndex] = acc[outIndex]! + tileRgb[srcIndex]! * weight;
-        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tileRgb[tilePixels + srcIndex]! * weight;
-        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tileRgb[2 * tilePixels + srcIndex]! * weight;
-        weights[outIndex] = weights[outIndex]! + weight;
-      }
-    }
-  }
-
-  for (let i = 0; i < outPixels; i += 1) {
-    const w = weights[i] || 1;
-    acc[i] = acc[i]! / w;
-    acc[outPixels + i] = acc[outPixels + i]! / w;
-    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
-  }
-
   return { rgb: acc, width: outWidth, height: outHeight };
 }
 

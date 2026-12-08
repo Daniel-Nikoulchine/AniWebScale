@@ -2,7 +2,6 @@ import './setup-worker-stub';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
 import {
-  composeTileResults,
   featherRamp,
   type InferredTile,
   type TiledInferenceResult,
@@ -62,8 +61,6 @@ const workerTiles1 = buildWorkerTiles(1, 64, 64);
 const workerTiles4 = buildWorkerTiles(4, 64, 64);
 const workerTiles9 = buildWorkerTiles(9, 64, 64);
 
-const tiled2x256 = buildTiledResult(2, 256, 256);
-
 const planar720 = makePlanarInput(1280, 720);
 const tiles720_512 = (() => {
   const tiles = [];
@@ -120,27 +117,6 @@ describe('buildComposeBuffers (GPU compose prep)', () => {
   });
   bench('9 tiles 64x64', () => {
     buildComposeBuffers(workerTiles9, 48);
-  });
-});
-
-describe('composeTileResults (CPU feather, shared)', () => {
-  bench('1 tile 64x64 -> 256x256', () => {
-    composeTileResults(tiled1);
-  });
-  bench('4 tiles 64x64 -> 512x512 (262k pixels)', () => {
-    composeTileResults(tiled4);
-  });
-  bench('9 tiles 64x64 -> 768x768 (589k pixels)', () => {
-    composeTileResults(tiled9);
-  });
-  bench('4 tiles with pooled buffers 64x64', () => {
-    const outPixels = tiled4.outWidth * tiled4.outHeight;
-    const acc = new Float32Array(3 * outPixels);
-    const w = new Float32Array(outPixels);
-    composeTileResults(tiled4, acc, w);
-  });
-  bench('2 tiles 256x256 -> 1024x512 (heavier)', () => {
-    composeTileResults(tiled2x256);
   });
 });
 

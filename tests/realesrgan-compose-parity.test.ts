@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it, beforeAll, afterAll, vi } from 'vitest';
 
 vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
@@ -14,6 +15,21 @@ import {
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
+import {
+  __setPixelsModuleForTests,
+  type PixelsWasmModule,
+} from '../src/shared/pixels-wasm';
+
+beforeAll(async () => {
+  if (!existsSync('wasm/pixels.wasm')) return;
+  const bytes = readFileSync('wasm/pixels.wasm');
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  __setPixelsModuleForTests(instance.exports as unknown as PixelsWasmModule);
+});
+
+afterAll(() => {
+  __setPixelsModuleForTests(null);
+});
 
 function planarTile(width: number, height: number, seed: number): Float32Array {
   const pixels = width * height;
@@ -32,8 +48,8 @@ function planarTile(width: number, height: number, seed: number): Float32Array {
 describe('compose parity (tensor vs worker)', () => {
   it('multi-tile feathered compose is byte-identical', () => {
     const tiles: InferredTile[] = [
-      { x: 0, y: 0, width: 2, height: 2, rgb: planarTile(2, 2, 1) },
-      { x: 1, y: 0, width: 2, height: 2, rgb: planarTile(2, 2, 2) },
+      { x: 0, y: 0, width: 2, height: 2, rgb: planarTile(8, 8, 1) },
+      { x: 1, y: 0, width: 2, height: 2, rgb: planarTile(8, 8, 2) },
     ];
     const tiled: TiledInferenceResult = { tiles, featherWindow: 4, outWidth: 3 * 4, outHeight: 2 * 4 };
     const tensor = composeTileResults(tiled);

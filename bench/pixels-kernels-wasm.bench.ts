@@ -2,10 +2,9 @@ import './setup-worker-stub';
 import { readFileSync, existsSync } from 'node:fs';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
-import {
-  composeTileResults,
-  type InferredTile,
-  type TiledInferenceResult,
+import type {
+  InferredTile,
+  TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
 
 interface PixelsModule {
@@ -73,20 +72,14 @@ const batch2x256 = concatTileRgbs(tiled2x256);
 const composeDescs4 = tileDescs(tiled4.tiles, 4);
 const composeDescs2x256 = tileDescs(tiled2x256.tiles, 4);
 const pooledAcc4 = new Float32Array(3 * tiled4.outWidth * tiled4.outHeight);
-const pooledWeights4 = new Float32Array(tiled4.outWidth * tiled4.outHeight);
 const pooledAcc2x256 = new Float32Array(3 * tiled2x256.outWidth * tiled2x256.outHeight);
-const pooledWeights2x256 = new Float32Array(tiled2x256.outWidth * tiled2x256.outHeight);
 
 const pixels = existsSync('wasm/pixels.wasm')
   ? (await WebAssembly.instantiate(readFileSync('wasm/pixels.wasm'), {})).instance.exports as unknown as PixelsModule
   : null;
 
-describe.skipIf(!pixels)('composePlanarTiles: JS vs WASM', () => {
+describe.skipIf(!pixels)('composePlanarTiles: WASM', () => {
   if (!pixels) return;
-
-  bench('JS: composeTileResults 4 tiles 64x64 -> 512x512 pooled', () => {
-    composeTileResults(tiled4, pooledAcc4, pooledWeights4);
-  }, { time: 500, warmupTime: 200, iterations: 10 });
 
   bench('WASM: compose_planar_exec 4 tiles 64x64 -> 512x512 pooled', () => {
     const batchOffset = pixels.stage_ptr(0, batch4.byteLength);
@@ -106,10 +99,6 @@ describe.skipIf(!pixels)('composePlanarTiles: JS vs WASM', () => {
     pooledAcc4.set(new Float32Array(
       pixels.memory.buffer, pixels.acc_output_ptr(), pixels.acc_output_len() / 4,
     ));
-  }, { time: 500, warmupTime: 200, iterations: 10 });
-
-  bench('JS: composeTileResults 2 tiles 256x256 -> 1024x512 pooled', () => {
-    composeTileResults(tiled2x256, pooledAcc2x256, pooledWeights2x256);
   }, { time: 500, warmupTime: 200, iterations: 10 });
 
   bench('WASM: compose_planar_exec 2 tiles 256x256 -> 1024x512 pooled', () => {

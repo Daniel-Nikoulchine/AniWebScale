@@ -118,12 +118,14 @@ session), no longer just await discipline.
 **Pixels Wasm (Main Thread)** — the content-thread instance of
 `wasm/pixels.wasm` (`src/shared/pixels-wasm.ts`), started fire-and-forget
 by `setupRealEsrganBrowserRuntime()`. Its only main-thread consumer is
-the CPU compose fallback: `composeTileResults` runs `compose_planar_exec`
-for uniform tiles when the module is ready and JS otherwise; a wasm trap
-disables the module for the session. The worker keeps its own instance
-for compose/downscale. Input/readback/pack conversions stay in JS:
-measured end-to-end (incl. staging copies) they are tie-or-slower than
-the JS loops, while compose is 2-4x faster in wasm.
+the CPU compose: `composeTileResults` runs `compose_planar_exec` for
+uniform tiles when the module is ready; there is no JS fallback — when
+the module is unavailable the frame is dropped by pipeline-output. The
+single-tile shortcut is unchanged (returns the tile rgb directly, no
+module needed). A wasm trap disables the module for the session. The
+worker keeps its own instance for compose/downscale. Input/readback/pack
+conversions stay in JS: measured end-to-end (incl. staging copies) they
+are tie-or-slower than the JS loops, while compose is 2-4x faster in wasm.
 
 **Precision (Auto)** — the model variant automatically chosen per device/EP;
 no user setting (`realesrganPrecision` removed). Policy in

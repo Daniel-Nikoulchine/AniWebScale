@@ -40,6 +40,46 @@ function expectCloseF32(actual: Float32Array, expected: Float32Array): void {
   expect(maxDiff).toBeLessThan(1e-6);
 }
 
+function rampValue(index: number, length: number, feather: number): number {
+  return Math.min(Math.min(index, length - 1 - index) + 1, feather);
+}
+
+function composeOracle(tiled: TiledInferenceResult): Float32Array {
+  const outWidth = tiled.outWidth;
+  const outHeight = tiled.outHeight;
+  const outPixels = outWidth * outHeight;
+  const acc = new Float32Array(3 * outPixels);
+  const weights = new Float32Array(outPixels);
+  for (const tile of tiled.tiles) {
+    const upW = tile.width * 4;
+    const upH = tile.height * 4;
+    const tilePixels = upW * upH;
+    const baseX = tile.x * 4;
+    const baseY = tile.y * 4;
+    for (let row = 0; row < upH; row += 1) {
+      const wy = rampValue(row, upH, tiled.featherWindow);
+      const srcRow = row * upW;
+      const outRowBase = (baseY + row) * outWidth + baseX;
+      for (let col = 0; col < upW; col += 1) {
+        const weight = Math.min(rampValue(col, upW, tiled.featherWindow), wy);
+        const srcIndex = srcRow + col;
+        const outIndex = outRowBase + col;
+        acc[outIndex] = acc[outIndex]! + tile.rgb[srcIndex]! * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tile.rgb[tilePixels + srcIndex]! * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tile.rgb[2 * tilePixels + srcIndex]! * weight;
+        weights[outIndex] = weights[outIndex]! + weight;
+      }
+    }
+  }
+  for (let i = 0; i < outPixels; i += 1) {
+    const w = weights[i] || 1;
+    acc[i] = acc[i]! / w;
+    acc[outPixels + i] = acc[outPixels + i]! / w;
+    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
+  }
+  return acc;
+}
+
 function makeTiles(seedBase: number): InferredTile[] {
   const makeRgb = (seed: number): Float32Array => {
     const rand = lcg(seed);
@@ -78,6 +118,19 @@ describe('pixels wasm loader without an extension runtime', () => {
     await expect(startPixelsWasmLoad()).resolves.toBeNull();
     expect(readyPixelsModule()).toBeNull();
   });
+
+  it('composeTileResults throws without a module but the single-tile shortcut still returns', () => {
+    const tiled = makeTiled(61);
+    expect(() => composeTileResults(tiled)).toThrow('pixels.wasm module unavailable');
+    const rgb = tiled.tiles[0]!.rgb;
+    const single: TiledInferenceResult = {
+      tiles: [{ x: 0, y: 0, width: 2, height: 2, rgb }],
+      featherWindow: 4,
+      outWidth: 8,
+      outHeight: 8,
+    };
+    expect(composeTileResults(single).rgb).toBe(rgb);
+  });
 });
 
 describe.skipIf(!pixelsAvailable)('pixels wasm loader compose integration', () => {
@@ -96,30 +149,26 @@ describe.skipIf(!pixelsAvailable)('pixels wasm loader compose integration', () =
     expect(readyPixelsModule()).toBeNull();
   });
 
-  it('composeTileResults multi-tile matches the JS reference', () => {
+  it('composeTileResults multi-tile matches the scalar oracle', () => {
     const tiled = makeTiled(21);
-    const expected = composeTileResults(tiled).rgb.slice();
+    const expected = composeOracle(tiled);
     __setPixelsModuleForTests(pixels);
     const actual = composeTileResults(tiled).rgb;
     expectCloseF32(actual, expected);
   });
 
-  it('composeTileResults with pooled buffers matches the JS reference', () => {
+  it('composeTileResults with a pooled accumulator matches the scalar oracle', () => {
     const tiled = makeTiled(31);
-    const outPixels = tiled.outWidth * tiled.outHeight;
-    const expectedAcc = new Float32Array(3 * outPixels);
-    const expectedWeights = new Float32Array(outPixels);
-    const expected = composeTileResults(tiled, expectedAcc, expectedWeights).rgb.slice();
+    const expected = composeOracle(tiled);
     __setPixelsModuleForTests(pixels);
-    const actualAcc = new Float32Array(3 * outPixels);
-    const actualWeights = new Float32Array(outPixels);
-    const actual = composeTileResults(tiled, actualAcc, actualWeights).rgb;
-    expectCloseF32(actual, expected);
+    const acc = new Float32Array(3 * tiled.outWidth * tiled.outHeight);
+    const composed = composeTileResults(tiled, acc);
+    expect(composed.rgb).toBe(acc);
+    expectCloseF32(composed.rgb, expected);
   });
 
-  it('a trapping compose exec disables the module and falls back to JS', () => {
+  it('a trapping compose exec throws and disables the module', () => {
     const tiled = makeTiled(41);
-    const expected = composeTileResults(tiled).rgb.slice();
     const fake = {
       memory: pixels!.memory,
       stage_ptr: pixels!.stage_ptr,
@@ -131,14 +180,12 @@ describe.skipIf(!pixelsAvailable)('pixels wasm loader compose integration', () =
     } as unknown as PixelsWasmModule;
     __setPixelsModuleForTests(fake);
     expect(readyPixelsModule()).toBe(fake);
-    const actual = composeTileResults(tiled).rgb;
-    expectCloseF32(actual, expected);
+    expect(() => composeTileResults(tiled)).toThrow('pixels.wasm compose failed');
     expect(readyPixelsModule()).toBeNull();
   });
 
-  it('a partial fake without compose_planar_exec degrades to JS without disabling', () => {
+  it('a partial fake without compose_planar_exec throws without disabling', () => {
     const tiled = makeTiled(51);
-    const expected = composeTileResults(tiled).rgb.slice();
     const fake = {
       memory: pixels!.memory,
       stage_ptr: pixels!.stage_ptr,
@@ -146,8 +193,22 @@ describe.skipIf(!pixelsAvailable)('pixels wasm loader compose integration', () =
       acc_output_len: pixels!.acc_output_len,
     } as unknown as PixelsWasmModule;
     __setPixelsModuleForTests(fake);
-    const actual = composeTileResults(tiled).rgb;
-    expectCloseF32(actual, expected);
+    expect(() => composeTileResults(tiled)).toThrow('pixels.wasm compose failed');
     expect(readyPixelsModule()).toBe(fake);
+  });
+
+  it('non-uniform tiles throw without disabling the module', () => {
+    const tiles = makeTiles(71);
+    const small = new Float32Array(3 * 4 * 4);
+    small.fill(0.5);
+    const tiled: TiledInferenceResult = {
+      tiles: [...tiles, { x: 2, y: 0, width: 1, height: 1, rgb: small }],
+      featherWindow: 4,
+      outWidth: 14,
+      outHeight: 8,
+    };
+    __setPixelsModuleForTests(pixels);
+    expect(() => composeTileResults(tiled)).toThrow('pixels.wasm compose failed');
+    expect(readyPixelsModule()).toBe(pixels);
   });
 });

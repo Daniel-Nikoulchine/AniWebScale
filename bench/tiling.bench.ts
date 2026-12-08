@@ -1,5 +1,6 @@
 import './setup-worker-stub';
-import { bench, describe } from 'vitest';
+import { describe } from 'vitest';
+import { bench } from './bench-profile';
 import { adaptiveRealEsrganTiling, planRealEsrganTiles } from '../src/shared/realesrgan-tile-geometry.js';
 import { planUniformTiles } from '../src/worker/realesrgan-inference-worker.js';
 

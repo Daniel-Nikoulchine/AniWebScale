@@ -5,11 +5,11 @@ import {
   requestNativeConsent,
   resetNativeConsent,
 } from './shared/native-consent';
-import { IframeSiteAccessManager, type FrameAccessReply } from './background/iframe-site-access';
-import { settingsApplyMessage, siteAccessResultMessage } from './shared/runtime-messages';
+import { settingsApplyMessage } from './shared/runtime-messages';
 import {
+  createIframeSiteAccessManager,
   synchronizeRegisteredContentScripts,
-  injectSiteScripts,
+  type FrameAccessReply,
 } from './site-access';
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
 import { NativeSession } from './background/native-session';
@@ -64,32 +64,7 @@ async function requestOriginConsent(tabId: number, origin: string): Promise<bool
   return requestNativeConsent(origin, message => sendToFrame(tabId, 0, message));
 }
 
-const iframeSiteAccess = new IframeSiteAccessManager({
-  contains: patterns => chrome.permissions.contains({ origins: patterns }),
-  request: patterns => chrome.permissions.request({ origins: patterns }),
-  synchronize: () => updateSiteAccess(),
-  inject: injectSiteScripts,
-  notify: (tabId, origin, outcome, applied) => {
-    void chrome.tabs.sendMessage(
-      tabId,
-      siteAccessResultMessage({ origin, outcome, applied }),
-      { frameId: 0 },
-    ).catch(() => undefined);
-  },
-  openGrantPage: (origin, tabId) => {
-    setTimeout(() => {
-      const query = new URLSearchParams({ origin });
-      if (tabId !== undefined) query.set('tabId', String(tabId));
-      void chrome.windows.create({
-        url: chrome.runtime.getURL(`grant.html?${query.toString()}`),
-        type: 'popup',
-        width: 500,
-        height: 480,
-      });
-    }, 200);
-  },
-  now: () => Date.now(),
-});
+const iframeSiteAccess = createIframeSiteAccessManager(() => updateSiteAccess());
 
 function requestFrameSiteAccess(
   origin: string,

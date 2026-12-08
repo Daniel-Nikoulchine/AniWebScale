@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IframeSiteAccessManager, type IframeSiteAccessDeps } from '../src/background/iframe-site-access';
+import { IframeSiteAccessManager, type IframeSiteAccessDeps } from '../src/site-access';
 import { iframeOriginForAccess, looksLikeEmbeddedPlayer } from '../src/core/iframe-site-access';
 
 

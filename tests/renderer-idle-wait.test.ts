@@ -64,7 +64,7 @@ describe('renderer idle waits', () => {
       flushGeneratedFrame: vi.fn(),
       createFrameGenerationResources: vi.fn(),
       generatedFrameAnimationId: null,
-      presentation: { attach: vi.fn() },
+      attachPresentationTexture: vi.fn(),
       rebuilding: true,
     });
     renderer.buildPipelines = vi.fn(async () => undefined);
@@ -83,7 +83,7 @@ describe('renderer idle waits', () => {
     await vi.advanceTimersByTimeAsync(1);
     await updating;
     expect(renderer.buildPipelines).toHaveBeenCalledOnce();
-    expect(renderer.presentation.attach).toHaveBeenCalledTimes(1);
+    expect(renderer.attachPresentationTexture).toHaveBeenCalledTimes(1);
     expect(renderer.effects).toEqual([{ className: 'X' }]);
     expect(renderer.canvas).toEqual({ width: 2, height: 2 });
   });

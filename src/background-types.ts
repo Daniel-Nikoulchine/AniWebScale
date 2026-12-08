@@ -2,7 +2,7 @@ import type {
   NativeConfiguration,
   NativeMetricsEvent,
 } from './native/protocol';
-import { NATIVE_SESSION_VERSION, type NativeCaptureKind } from './shared/session-recovery';
+import { NATIVE_SESSION_VERSION, type NativeCaptureKind } from './background/session-recovery';
 
 export interface PreparedVideo {
   ok: boolean;

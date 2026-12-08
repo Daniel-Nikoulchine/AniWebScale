@@ -5,9 +5,9 @@ import type { EnhancementMode, QualityTier, RenderBackend } from '../../types';
 import { renderEnhancementSelects, refreshEnhancementControlLabels, renderEnhancementToggles } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { DEFAULT_SETTINGS, getSettings } from '../../utils/settings';
-import { readTheme, type ThemeMode } from '../../utils/local-settings';
+import { readTheme, type ThemeMode } from '../../utils/settings-change';
 import { themeManager } from '../theme-manager';
-import { applySettings } from '../../utils/apply-settings';
+import { applySettings } from '../../utils/settings-change';
 import { relocalize, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 
 document.addEventListener('DOMContentLoaded', async () => {

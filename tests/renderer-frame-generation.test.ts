@@ -28,12 +28,10 @@ function createRenderer(): any {
   renderer.generatedFrameAnimationId = null;
   renderer.frameGenerationStartedAt = 0;
   renderer.playbackFlushPending = false;
-  renderer.presentation = {
-    ensureHistory: vi.fn(() => makeHistory()),
-    releaseHistory: vi.fn(),
-    writeFactor: vi.fn(),
-    present: vi.fn(),
-  };
+  renderer.ensurePresentationHistory = vi.fn(() => makeHistory());
+  renderer.releasePresentationHistory = vi.fn();
+  renderer.writePresentationFactor = vi.fn();
+  renderer.presentFrame = vi.fn();
   return renderer;
 }
 
@@ -57,11 +55,11 @@ describe('frame-generation presentation resources', () => {
   it('seeds both history orientations, then swaps and captures the next frame', () => {
     const history = makeHistory();
     const renderer = createRenderer();
-    renderer.presentation.ensureHistory = vi.fn(() => history);
-    const writeFactor = renderer.presentation.writeFactor;
+    renderer.ensurePresentationHistory = vi.fn(() => history);
+    const writeFactor = renderer.writePresentationFactor;
 
     renderer.createFrameGenerationResources();
-    expect(renderer.presentation.ensureHistory).toHaveBeenCalledWith(true);
+    expect(renderer.ensurePresentationHistory).toHaveBeenCalledWith(true);
 
     const encoder = { copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder;
     expect(renderer.prepareGeneratedFrame(encoder)).toBe(false);
@@ -77,7 +75,7 @@ describe('frame-generation presentation resources', () => {
 
   it('releases the history the host owns when resources are rebuilt', () => {
     const renderer = createRenderer();
-    const releaseHistory = renderer.presentation.releaseHistory;
+    const releaseHistory = renderer.releasePresentationHistory;
 
     renderer.createFrameGenerationResources();
     expect(renderer.frameGenerationHistory).not.toBeNull();
@@ -94,7 +92,7 @@ describe('frame-generation presentation resources', () => {
     vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame);
     vi.stubGlobal('requestAnimationFrame', requestAnimationFrame);
     const renderer = createRenderer();
-    const presentFrame = renderer.presentation.present;
+    const presentFrame = renderer.presentFrame;
     const videoState = { paused: false, ended: false };
     renderer.video = videoState;
     seedHistory(renderer);
@@ -114,7 +112,7 @@ describe('frame-generation presentation resources', () => {
     const renderer = createRenderer();
     renderer.video = { paused: true, ended: false };
     renderer.frameProcessing = true;
-    const presentFrame = renderer.presentation.present;
+    const presentFrame = renderer.presentFrame;
     seedHistory(renderer);
 
     renderer.onGeneratedPlaybackStopped();
@@ -267,7 +265,7 @@ describe('frame-generation presentation resources', () => {
     renderer.pipelines = [];
     renderer.prepareGeneratedFrame = vi.fn(() => false);
     renderer.scheduleGeneratedIntermediateFrame = vi.fn();
-    renderer.presentation = { encode: vi.fn() };
+    renderer.encodePresentation = vi.fn();
     renderer.recordStats = vi.fn();
     renderer.firstFrameRendered = false;
     renderer.onFirstFrameRendered = vi.fn();
@@ -339,7 +337,7 @@ describe('frame-generation presentation resources', () => {
     renderer.copyCurrentVideoFrame = vi.fn(async () => undefined);
     renderer.pipelines = [];
     renderer.prepareGeneratedFrame = vi.fn(() => { throw new Error('lost device'); });
-    renderer.presentation = { encode: vi.fn() };
+    renderer.encodePresentation = vi.fn();
     renderer.runAfterSubmit = vi.fn();
     renderer.droppedFrames = 0;
     renderer.onError = vi.fn();
@@ -350,7 +348,7 @@ describe('frame-generation presentation resources', () => {
 
     await expect(renderer.processFrame()).resolves.toBe(false);
     expect(renderer.droppedFrames).toBe(1);
-    expect(renderer.presentation.encode).not.toHaveBeenCalled();
+    expect(renderer.encodePresentation).not.toHaveBeenCalled();
     expect(renderer.runAfterSubmit).toHaveBeenCalledOnce();
     expect(renderer.onError).not.toHaveBeenCalled();
   });

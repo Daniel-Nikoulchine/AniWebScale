@@ -89,6 +89,8 @@ describe('VideoEnhancer native session events (real instance)', () => {
   function createEnhancer() {
     const overlay = {
       getCanvas: vi.fn(),
+      sizeCanvas: vi.fn(() => true),
+      canvasSize: vi.fn(() => ({ width: 0, height: 0 })),
       showCanvas: vi.fn(),
       hideCanvas: vi.fn(),
       setStats: vi.fn(),

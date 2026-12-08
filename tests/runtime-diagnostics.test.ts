@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectVideoDiagnostics } from '../src/ui/options/runtime-diagnostics';
+import { collectVideoDiagnostics } from '../src/ui/options/diagnostics';
 
 const snapshot = { presentation: 'webgpu', inference: 'anime4k', mode: 'B', quality: 'M', source: { width: 640, height: 360 }, output: { width: 1920, height: 1080 }, effectiveCap: null, fps: 24, lastError: null };
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });

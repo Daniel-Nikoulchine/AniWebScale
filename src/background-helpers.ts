@@ -3,7 +3,7 @@ import { NATIVE_PROTOCOL_VERSION, type NativeConfiguration } from './native/prot
 import {
   parseHttpOrigin,
   resolveNativeMessageOrigin,
-} from './shared/native-session-messages';
+} from './shared/runtime-messages';
 
 export function generateNonce(): string {
   const bytes = new Uint8Array(16);

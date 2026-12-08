@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Presentation } from '../src/core/presentation';
+import { Renderer } from '../src/core/renderer';
 
 function gpuTexture(width: number, height: number, label = ''): GPUTexture {
   return {
@@ -98,16 +98,28 @@ describe('presentation module', () => {
   async function createPresentation() {
     const { device, recorder } = fakeDevice();
     const { context, canvasTexture } = fakeContext();
-    const presentation = new Presentation(device, context, 'bgra8unorm');
-    await presentation.initialize();
-    presentation.attach(gpuTexture(640, 360, 'final'));
+    const presentation = Object.create(Renderer.prototype) as any;
+    presentation.device = device;
+    presentation.context = context;
+    presentation.format = 'bgra8unorm';
+    presentation.presentationPipeline = null;
+    presentation.presentationBindGroupLayout = null;
+    presentation.presentationBindGroup = null;
+    presentation.presentationSampler = null;
+    presentation.presentationUniform = null;
+    presentation.presentationFinalTexture = null;
+    presentation.presentationHistoryTextures = null;
+    presentation.presentationHistoryBindGroups = null;
+    presentation.presentationHistoryIndex = 0;
+    await presentation.initializePresentation();
+    presentation.attachPresentationTexture(gpuTexture(640, 360, 'final'));
     return { presentation, device, recorder, canvasTexture, context };
   }
 
   it('encodes one full-screen draw into the canvas', async () => {
     const { presentation, recorder, canvasTexture } = await createPresentation();
 
-    presentation.encode(encoder(recorder));
+    presentation.encodePresentation(encoder(recorder));
 
     expect(recorder.renderPasses).toHaveLength(1);
     expect(recorder.renderPasses[0].draws).toEqual([6]);
@@ -120,7 +132,7 @@ describe('presentation module', () => {
     const { presentation, recorder } = await createPresentation();
     const factor = new Float32Array([1, 0, 0, 0]);
 
-    presentation.writeFactor(factor);
+    presentation.writePresentationFactor(factor);
 
     expect(recorder.written).toHaveLength(1);
     expect(recorder.written[0][1]).toBe(0);
@@ -130,7 +142,7 @@ describe('presentation module', () => {
   it('returns no history while frame generation is disabled', async () => {
     const { presentation, recorder } = await createPresentation();
 
-    expect(presentation.ensureHistory(false)).toBeNull();
+    expect(presentation.ensurePresentationHistory(false)).toBeNull();
     expect(recorder.textures.filter(texture => texture.label === 'Frame generation history')).toHaveLength(0);
   });
 
@@ -138,7 +150,7 @@ describe('presentation module', () => {
     const { presentation, recorder } = await createPresentation();
     const commandEncoder = encoder(recorder);
 
-    const history = presentation.ensureHistory(true);
+    const history = presentation.ensurePresentationHistory(true);
     const [first, second] = recorder.textures.filter(texture => texture.label === 'Frame generation history');
 
     expect(history).not.toBeNull();
@@ -152,7 +164,7 @@ describe('presentation module', () => {
     history!.capture(commandEncoder);
     expect(recorder.copies.at(-1)?.destination.texture).toBe(first);
 
-    presentation.releaseHistory();
+    presentation.releasePresentationHistory();
     expect(first.destroy).toHaveBeenCalled();
     expect(second.destroy).toHaveBeenCalled();
   });
@@ -161,7 +173,7 @@ describe('presentation module', () => {
     const { presentation, recorder } = await createPresentation();
     const before = recorder.bindGroups.length;
 
-    presentation.ensureHistory(true);
+    presentation.ensurePresentationHistory(true);
 
     const [first, second] = recorder.textures.filter(texture => texture.label === 'Frame generation history');
     expect(recorder.bindGroups.length).toBe(before + 2);
@@ -172,7 +184,7 @@ describe('presentation module', () => {
   it('presents a frame with its own encoder and submit', async () => {
     const { presentation, recorder, canvasTexture } = await createPresentation();
 
-    presentation.present(new Float32Array([0, 1, 0, 0]), 'Frame generation pause flush');
+    presentation.presentFrame(new Float32Array([0, 1, 0, 0]), 'Frame generation pause flush');
 
     expect(recorder.written).toHaveLength(1);
     expect(recorder.submitted).toBe(1);

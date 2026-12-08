@@ -6,7 +6,7 @@ import {
   PRESENT_PREVIOUS_FRAME,
   PRESENT_INTERMEDIATE_FRAME,
   INTERPOLATION_UNIFORM_BINDING,
-} from '../src/core/presentation-protocol';
+} from '../src/core/renderer';
 
 describe('OverloadTracker', () => {
   it('does not warn before the window elapses', () => {
@@ -59,7 +59,7 @@ describe('presentation protocol', () => {
   });
 
   it('matches the interpolation uniform binding declared in the actual WGSL shader', () => {
-    const presentation = readFileSync(new URL('../src/core/presentation.ts', import.meta.url), 'utf8');
+    const presentation = readFileSync(new URL('../src/core/renderer.ts', import.meta.url), 'utf8');
     const shader = presentation.match(/const adaptivePresentationWGSL = `([\s\S]*?)`;/)?.[1];
     const binding = shader?.match(/@group\(0\)\s*@binding\((\d+)\)\s*var<uniform> interpolationFactor/);
     expect(binding).not.toBeNull();

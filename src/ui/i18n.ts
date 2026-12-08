@@ -1,6 +1,6 @@
 import enCatalogJson from '../../public/_locales/en/messages.json';
 import deCatalogJson from '../../public/_locales/de/messages.json';
-import { isUiLanguage, type UiLanguage } from '../utils/local-settings';
+import { isUiLanguage, type UiLanguage } from '../utils/settings-change';
 
 
 export type { UiLanguage };

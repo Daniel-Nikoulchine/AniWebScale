@@ -16,13 +16,190 @@ import {
 } from './pipeline-types';
 import { OverloadTracker } from './render-stats';
 import type { FrameGenerationHistory } from './frame-generation';
-import {
-  PRESENT_CURRENT_FRAME,
-  PRESENT_INTERMEDIATE_FRAME,
-  PRESENT_PREVIOUS_FRAME,
-} from './presentation-protocol';
-import { Presentation } from './presentation';
 import { EventScope } from '../shared/event-scope';
+
+export const PRESENT_CURRENT_FRAME: Float32Array<ArrayBuffer> = new Float32Array([1, 0, 0, 0]);
+export const PRESENT_PREVIOUS_FRAME: Float32Array<ArrayBuffer> = new Float32Array([0, 0, 0, 0]);
+export const PRESENT_INTERMEDIATE_FRAME: Float32Array<ArrayBuffer> = new Float32Array([0.5, 0, 0, 0]);
+
+export const INTERPOLATION_UNIFORM_BINDING = 3 as const;
+
+const fullscreenQuadWGSL = `
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+}
+
+@vertex
+fn vertexMain(@builtin(vertex_index) index: u32) -> VertexOutput {
+  const positions = array(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
+  );
+  const uvs = array(
+    vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0),
+    vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(1.0, 0.0)
+  );
+  var output: VertexOutput;
+  output.position = vec4f(positions[index], 0.0, 1.0);
+  output.uv = uvs[index];
+  return output;
+}
+`;
+
+const adaptivePresentationWGSL = `
+@group(0) @binding(0) var sourceSampler: sampler;
+@group(0) @binding(1) var previousTexture: texture_2d<f32>;
+@group(0) @binding(2) var currentTexture: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> interpolationFactor: vec4f;
+
+fn catmullRomWeight(value: f32) -> f32 {
+  let x = abs(value);
+  if (x < 1.0) {
+    return 1.5 * x * x * x - 2.5 * x * x + 1.0;
+  }
+  if (x < 2.0) {
+    return -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0;
+  }
+  return 0.0;
+}
+
+fn sampleCurrentCatmullRom(uv: vec2f, dimensions: vec2f) -> vec4f {
+  let texelPosition = uv * dimensions - vec2f(0.5);
+  let base = floor(texelPosition);
+  let fraction = texelPosition - base;
+  var accumulated = vec4f(0.0);
+  var weightSum = 0.0;
+
+  for (var y: i32 = -1; y <= 2; y += 1) {
+    for (var x: i32 = -1; x <= 2; x += 1) {
+      let offset = vec2f(f32(x), f32(y));
+      let weight = catmullRomWeight(offset.x - fraction.x)
+        * catmullRomWeight(offset.y - fraction.y);
+      let sampleUv = (base + offset + vec2f(0.5)) / dimensions;
+      accumulated += textureSampleLevel(currentTexture, sourceSampler, sampleUv, 0.0) * weight;
+      weightSum += weight;
+    }
+  }
+
+  return accumulated / max(weightSum, 0.00001);
+}
+
+fn sampleCurrentAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) -> vec4f {
+  let countX = select(1u, u32(clamp(ceil(footprint.x * 2.0), 2.0, 8.0)), footprint.x > 1.05);
+  let countY = select(1u, u32(clamp(ceil(footprint.y * 2.0), 2.0, 8.0)), footprint.y > 1.05);
+  var accumulated = vec4f(0.0);
+  for (var y: u32 = 0u; y < 8u; y += 1u) {
+    if (y >= countY) { continue; }
+    let offsetY = ((f32(y) + 0.5) / f32(countY) - 0.5) * footprint.y;
+    for (var x: u32 = 0u; x < 8u; x += 1u) {
+      if (x >= countX) { continue; }
+      let offsetX = ((f32(x) + 0.5) / f32(countX) - 0.5) * footprint.x;
+      accumulated += textureSampleLevel(
+        currentTexture,
+        sourceSampler,
+        uv + vec2f(offsetX, offsetY) / dimensions,
+        0.0,
+      );
+    }
+  }
+  return accumulated / f32(countX * countY);
+}
+
+fn samplePreviousAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) -> vec4f {
+  let countX = select(1u, u32(clamp(ceil(footprint.x * 2.0), 2.0, 8.0)), footprint.x > 1.05);
+  let countY = select(1u, u32(clamp(ceil(footprint.y * 2.0), 2.0, 8.0)), footprint.y > 1.05);
+  var accumulated = vec4f(0.0);
+  for (var y: u32 = 0u; y < 8u; y += 1u) {
+    if (y >= countY) { continue; }
+    let offsetY = ((f32(y) + 0.5) / f32(countY) - 0.5) * footprint.y;
+    for (var x: u32 = 0u; x < 8u; x += 1u) {
+      if (x >= countX) { continue; }
+      let offsetX = ((f32(x) + 0.5) / f32(countX) - 0.5) * footprint.x;
+      accumulated += textureSampleLevel(
+        previousTexture,
+        sourceSampler,
+        uv + vec2f(offsetX, offsetY) / dimensions,
+        0.0,
+      );
+    }
+  }
+  return accumulated / f32(countX * countY);
+}
+
+fn luma(color: vec3f) -> f32 {
+  return dot(color, vec3f(0.299, 0.587, 0.114));
+}
+
+fn motionError(uv: vec2f, offset: vec2f, texel: vec2f) -> f32 {
+  var error = 0.0;
+  let taps = array(vec2f(0.0), vec2f(2.0, 0.0), vec2f(-2.0, 0.0), vec2f(0.0, 2.0), vec2f(0.0, -2.0));
+  for (var index: u32 = 0u; index < 5u; index += 1u) {
+    let previous = textureSampleLevel(previousTexture, sourceSampler, uv + taps[index] * texel, 0.0).rgb;
+    let current = textureSampleLevel(currentTexture, sourceSampler, uv + (taps[index] + offset) * texel, 0.0).rgb;
+    error += abs(luma(previous) - luma(current));
+  }
+  return error / 5.0;
+}
+
+fn sampleMotionIntermediate(uv: vec2f, factor: f32, dimensions: vec2f) -> vec4f {
+  let texel = 1.0 / dimensions;
+  var bestOffset = vec2f(0.0);
+  var bestError = 1000.0;
+  for (var x: i32 = -2; x <= 2; x += 2) {
+    let candidate = vec2f(f32(x), 0.0);
+    let error = motionError(uv, candidate, texel);
+    if (error < bestError) {
+      bestError = error;
+      bestOffset = candidate;
+    }
+  }
+  for (var y: i32 = -2; y <= 2; y += 4) {
+    let candidate = vec2f(bestOffset.x, f32(y));
+    let error = motionError(uv, candidate, texel);
+    if (error < bestError) {
+      bestError = error;
+      bestOffset = candidate;
+    }
+  }
+  let motion = bestOffset * texel;
+  let previous = textureSampleLevel(previousTexture, sourceSampler, uv - motion * factor, 0.0);
+  let current = textureSampleLevel(currentTexture, sourceSampler, uv + motion * (1.0 - factor), 0.0);
+  let confidence = 1.0 - smoothstep(0.035, 0.16, bestError);
+  return mix(current, mix(previous, current, factor), confidence);
+}
+
+@fragment
+fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {
+  let dimensions = vec2f(textureDimensions(currentTexture));
+  let factor = clamp(interpolationFactor.x, 0.0, 1.0);
+  let rawSourcePixelsPerOutput = dimensions * vec2f(abs(dpdx(uv).x), abs(dpdy(uv).y));
+  if ((factor <= 0.001 || factor >= 0.999)
+      && all(abs(rawSourcePixelsPerOutput - vec2f(1.0)) < vec2f(0.001))) {
+    if (factor < 0.5) {
+      return textureSampleLevel(previousTexture, sourceSampler, uv, 0.0);
+    }
+    return textureSampleLevel(currentTexture, sourceSampler, uv, 0.0);
+  }
+  let sourcePixelsPerOutput = max(
+    vec2f(1.0),
+    rawSourcePixelsPerOutput,
+  );
+  if (factor > 0.001 && factor < 0.999) {
+    return sampleMotionIntermediate(uv, factor, dimensions);
+  }
+  if (max(sourcePixelsPerOutput.x, sourcePixelsPerOutput.y) > 1.05) {
+    if (factor < 0.5) {
+      return samplePreviousAdaptiveArea(uv, dimensions, sourcePixelsPerOutput);
+    }
+    return sampleCurrentAdaptiveArea(uv, dimensions, sourcePixelsPerOutput);
+  }
+  if (factor < 0.5) {
+    return textureSampleLevel(previousTexture, sourceSampler, uv, 0.0);
+  }
+  return sampleCurrentCatmullRom(uv, dimensions);
+}
+`;
 
 export interface RendererGpuProvider {
   requestAdapter(options?: GPURequestAdapterOptions): Promise<GPUAdapter | null>;
@@ -67,7 +244,15 @@ export class Renderer {
   private videoFrameTexture!: GPUTexture;
   private pipelines: Anime4KPipeline[] = [];
   private finalTexture!: GPUTexture;
-  private presentation!: Presentation;
+  private presentationPipeline: GPURenderPipeline | null = null;
+  private presentationBindGroupLayout: GPUBindGroupLayout | null = null;
+  private presentationBindGroup: GPUBindGroup | null = null;
+  private presentationSampler: GPUSampler | null = null;
+  private presentationUniform: GPUBuffer | null = null;
+  private presentationFinalTexture: GPUTexture | null = null;
+  private presentationHistoryTextures: [GPUTexture, GPUTexture] | null = null;
+  private presentationHistoryBindGroups: [GPUBindGroup, GPUBindGroup] | null = null;
+  private presentationHistoryIndex = 0;
   private frameGenerationHistory: FrameGenerationHistory | null = null;
   private frameGenerationHistoryReady = false;
   private generatedFrameAnimationId: number | null = null;
@@ -169,8 +354,7 @@ export class Renderer {
       ?? 'bgra8unorm';
     this.configureContext();
     this.createSourceTexture();
-    this.presentation = new Presentation(this.device, this.context, this.format);
-    await this.presentation.initialize();
+    await this.initializePresentation();
     await this.commitPipelineGeneration();
     this.onProgress?.(null);
 
@@ -465,7 +649,7 @@ export class Renderer {
       return false;
     }
     try {
-      this.presentation.encode(encoder);
+      this.encodePresentation(encoder);
     } catch {
       this.droppedFrames += 1;
       this.runAfterSubmit();
@@ -678,41 +862,209 @@ export class Renderer {
     return result;
   }
 
+  private async initializePresentation(): Promise<void> {
+    this.presentationBindGroupLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    this.presentationPipeline = await this.device.createRenderPipelineAsync({
+      layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.presentationBindGroupLayout] }),
+      vertex: {
+        module: this.device.createShaderModule({ code: fullscreenQuadWGSL }),
+        entryPoint: 'vertexMain',
+      },
+      fragment: {
+        module: this.device.createShaderModule({ code: adaptivePresentationWGSL }),
+        entryPoint: 'fragmentMain',
+        targets: [{ format: this.format }],
+      },
+      primitive: { topology: 'triangle-list' },
+    });
+    this.presentationSampler = this.device.createSampler({
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+      minFilter: 'linear',
+      magFilter: 'linear',
+    });
+    this.presentationUniform = this.device.createBuffer({
+      label: 'Frame interpolation factor',
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.bindCurrentPresentation();
+  }
+
+  private attachPresentationTexture(finalTexture: GPUTexture): void {
+    this.presentationFinalTexture = finalTexture;
+    this.releasePresentationHistory();
+    this.bindCurrentPresentation();
+  }
+
+  private ensurePresentationHistory(enabled: boolean): FrameGenerationHistory | null {
+    if (!enabled || !this.presentationFinalTexture) return null;
+    this.releasePresentationHistory();
+    const descriptor: GPUTextureDescriptor = {
+      label: 'Frame generation history',
+      size: [this.presentationFinalTexture.width, this.presentationFinalTexture.height, 1],
+      format: this.presentationFinalTexture.format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    };
+    const first = this.device.createTexture(descriptor);
+    const second = this.device.createTexture(descriptor);
+    this.presentationHistoryTextures = [first, second];
+    this.presentationHistoryBindGroups = [
+      this.createPresentationHistoryBindGroup(first, second),
+      this.createPresentationHistoryBindGroup(second, first),
+    ];
+    this.presentationHistoryIndex = 0;
+    this.bindCurrentPresentation();
+    const thisRef = this;
+    return {
+      seed: encoder => {
+        thisRef.copyPresentationTextureTo(encoder, first);
+        thisRef.copyPresentationTextureTo(encoder, second);
+      },
+      capture: encoder => {
+        const textures = thisRef.presentationHistoryTextures;
+        if (!textures) return;
+        thisRef.copyPresentationTextureTo(encoder, thisRef.presentationHistoryIndex === 0 ? textures[1] : textures[0]);
+      },
+      swap: () => {
+        thisRef.presentationHistoryIndex = thisRef.presentationHistoryIndex === 0 ? 1 : 0;
+        thisRef.bindCurrentPresentation();
+      },
+    };
+  }
+
+  private releasePresentationHistory(): void {
+    for (const texture of this.presentationHistoryTextures ?? []) {
+      try {
+        texture.destroy();
+      } catch { void 0; }
+    }
+    this.presentationHistoryTextures = null;
+    this.presentationHistoryBindGroups = null;
+    this.presentationHistoryIndex = 0;
+  }
+
+  private createPresentationHistoryBindGroup(previous: GPUTexture, current: GPUTexture): GPUBindGroup {
+    return this.device.createBindGroup({
+      layout: this.presentationBindGroupLayout as GPUBindGroupLayout,
+      entries: [
+        { binding: 0, resource: this.presentationSampler as GPUSampler },
+        { binding: 1, resource: previous.createView() },
+        { binding: 2, resource: current.createView() },
+        { binding: 3, resource: { buffer: this.presentationUniform as GPUBuffer } },
+      ],
+    });
+  }
+
+  private copyPresentationTextureTo(encoder: GPUCommandEncoder, target: GPUTexture): void {
+    const source = this.presentationFinalTexture as GPUTexture;
+    encoder.copyTextureToTexture(
+      { texture: source },
+      { texture: target },
+      [source.width, source.height, 1],
+    );
+  }
+
+  private bindCurrentPresentation(): void {
+    const history = this.presentationHistoryBindGroups?.[this.presentationHistoryIndex] ?? null;
+    if (history) {
+      this.presentationBindGroup = history;
+      return;
+    }
+    if (!this.presentationFinalTexture || !this.presentationBindGroupLayout || !this.presentationSampler || !this.presentationUniform) {
+      this.presentationBindGroup = null;
+      return;
+    }
+    this.presentationBindGroup = this.device.createBindGroup({
+      layout: this.presentationBindGroupLayout,
+      entries: [
+        { binding: 0, resource: this.presentationSampler },
+        { binding: 1, resource: this.presentationFinalTexture.createView() },
+        { binding: 2, resource: this.presentationFinalTexture.createView() },
+        { binding: 3, resource: { buffer: this.presentationUniform } },
+      ],
+    });
+  }
+
+  private writePresentationFactor(factor: Float32Array<ArrayBuffer>): void {
+    if (!this.presentationUniform) return;
+    this.device.queue.writeBuffer(this.presentationUniform, 0, factor);
+  }
+
+  private encodePresentation(encoder: GPUCommandEncoder): void {
+    if (!this.presentationPipeline || !this.presentationBindGroup) return;
+    const renderPass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: this.context.getCurrentTexture().createView(),
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: 'clear',
+        storeOp: 'store',
+      }],
+    });
+    renderPass.setPipeline(this.presentationPipeline);
+    renderPass.setBindGroup(0, this.presentationBindGroup);
+    renderPass.draw(6);
+    renderPass.end();
+  }
+
+  private presentFrame(factor: Float32Array<ArrayBuffer>, label: string): void {
+    this.writePresentationFactor(factor);
+    const encoder = this.device.createCommandEncoder({ label });
+    this.encodePresentation(encoder);
+    this.device.queue.submit([encoder.finish()]);
+  }
+
+  private destroyPresentation(): void {
+    this.releasePresentationHistory();
+    try {
+      this.presentationUniform?.destroy();
+    } catch { void 0; }
+    this.presentationUniform = null;
+    this.presentationBindGroup = null;
+  }
+
   private async commitPipelineGeneration(onGenerationBuilt?: () => void): Promise<void> {
     await this.buildPipelines();
     onGenerationBuilt?.();
-    this.presentation.attach(this.finalTexture);
+    this.attachPresentationTexture(this.finalTexture);
     this.createFrameGenerationResources();
   }
 
   private createFrameGenerationResources(): void {
     this.destroyFrameGenerationResources();
-    this.frameGenerationHistory = this.presentation.ensureHistory(this.frameGenerationEnabled);
+    this.frameGenerationHistory = this.ensurePresentationHistory(this.frameGenerationEnabled);
   }
 
   private destroyFrameGenerationResources(): void {
     this.stopGeneratedFrameAnimation();
     this.frameGenerationHistory = null;
     this.frameGenerationHistoryReady = false;
-    this.presentation.releaseHistory();
+    this.releasePresentationHistory();
   }
 
   private prepareGeneratedFrame(encoder: GPUCommandEncoder): boolean {
     if (!this.frameGenerationEnabled || !this.frameGenerationHistory) {
-      this.presentation.writeFactor(PRESENT_CURRENT_FRAME);
+      this.writePresentationFactor(PRESENT_CURRENT_FRAME);
       return false;
     }
     this.stopGeneratedFrameAnimation();
     if (!this.frameGenerationHistoryReady) {
       this.frameGenerationHistory.seed(encoder);
       this.frameGenerationHistoryReady = true;
-      this.presentation.writeFactor(PRESENT_CURRENT_FRAME);
+      this.writePresentationFactor(PRESENT_CURRENT_FRAME);
       return false;
     }
 
     this.frameGenerationHistory.swap();
     this.frameGenerationHistory.capture(encoder);
-    this.presentation.writeFactor(PRESENT_PREVIOUS_FRAME);
+    this.writePresentationFactor(PRESENT_PREVIOUS_FRAME);
     return true;
   }
 
@@ -720,7 +1072,7 @@ export class Renderer {
     if (this.destroyed || !this.frameGenerationEnabled
         || !this.frameGenerationHistoryReady || this.rebuilding) return;
     try {
-      this.presentation.present(factor, label);
+      this.presentFrame(factor, label);
     } catch (error) {
       console.warn('[Anime4K] Frame generation present failed:', error);
     }
@@ -979,13 +1331,12 @@ export class Renderer {
       if (!await this.pauseFrameWork()) return;
       if (generation <= this.lastRecoveredGeneration) return;
       this.frameCompletion = null;
-      this.presentation?.destroy();
+      this.destroyPresentation();
       this.device?.destroy();
       await this.createDevice();
       this.configureContext();
       this.createSourceTexture();
-      this.presentation = new Presentation(this.device, this.context, this.format);
-      await this.presentation.initialize();
+      await this.initializePresentation();
       await this.commitPipelineGeneration();
       this.lastRecoveredGeneration = generation;
       this.startFrameCallbacks();
@@ -1020,7 +1371,7 @@ export class Renderer {
         ? [() => this.destroyPipelineTextures(this.buildingPipelineTextures as Set<GPUTexture>)]
         : []),
       () => this.videoFrameTexture?.destroy(),
-      () => this.presentation?.destroy(),
+      () => this.destroyPresentation(),
       () => this.context?.unconfigure(),
       () => this.device?.destroy(),
     ];

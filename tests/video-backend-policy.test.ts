@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertBackendCompatibility, classifyFallbackReason } from '../src/core/video-backend-policy';
+import { assertBackendCompatibility, classifyFallbackReason } from '../src/shared/backend-selection';
 
 describe('video backend policy', () => {
   it('rejects only an unavailable forced backend', () => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applySettings } from '../src/utils/apply-settings';
+import { applySettings } from '../src/utils/settings-change';
 import { DEFAULT_SETTINGS } from '../src/utils/settings';
 
 function installChromeMock(sendResponse: unknown = { ok: true, applied: true }) {

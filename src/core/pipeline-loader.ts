@@ -49,8 +49,6 @@ const localLoaders: Record<string, ConstructorLoader> = {
 
 export interface PipelineLoaderDeps {
   broker: ReturnType<typeof createProductionBroker>;
-  modelAssetsCache: Map<string, Promise<RealEsrganModelAssets>>;
-  constructorCache: Map<string, PipelineConstructor>;
   setupRuntime: typeof setupRealEsrganBrowserRuntime;
 }
 
@@ -58,8 +56,8 @@ export type PipelineLoader = (className: string) => Promise<PipelineConstructor 
 
 export function createPipelineLoader(overrides: Partial<PipelineLoaderDeps> = {}): PipelineLoader {
   const broker = overrides.broker ?? createProductionBroker();
-  const modelAssetsCache = overrides.modelAssetsCache ?? new Map<string, Promise<RealEsrganModelAssets>>();
-  const constructorCache = overrides.constructorCache ?? new Map<string, PipelineConstructor>();
+  const modelAssetsCache = new Map<string, Promise<RealEsrganModelAssets>>();
+  const constructorCache = new Map<string, PipelineConstructor>();
   const setupRuntime = overrides.setupRuntime ?? setupRealEsrganBrowserRuntime;
 
   function realEsrganLoader(className: string): ConstructorLoader {

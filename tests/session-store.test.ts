@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NativeSessionStore } from '../src/background/session-store';
-import { NATIVE_SESSION_VERSION } from '../src/shared/session-recovery';
+import { NATIVE_SESSION_VERSION } from '../src/background/session-recovery';
 
 function storageStub(initial: Record<string, unknown> = {}) {
   const data: Record<string, unknown> = { ...initial };

@@ -17,6 +17,9 @@ export default defineConfig({
     alias: { ...GENERATED_ALIASES },
   },
   test: {
+    benchmark: {
+      include: ['bench/*.bench.ts'],
+    },
     projects: [
       {
         extends: true,
@@ -25,6 +28,9 @@ export default defineConfig({
           environment: 'jsdom',
           include: jsdomTests,
           restoreMocks: true,
+          benchmark: {
+            exclude: ['**/*.bench.ts'],
+          },
         },
       },
       {

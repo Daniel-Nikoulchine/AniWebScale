@@ -14,11 +14,12 @@ import {
 } from '../shared/presets';
 import {
   allowsNativeFallback,
+  assertBackendCompatibility,
+  classifyFallbackReason,
   hasProtectedPlaybackSignal,
   selectInitialBackend,
 } from '../shared/backend-selection';
 import type { SelectedBackend } from '../shared/backend-selection';
-import { assertBackendCompatibility, classifyFallbackReason } from './video-backend-policy';
 import { fullscreenContext } from './fullscreen-context';
 import type { NativeFallbackReason } from '../shared/native-fallback-request';
 import {
@@ -28,14 +29,13 @@ import {
 } from './native-session-client';
 import { getEffectsForPreset, getSettings } from '../utils/settings';
 import { pipelineSettingsChanged } from '../utils/settings-change';
-import { OverlayManager } from './overlay-manager';
+import { OverlayManager, showEnhancementNotification } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
 import { EnhancerTransition } from './enhancer-transition';
 import { EventScope } from '../shared/event-scope';
 import type { Renderer } from './renderer';
-import { showEnhancementNotification } from './video-enhancer-view';
 import { blocksNativeRetry } from '../shared/native-retry';
-import { matchesExpectedNativeEvent } from '../shared/session-recovery';
+import { matchesExpectedNativeEvent } from '../background/session-recovery';
 import { RealEsrganAutoCap, type RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 import { OverloadTracker } from './render-stats';
@@ -299,9 +299,7 @@ export class VideoEnhancer {
 
     let rendererVideo = this.video;
     let rendererTargetDimensions = calculateAutoTargetDimensions(rendererVideo);
-    const canvas = this.overlay.getCanvas();
-    canvas.width = rendererTargetDimensions.width;
-    canvas.height = rendererTargetDimensions.height;
+    this.overlay.sizeCanvas(rendererTargetDimensions.width, rendererTargetDimensions.height);
     const effects = getEffectsForPreset(settings.mode, settings.quality, settings.realesrganCapHeight);
     this.currentModeId = MODE_TO_ID[settings.mode];
 
@@ -317,7 +315,7 @@ export class VideoEnhancer {
       );
       const renderer = await WebGPURenderer.create({
         video: rendererVideo,
-        canvas,
+        canvas: this.overlay.getCanvas(),
         effects,
         targetDimensions: rendererTargetDimensions,
         frameGenerationEnabled: settings.frameGenerationEnabled,
@@ -350,8 +348,7 @@ export class VideoEnhancer {
             frameGenerationEnabled: settings.frameGenerationEnabled,
           });
           rendererTargetDimensions = nextTarget;
-          canvas.width = nextTarget.width;
-          canvas.height = nextTarget.height;
+          this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
         }
       }
       if (!this.isTransitionCurrent(revision)) {
@@ -494,27 +491,6 @@ export class VideoEnhancer {
 
   private get effectiveAutoCap(): RealEsrganCapHeight | null {
     return this.autoCap?.effectiveCap ?? null;
-  }
-
-  public e2eInjectOverloadStats(): number | null {
-    if (typeof __ANIME4K_E2E__ === 'undefined' || !__ANIME4K_E2E__) return null;
-    this.handleStats({
-      fps: 24,
-      renderMs: 60,
-      droppedFrames: 0,
-      warning: true,
-      realesrgan: {
-        readbackMs: 5, inferMs: 50, composeMs: 2, runnerPct: 100, gpuComposePct: 0, nativePct: 100,
-        count: 12, enhancedFps: 10,
-      },
-      frameBudgetMs: 1000 / 24,
-    });
-    return this.effectiveAutoCap;
-  }
-
-  public e2eLastStats(): RenderStats['realesrgan'] {
-    if (typeof __ANIME4K_E2E__ === 'undefined' || !__ANIME4K_E2E__) return undefined;
-    return this.lastStats?.realesrgan;
   }
 
   public updateSettings(newSettings: Anime4KWebExtSettings): Promise<void> {
@@ -684,7 +660,7 @@ export class VideoEnhancer {
   public getDiagnostics(): VideoDiagnostics {
     const settings = this.currentSettings;
     const stats = this.lastStats;
-    const canvas = this.overlay.getCanvas();
+    const canvasSize = this.overlay.canvasSize();
     const presentation = this.transitions.isStarting ? 'starting'
       : this.transitions.isNativeActive ? 'native-windows'
         : this.transitions.isWebGPUActive ? 'webgpu' : 'idle';
@@ -702,8 +678,8 @@ export class VideoEnhancer {
       mode: settings?.mode ?? null,
       quality: settings?.quality ?? null,
       source: { width: this.video.videoWidth, height: this.video.videoHeight },
-      output: this.transitions.isWebGPUActive && canvas.width > 0 && canvas.height > 0
-        ? { width: canvas.width, height: canvas.height } : null,
+      output: this.transitions.isWebGPUActive && canvasSize.width > 0 && canvasSize.height > 0
+        ? { width: canvasSize.width, height: canvasSize.height } : null,
       effectiveCap: settings?.mode === 'REALESRGAN' && this.transitions.isWebGPUActive
         ? this.effectiveAutoCap ?? settings.realesrganCapHeight : null,
       fps: stats?.fps ?? null,
@@ -1062,11 +1038,7 @@ export class VideoEnhancer {
     if (this.destroyed || !renderer || !settings || settings.mode !== 'REALESRGAN') return;
     if (!this.autoCap || this.autoCap.effectiveCap !== cap) return;
     const targetDimensions = calculateAutoTargetDimensions(this.video);
-    const canvas = this.overlay.getCanvas();
-    if (canvas.width !== targetDimensions.width || canvas.height !== targetDimensions.height) {
-      canvas.width = targetDimensions.width;
-      canvas.height = targetDimensions.height;
-    }
+    this.overlay.sizeCanvas(targetDimensions.width, targetDimensions.height);
     try {
       await renderer.updateConfiguration({
         effects: getEffectsForPreset(settings.mode, settings.quality, cap),
@@ -1089,8 +1061,7 @@ export class VideoEnhancer {
     const settings = this.currentSettings;
     if (!renderer || !settings || this.destroyed) return;
     const targetDimensions = calculateAutoTargetDimensions(this.video);
-    const canvas = this.overlay.getCanvas();
-    if (canvas.width === targetDimensions.width && canvas.height === targetDimensions.height) return;
+    if (!this.overlay.sizeCanvas(targetDimensions.width, targetDimensions.height)) return;
     try {
       await renderer.updateConfiguration({
         effects: getEffectsForPreset(settings.mode, settings.quality, this.effectiveAutoCap ?? settings.realesrganCapHeight),

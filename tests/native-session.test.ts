@@ -1,11 +1,11 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { NativeSession } from '../src/background/native-session';
 import type { NativeSessionRecord } from '../src/background-types';
-import { NATIVE_SESSION_VERSION } from '../src/shared/session-recovery';
+import { NATIVE_SESSION_VERSION } from '../src/background/session-recovery';
 import { NATIVE_PROTOCOL_VERSION } from '../src/native/protocol';
 import type { NativeEvent, NativeConfiguration } from '../src/native/protocol';
 import type { NativeMessagingClient } from '../src/native/client';
-import type { NativeSessionTransport, NativeEventHandler } from '../src/background/native-session-transport';
+import type { NativeBridge } from '../src/background/native-bridge';
 import { createAsyncSerializer } from '../src/shared/async-serializer';
 
 
@@ -111,7 +111,17 @@ interface MachineOptions {
   requestOriginConsent?: (tabId: number, origin: string) => Promise<boolean>;
   isExtensionEnabled?: () => Promise<boolean>;
   serialized?: <T>(operation: () => Promise<T>) => Promise<T>;
-  createTransport?: (onEvent: NativeEventHandler) => NativeSessionTransport;
+  bridge?: NativeBridge;
+}
+
+function fakeBridge(client: unknown): NativeBridge {
+  return {
+    connectAndHandshake: vi.fn(async () => client),
+    disconnect: vi.fn(),
+    get currentClient() {
+      return client;
+    },
+  } as unknown as NativeBridge;
 }
 
 const noopSendToFrame: SendToFrame = async () => undefined as never;
@@ -123,7 +133,7 @@ function createMachine(options: MachineOptions = {}): NativeSession {
     requestOriginConsent: options.requestOriginConsent ?? (async () => true),
     isExtensionEnabled: options.isExtensionEnabled ?? (async () => true),
     serialized,
-    ...(options.createTransport ? { createTransport: options.createTransport } : {}),
+    ...(options.bridge ? { bridge: options.bridge } : {}),
   });
 }
 
@@ -215,13 +225,7 @@ describe('NativeSession state machine', () => {
       const sent: unknown[] = [];
       const fakeClient = {} as unknown as NativeMessagingClient;
       const machine = createMachine({
-        createTransport: () => ({
-          connect: async () => fakeClient,
-          disconnect: () => undefined,
-          get currentClient() {
-            return fakeClient;
-          },
-        }),
+        bridge: fakeBridge(fakeClient),
         sendToFrame: async (_tabId: number, _frameId: number, message: unknown) => {
           sent.push(message);
           return undefined as never;
@@ -344,16 +348,16 @@ describe('NativeSession state machine', () => {
         post: () => undefined,
         disconnect: () => undefined,
       } as unknown as NativeMessagingClient));
-      const transport: NativeSessionTransport = {
-        connect,
+      const bridge = {
+        connectAndHandshake: connect,
         disconnect: () => undefined,
+        assertSupportsConfiguration: vi.fn(() => undefined),
         get currentClient() {
           return null;
         },
-      };
-      const createTransport = vi.fn(() => transport);
+      } as unknown as NativeBridge;
       const machine = createMachine({
-        createTransport,
+        bridge,
         sendToFrame: async (_tabId, _frameId, message) => {
           const type = (message as { type?: string }).type;
           if (type === 'NATIVE_PREPARE_FULLSCREEN') {
@@ -400,8 +404,7 @@ describe('NativeSession state machine', () => {
         mode: 'A', quality: 'M', frameGenerationEnabled: false,
         targetWidth: 1920, targetHeight: 1080,
       }), 15_000);
-      expect(createTransport).toHaveBeenCalledTimes(1);
-      expect(connect).toHaveBeenCalled();
+      expect(connect).toHaveBeenCalledTimes(1);
     });
 
     it('posts playback heartbeats through the injected client with a typed request id', async () => {
@@ -414,13 +417,13 @@ describe('NativeSession state machine', () => {
       } as unknown as NativeMessagingClient;
       const connect = vi.fn(async () => fakeClient);
       const machine = createMachine({
-        createTransport: () => ({
-          connect,
+        bridge: {
+          connectAndHandshake: connect,
           disconnect: () => undefined,
           get currentClient() {
             return fakeClient;
           },
-        }),
+        } as unknown as NativeBridge,
       });
       await machine.store.persistSession(sessionRecord());
 

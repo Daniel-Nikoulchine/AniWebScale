@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NativeInputBridge } from '../src/core/native-input-bridge';
+import { NativeInputBridge } from '../src/core/native-isolation';
 
 function createVideo() {
   return {

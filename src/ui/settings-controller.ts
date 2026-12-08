@@ -2,7 +2,7 @@ import type { EnhancementMode, QualityTier, RealEsrganCapHeight, RenderBackend }
 import type { LocalSettings } from '../types';
 import { normalizeSettingChange } from '../utils/settings';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
-import { applySettings, type SettingsApplyResult, type SettingsUpdate } from '../utils/apply-settings';
+import { applySettings, type SettingsApplyResult, type SettingsUpdate } from '../utils/settings-change';
 
 export interface RenderControlElements {
   mode: HTMLSelectElement;

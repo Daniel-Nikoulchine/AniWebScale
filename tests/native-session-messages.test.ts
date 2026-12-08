@@ -5,7 +5,7 @@ import {
   isNativeSessionControlAuthorized,
   parseNativeConsentResponse,
   resolveNativeMessageOrigin,
-} from '../src/shared/native-session-messages';
+} from '../src/shared/runtime-messages';
 
 const session = {
   sessionId: 'session-current',

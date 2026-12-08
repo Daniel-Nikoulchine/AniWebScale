@@ -113,7 +113,7 @@ describe('video manager initialization', () => {
     const harness = installHarness();
     vi.stubGlobal('MutationObserver', FakeMutationObserver);
     const manager = await import('../src/core/video-manager');
-    const enhancerMap = await import('../src/core/video-population');
+    const enhancerMap = manager;
 
     const video = new FakeVideoElement();
     const destroy = vi.fn(() => { throw new Error('teardown boom'); });

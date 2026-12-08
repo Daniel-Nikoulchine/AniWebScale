@@ -65,11 +65,6 @@ vi.mock('../src/background/native-session', () => ({
     constructor() { return mocks.session; }
   },
 }));
-vi.mock('../src/background/iframe-site-access', () => ({
-  IframeSiteAccessManager: class {
-    constructor() { return { handle: mocks.frameAccess.handle }; }
-  },
-}));
 vi.mock('../src/shared/native-consent', () => ({
   requestNativeConsent: vi.fn(async () => true),
   resetNativeConsent: mocks.resetConsent,
@@ -77,6 +72,7 @@ vi.mock('../src/shared/native-consent', () => ({
 vi.mock('../src/site-access', () => ({
   synchronizeRegisteredContentScripts: vi.fn(async () => {}),
   injectSiteScripts: vi.fn(async () => true),
+  createIframeSiteAccessManager: () => ({ handle: mocks.frameAccess.handle }),
 }));
 
 function installChrome() {

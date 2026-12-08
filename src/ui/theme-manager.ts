@@ -1,5 +1,5 @@
 
-import { isThemeMode, type ThemeMode } from '../utils/local-settings';
+import { isThemeMode, type ThemeMode } from '../utils/settings-change';
 
 export type { ThemeMode };
 

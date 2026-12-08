@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDiagnosticsText } from '../src/ui/options/diagnostics-info';
+import { buildDiagnosticsText } from '../src/ui/options/diagnostics';
 import { DEFAULT_SETTINGS } from '../src/utils/settings';
 
 describe('buildDiagnosticsText', () => {

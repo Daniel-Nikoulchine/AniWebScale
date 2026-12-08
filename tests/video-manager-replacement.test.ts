@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANIME4K_APPLIED_ATTR } from '../src/constants';
 import { initializeOnPage, reapplySettings } from '../src/core/video-manager';
-import { getEnhancer } from '../src/core/video-population';
+import { getEnhancer } from '../src/core/video-manager';
 
 const harness = vi.hoisted(() => ({ nextId: 0 }));
 vi.mock('../src/core/video-enhancer', () => ({

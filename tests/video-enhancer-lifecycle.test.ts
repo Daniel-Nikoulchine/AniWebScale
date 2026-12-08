@@ -9,6 +9,7 @@ import { EventScope } from '../src/shared/event-scope';
 import { DEFAULT_SETTINGS } from '../src/utils/settings';
 import { fullscreenContext } from '../src/core/fullscreen-context';
 import { OverloadTracker } from '../src/core/render-stats';
+import { injectE2EOverloadStats } from '../src/core/e2e-adapter';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -46,6 +47,13 @@ function createBareEnhancer() {
   };
   const overlay = {
     getCanvas: vi.fn(() => canvas),
+    sizeCanvas: vi.fn((width: number, height: number) => {
+      if (canvas.width === width && canvas.height === height) return false;
+      canvas.width = width;
+      canvas.height = height;
+      return true;
+    }),
+    canvasSize: vi.fn(() => ({ width: canvas.width, height: canvas.height })),
     showCanvas: vi.fn(),
     hideCanvas: vi.fn(),
     setStats: vi.fn(),
@@ -478,16 +486,16 @@ describe('VideoEnhancer lifecycle transitions', () => {
     expect(updateConfiguration).toHaveBeenCalledOnce();
   });
 
-  it('e2eInjectOverloadStats feeds one synthetic sample and reports the cap', async () => {
+  it('injectE2EOverloadStats feeds one synthetic sample and reports the cap', async () => {
     const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
     if (!__ANIME4K_E2E__) {
-      expect(enhancer.e2eInjectOverloadStats()).toBeNull();
+      expect(injectE2EOverloadStats(enhancer)).toBeNull();
       expect(enhancer.effectiveAutoCap).toBeNull();
       expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
       expect(updateConfiguration).not.toHaveBeenCalled();
       return;
     }
-    expect(enhancer.e2eInjectOverloadStats()).toBe(432);
+    expect(injectE2EOverloadStats(enhancer)).toBe(432);
     await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
     expect(enhancer.effectiveAutoCap).toBe(432);
   });

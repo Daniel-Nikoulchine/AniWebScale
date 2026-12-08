@@ -1,6 +1,7 @@
 import './setup-worker-stub';
 import { readFileSync, existsSync } from 'node:fs';
-import { bench, describe } from 'vitest';
+import { describe } from 'vitest';
+import { bench } from './bench-profile';
 import { composeTilesToRgba8 } from '../src/worker/realesrgan-inference-worker.js';
 
 interface PixelsModule {

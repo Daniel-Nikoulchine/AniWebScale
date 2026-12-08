@@ -32,13 +32,13 @@ import {
   matchesExpectedNativeSession,
   requiresLegacyPopupRestore,
   selectRecoveredSessionTab,
-} from '../shared/session-recovery';
+} from './session-recovery';
 import {
   isNativePlaybackStateAuthorized,
   isNativeSessionControlAuthorized,
   isNativeSessionSenderAuthorized,
   type NativeSessionControlMessage,
-} from '../shared/native-session-messages';
+} from '../shared/runtime-messages';
 import {
   resolveFullscreenExitState,
   type FullscreenExitFrameResponse,
@@ -53,11 +53,6 @@ import {
 } from '../background-helpers';
 import { NativeSessionStore } from './session-store';
 import { NativeBridge } from './native-bridge';
-import {
-  NativeBridgeTransport,
-  type NativeEventHandler,
-  type NativeSessionTransport,
-} from './native-session-transport';
 import type {
   NativeSessionRecord,
   NativeStatusSnapshot,
@@ -84,18 +79,22 @@ export interface NativeFallbackStartResult {
   sessionId?: string;
 }
 
+export type NativeEventHandler = (event: NativeEvent, client: NativeMessagingClient) => Promise<void>;
+
 export interface SessionDependencies {
   sendToFrame<T = unknown>(tabId: number, frameId: number, message: unknown): Promise<T>;
   requestOriginConsent(tabId: number, origin: string): Promise<boolean>;
   isExtensionEnabled(): Promise<boolean>;
   serialized<T>(operation: () => Promise<T>): Promise<T>;
-  createTransport?(onEvent: NativeEventHandler): NativeSessionTransport;
+  bridge?: NativeBridge;
 }
 
 export class NativeSession {
   readonly store: NativeSessionStore;
   readonly bridge: NativeBridge;
-  private readonly transport: NativeSessionTransport;
+  private readonly onNativeEvent: NativeEventHandler = (event, client) => this.routeNativeEvent(event, client).catch(error => {
+    console.warn('[NativeSession] host event handling failed:', error);
+  });
   private latestStatus: NativeStatusSnapshot = { active: false };
   private fullscreenExitSessionId: string | null = null;
   private readonly playbackRequestIds = new Set<string>();
@@ -103,10 +102,7 @@ export class NativeSession {
 
   constructor(deps: SessionDependencies) {
     this.store = new NativeSessionStore();
-    this.bridge = new NativeBridge();
-    this.transport = (deps.createTransport ?? (onEvent => new NativeBridgeTransport(this.bridge, onEvent)))((event, client) => this.routeNativeEvent(event, client).catch(error => {
-      console.warn('[NativeSession] host event handling failed:', error);
-    }));
+    this.bridge = deps.bridge ?? new NativeBridge();
     this.deps = deps;
   }
 
@@ -266,7 +262,7 @@ export class NativeSession {
       session.targetHeight = prepared.targetHeight;
       await this.store.persistSession(session);
 
-      const client = await this.transport.connect();
+      const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
       this.bridge.assertSupportsConfiguration(session.configuration);
       const started = await client.request<NativeStatusEvent>(
         this.buildNativeStartRequest(session, prepared, captureRegion), 15_000);
@@ -415,7 +411,7 @@ export class NativeSession {
     if (session.configuration.mode === configuration.mode
         && session.configuration.quality === configuration.quality
         && session.configuration.frameGenerationEnabled === configuration.frameGenerationEnabled) return;
-    const client = await this.transport.connect();
+    const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
     this.bridge.assertSupportsConfiguration(configuration);
     const status = await client.request<NativeStatusEvent>({
       ...nativeRequestBase(),
@@ -430,7 +426,7 @@ export class NativeSession {
   }
 
   async routeNativeEvent(event: NativeEvent, sourceClient: NativeMessagingClient): Promise<void> {
-    if (sourceClient !== this.transport.currentClient) return;
+    if (sourceClient !== this.bridge.currentClient) return;
     const session = this.store.activeSession;
 
     if (event.type === 'pointer' || event.type === 'mediaCommand') {
@@ -656,7 +652,7 @@ export class NativeSession {
     const recoveredTab = await this.findRecoveredSessionTab(persisted);
     if (!recoveredTab || recoveredTab.id === undefined) {
       try {
-        await this.transport.connect();
+        await this.bridge.connectAndHandshake(this.onNativeEvent);
       } catch { void 0; }
       await this.stopNativeSession('Could not recover the saved native capture window.', true, false);
       return;
@@ -677,14 +673,14 @@ export class NativeSession {
 
     if (persisted.phase !== 'active') {
       try {
-        await this.transport.connect();
+        await this.bridge.connectAndHandshake(this.onNativeEvent);
       } catch { void 0; }
       await this.stopNativeSession('Recovered an interrupted native startup.', true);
       return;
     }
 
     try {
-      const client = await this.transport.connect();
+      const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
       const status = await client.request<NativeStatusEvent>({
         ...nativeRequestBase(),
         type: 'status',
@@ -716,14 +712,14 @@ export class NativeSession {
     if (!matchesExpectedNativeSession(session, expectedSessionId)) return;
     if (!session) {
       this.latestStatus = { active: false };
-      this.transport.disconnect();
+      this.bridge.disconnect();
       return;
     }
     session.phase = 'stopping';
     await this.store.persistSession(session);
-    if (notifyHost && this.transport.currentClient?.connected) {
+    if (notifyHost && this.bridge.currentClient?.connected) {
       try {
-        await this.transport.currentClient.request({
+        await this.bridge.currentClient.request({
           ...nativeRequestBase(),
           type: 'stop',
           sessionId: session.sessionId,
@@ -737,7 +733,7 @@ export class NativeSession {
       await this.restoreContent(session);
       if (requiresLegacyPopupRestore(session)) await this.restoreTab(session);
     }
-    this.transport.disconnect();
+    this.bridge.disconnect();
     this.playbackRequestIds.clear();
     await this.store.persistSession(null);
     const currentEnhancement = await this.store.loadActiveEnhancement();
@@ -754,7 +750,7 @@ export class NativeSession {
     playbackActive: boolean,
     mediaTime: number,
   ): Promise<void> {
-    const client = await this.transport.connect();
+    const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
     const base = nativeRequestBase();
     this.playbackRequestIds.add(base.requestId);
     client.post({

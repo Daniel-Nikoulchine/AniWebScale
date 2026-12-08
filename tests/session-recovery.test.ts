@@ -5,7 +5,7 @@ import {
   migrateNativeSessionMetadata,
   requiresLegacyPopupRestore,
   selectRecoveredSessionTab,
-} from '../src/shared/session-recovery';
+} from '../src/background/session-recovery';
 
 const nonce = '0123456789abcdef0123456789abcdef';
 

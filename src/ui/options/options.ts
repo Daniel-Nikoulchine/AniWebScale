@@ -1,7 +1,7 @@
 import '../common-vars.css';
 import '../form-controls.css';
 import './options.css';
-import { applySettings } from '../../utils/apply-settings';
+import { applySettings } from '../../utils/settings-change';
 import { getSettings, DEFAULT_SETTINGS } from '../../utils/settings';
 import {
   DEFAULT_THEME,
@@ -10,7 +10,7 @@ import {
   readTheme,
   readUiLanguage,
   readVerboseLogging,
-} from '../../utils/local-settings';
+} from '../../utils/settings-change';
 import { themeManager, type ThemeMode } from '../theme-manager';
 import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
@@ -20,9 +20,8 @@ import { containsRenderSettingChange } from '../../utils/settings-change';
 import { localizeDocument, relocalize, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 import { createPermissionController } from './permissions';
 import { renderSystemStatus, runWebGpuTestRender, copyText, setBadge, type CapabilityStatus } from './diagnostics';
-import { buildDiagnosticsText } from './diagnostics-info';
-import { collectVideoDiagnostics } from './runtime-diagnostics';
-import { parseHttpOrigin } from '../../shared/native-session-messages';
+import { buildDiagnosticsText, collectVideoDiagnostics } from './diagnostics';
+import { parseHttpOrigin } from '../../shared/runtime-messages';
 import type { NativeHostKind } from './diagnostics';
 
 

@@ -38,6 +38,13 @@ function createHarness(overrides: { renderer?: unknown; destroyed?: boolean; vid
   };
   enhancer.overlay = {
     getCanvas: () => canvas,
+    sizeCanvas: (width: number, height: number) => {
+      if (canvas.width === width && canvas.height === height) return false;
+      canvas.width = width;
+      canvas.height = height;
+      return true;
+    },
+    canvasSize: () => ({ width: canvas.width, height: canvas.height }),
     setStats: setOverlayStats,
   };
   enhancer.autoCap = null;

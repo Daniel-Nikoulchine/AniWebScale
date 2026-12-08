@@ -13,7 +13,6 @@ import {
   isNativeFallbackRequest,
   type NativeFallbackRequest,
 } from './native-fallback-request';
-import { isHttpOrigin } from './native-session-messages';
 import type { NativeEvent } from '../native/protocol';
 
 export type { NativePointerPayload };
@@ -384,31 +383,134 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
 }
 
 
-export {
-  enhancementClaimMessage,
-  enhancementReleaseMessage,
-  nativeStopMessage,
-  nativeUpdateConfigurationMessage,
-  nativePlaybackStateMessage,
-  nativeFallbackRequestMessage,
-  settingsUpdatedMessage,
-  settingsApplyMessage,
-  siteAccessSyncMessage,
-  siteAccessIframeRequestMessage,
-  siteAccessResultMessage,
-  nativeResetConsentMessage,
-  realEsrganHttpInfoMessage,
-  nativeConsentRequestMessage,
-  anime4kForceStopMessage,
-  nativePrepareFullscreenMessage,
-  nativeMeasureFullscreenMessage,
-  nativeSetTitleNonceMessage,
-  nativeRestoreSessionMessage,
-  nativeRestoreTitleMessage,
-  nativePointerEventMessage,
-  nativeMediaCommandEventMessage,
-  nativeSessionEventMessage,
-} from './runtime-message-builders';
+export function enhancementClaimMessage(videoId: string): EnhancementClaimRequest {
+  return { type: 'ENHANCEMENT_CLAIM', videoId };
+}
+
+export function enhancementReleaseMessage(videoId?: string): EnhancementReleaseRequest {
+  return { type: 'ENHANCEMENT_RELEASE', ...(videoId !== undefined ? { videoId } : {}) };
+}
+
+export function nativeStopMessage(ids: { sessionId?: string; videoId?: string } = {}): NativeStopRequest {
+  return { type: 'NATIVE_STOP', ...ids };
+}
+
+export function nativeUpdateConfigurationMessage(payload: {
+  sessionId?: string;
+  videoId?: string;
+  configuration: NativeConfiguration;
+}): NativeUpdateConfigurationRequest {
+  return { type: 'NATIVE_UPDATE_CONFIGURATION', ...payload };
+}
+
+export function nativePlaybackStateMessage(state: {
+  sessionId: string;
+  videoId: string;
+  playbackActive: boolean;
+  mediaTime: number;
+}): NativePlaybackStateRequest {
+  return { type: 'NATIVE_PLAYBACK_STATE', ...state };
+}
+
+export function nativeFallbackRequestMessage(
+  request: Omit<NativeFallbackRequest, 'type'>,
+): NativeFallbackRequest {
+  return { type: 'NATIVE_FALLBACK_REQUEST', ...request };
+}
+
+export function settingsUpdatedMessage(): SettingsUpdatedRequest {
+  return { type: 'SETTINGS_UPDATED' };
+}
+
+export function settingsApplyMessage(): SettingsApplyMessage {
+  return { type: 'SETTINGS_APPLY' };
+}
+
+export function siteAccessSyncMessage(): SiteAccessSyncRequest {
+  return { type: 'SITE_ACCESS_SYNC' };
+}
+
+export function siteAccessIframeRequestMessage(origin: string): SiteAccessIframeRequest {
+  return { type: 'SITE_ACCESS_IFRAME_REQUEST', origin };
+}
+
+export function siteAccessResultMessage(payload: {
+  origin: string;
+  outcome: 'granted' | 'denied' | 'failed';
+  applied?: boolean;
+}): SiteAccessResultMessage {
+  return { type: 'SITE_ACCESS_RESULT', ...payload };
+}
+
+export function nativeResetConsentMessage(origin?: string): NativeResetConsentRequest {
+  return { type: 'NATIVE_RESET_CONSENT', ...(origin !== undefined ? { origin } : {}) };
+}
+
+export function realEsrganHttpInfoMessage(): RealEsrganHttpInfoRequest {
+  return { type: 'REALESRGAN_HTTP_INFO' };
+}
+
+export function nativeConsentRequestMessage(origin?: string): NativeConsentRequestMessage {
+  return { type: 'NATIVE_CONSENT_REQUEST', ...(origin !== undefined ? { origin } : {}) };
+}
+
+export function anime4kForceStopMessage(videoId: string): Anime4kForceStopMessage {
+  return { type: 'ANIME4K_FORCE_STOP', videoId };
+}
+
+export function nativePrepareFullscreenMessage(payload: {
+  sessionId: string;
+  nonce: string;
+  videoId?: string;
+}): NativePrepareFullscreenMessage {
+  return { type: 'NATIVE_PREPARE_FULLSCREEN', ...payload };
+}
+
+export function nativeMeasureFullscreenMessage(payload: {
+  sessionId?: string;
+  videoId?: string;
+} = {}): NativeMeasureFullscreenMessage {
+  return { type: 'NATIVE_MEASURE_FULLSCREEN', ...payload };
+}
+
+export function nativeSetTitleNonceMessage(payload: {
+  sessionId: string;
+  nonce: string;
+  captureKind?: string;
+}): NativeSetTitleNonceMessage {
+  return { type: 'NATIVE_SET_TITLE_NONCE', ...payload };
+}
+
+export function nativeRestoreSessionMessage(payload: {
+  sessionId?: string;
+  nonce?: string;
+  originalTitle?: string;
+} = {}): NativeRestoreSessionMessage {
+  return { type: 'NATIVE_RESTORE_SESSION', ...payload };
+}
+
+export function nativeRestoreTitleMessage(payload: {
+  sessionId?: string;
+  nonce?: string;
+  originalTitle?: string;
+} = {}): NativeRestoreTitleMessage {
+  return { type: 'NATIVE_RESTORE_TITLE', ...payload };
+}
+
+export function nativePointerEventMessage(payload: NativePointerPayload): NativePointerEventMessage {
+  return { ...payload, type: 'NATIVE_POINTER_EVENT' };
+}
+
+export function nativeMediaCommandEventMessage(
+  command: NativeMediaCommandName,
+  value?: number,
+): NativeMediaCommandEventMessage {
+  return { type: 'NATIVE_MEDIA_COMMAND_EVENT', command, ...(value !== undefined ? { value } : {}) };
+}
+
+export function nativeSessionEventMessage(event: NativeEvent): NativeSessionEventMessage {
+  return { type: 'NATIVE_SESSION_EVENT', event };
+}
 
 
 export interface ResponseEnvelope {
@@ -483,4 +585,93 @@ export function parseNativeFallbackResponse(value: unknown): NativeFallbackRespo
       : {}),
     ...(typeof record?.sessionId === 'string' ? { sessionId: record.sessionId } : {}),
   };
+}
+
+export interface NativeSessionIdentity {
+  sessionId: string;
+  tabId: number;
+  frameId: number;
+  videoId: string;
+}
+
+export interface NativeMessageSenderIdentity {
+  tabId?: number;
+  frameId?: number;
+}
+
+export interface NativeSessionControlMessage {
+  sessionId?: unknown;
+  videoId?: unknown;
+}
+
+export interface NativeMessageOriginSource {
+  origin?: string;
+  url?: string;
+  tabUrl?: string;
+}
+
+export function parseNativeConsentResponse(value: unknown): boolean | null {
+  if (!value || typeof value !== 'object') return null;
+  const allowed = (value as { allowed?: unknown }).allowed;
+  return typeof allowed === 'boolean' ? allowed : null;
+}
+
+export function parseHttpOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isHttpOrigin(value: unknown): value is string {
+  return typeof value === 'string' && parseHttpOrigin(value) === value;
+}
+
+export function resolveNativeMessageOrigin(source: NativeMessageOriginSource): string | null {
+  if (source.origin !== undefined) return parseHttpOrigin(source.origin);
+  if (source.url !== undefined) return parseHttpOrigin(source.url);
+  return parseHttpOrigin(source.tabUrl);
+}
+
+export function isNativeSessionControlAuthorized(
+  session: NativeSessionIdentity,
+  message: NativeSessionControlMessage,
+  sender: NativeMessageSenderIdentity,
+): boolean {
+  if (sender.tabId !== session.tabId) return false;
+
+  const hasSessionId = typeof message.sessionId === 'string';
+  const hasVideoId = typeof message.videoId === 'string';
+  if (!hasSessionId && !hasVideoId) return false;
+
+  const frameId = sender.frameId ?? 0;
+  if (message.sessionId !== undefined) {
+    if (!hasSessionId || message.sessionId !== session.sessionId) return false;
+    if (frameId !== 0 && frameId !== session.frameId) return false;
+  }
+  if (message.videoId !== undefined) {
+    if (!hasVideoId || message.videoId !== session.videoId || frameId !== session.frameId) return false;
+  }
+  return true;
+}
+
+export function isNativeSessionSenderAuthorized(
+  session: NativeSessionIdentity,
+  sender: NativeMessageSenderIdentity,
+): boolean {
+  return sender.tabId === session.tabId
+    && (sender.frameId ?? 0) === session.frameId;
+}
+
+export function isNativePlaybackStateAuthorized(
+  session: NativeSessionIdentity,
+  message: NativeSessionControlMessage,
+  sender: NativeMessageSenderIdentity,
+): boolean {
+  return typeof message.sessionId === 'string'
+    && typeof message.videoId === 'string'
+    && isNativeSessionControlAuthorized(session, message, sender);
 }

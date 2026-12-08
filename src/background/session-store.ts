@@ -5,7 +5,7 @@ import {
   isNativeQuality,
   type NativeConfiguration,
 } from '../native/protocol';
-import { migrateNativeSessionMetadata } from '../shared/session-recovery';
+import { migrateNativeSessionMetadata } from './session-recovery';
 
 const SESSION_STORAGE_KEY = 'anime4kNativeSessionV1';
 const ACTIVE_ENHANCEMENT_KEY = 'anime4kActiveEnhancementV1';

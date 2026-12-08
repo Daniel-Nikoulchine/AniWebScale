@@ -3,7 +3,7 @@ import { legacyTierToQuality } from '../shared/presets';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { RENDER_SETTING_KEYS } from './settings-change';
 import { normalizeSettings } from './settings';
-import { readTheme } from './local-settings';
+import { readTheme } from './settings-change';
 
 const CURRENT_CONFIG_VERSION = 13;
 

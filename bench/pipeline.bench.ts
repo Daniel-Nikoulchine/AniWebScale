@@ -1,5 +1,6 @@
 import './setup-worker-stub';
-import { bench, describe } from 'vitest';
+import { describe } from 'vitest';
+import { bench } from './bench-profile';
 import {
   detectContentRectRgba,
   detectContentRectPlanar,

@@ -11,7 +11,7 @@ import {
   hasEnhancer,
   retireVideoEnhancer,
   stashEnhancer,
-} from '../src/core/video-population';
+} from '../src/core/video-manager';
 import type { VideoEnhancer } from '../src/core/video-enhancer';
 
 function fakeVideo(id: string): HTMLVideoElement {

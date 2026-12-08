@@ -1,5 +1,5 @@
 import { createAsyncSerializer } from './async-serializer';
-import { parseNativeConsentResponse } from './native-session-messages';
+import { parseNativeConsentResponse } from './runtime-messages';
 import { nativeConsentRequestMessage } from './runtime-messages';
 
 const CONSENT_STORAGE_KEY = 'anime4kNativeConsentByOrigin';

@@ -16,6 +16,7 @@ import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from
 import { refreshModeUi } from '../mode-ui';
 import { createSettingsController, syncRenderSettings, type SettingsController } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
+import { log } from '../../utils/logger';
 
 import { localizeDocument, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 import { createPermissionController } from './permissions';
@@ -322,7 +323,7 @@ async function initOptions(): Promise<void> {
 
 document.addEventListener('DOMContentLoaded', () => {
   initOptions().catch(error => {
-    console.error('[Anime4K] options init failed:', error);
+    log.error('[Anime4K] options init failed:', error);
     showStatus(`Init failed: ${error instanceof Error ? error.message : String(error)}`);
   });
 });

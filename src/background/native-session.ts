@@ -57,6 +57,7 @@ import type {
   PreparedVideo,
 } from '../background-types';
 import { getSettings } from '../utils/settings';
+import { log } from '../utils/logger';
 
 type SessionScopedNativeEvent = NativeEvent & { sessionId: string };
 
@@ -90,7 +91,7 @@ export class NativeSession {
   readonly store: NativeSessionStore;
   readonly bridge: NativeBridge;
   private readonly onNativeEvent: NativeEventHandler = (event, client) => this.routeNativeEvent(event, client).catch(error => {
-    console.warn('[NativeSession] host event handling failed:', error);
+    log.warn('[NativeSession] host event handling failed:', error);
   });
   private fullscreenExitSessionId: string | null = null;
   private readonly playbackRequestIds = new Set<string>();
@@ -251,7 +252,7 @@ export class NativeSession {
     } catch (error) {
       const unavailable = error instanceof NativeHostUnavailableError;
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[NativeBridge] Failed to start the native renderer.', error);
+      log.error('[NativeBridge] Failed to start the native renderer.', error);
       await this.stopNativeSession(message, true);
       return {
         ok: false,
@@ -558,7 +559,7 @@ export class NativeSession {
         return;
       }
     } catch (error) {
-      console.warn('[NativeBridge] Could not reconnect to the saved native session.', error);
+      log.warn('[NativeBridge] Could not reconnect to the saved native session.', error);
     }
     await this.stopNativeSession('The saved native session is no longer running.', true);
   }
@@ -585,7 +586,7 @@ export class NativeSession {
           sessionId: session.sessionId,
         }, 3_000);
       } catch (error) {
-        console.warn('[NativeBridge] Native stop acknowledgement was not received.', error);
+        log.warn('[NativeBridge] Native stop acknowledgement was not received.', error);
       }
     }
 

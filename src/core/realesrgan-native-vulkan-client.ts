@@ -7,6 +7,7 @@ import {
   withRealEsrganCode,
   type RealEsrganCodedError,
 } from '../shared/realesrgan-error-codes';
+import { log } from '../utils/logger';
 
 const CAP_TIMEOUT_MS = 10_000;
 const FRAME_TIMEOUT_MS = 6_000;
@@ -109,7 +110,7 @@ function tagNativeTransient(error: unknown): Error {
 }
 
 async function queryBackgroundEndpoint(): Promise<HttpEndpointInfo | null> {
-  console.info('[RealESRGAN] querying native transport endpoint from background...');
+  log.info('[RealESRGAN] querying native transport endpoint from background...');
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const reply = (await Promise.race([
@@ -117,22 +118,22 @@ async function queryBackgroundEndpoint(): Promise<HttpEndpointInfo | null> {
       new Promise(resolve => { timeout = setTimeout(() => resolve('timeout'), CAP_TIMEOUT_MS); }),
     ])) as HttpEndpointInfo | HttpEndpointFailure | 'timeout' | null;
     if (reply === 'timeout') {
-      console.warn(`[RealESRGAN] native transport endpoint query timed out after ${CAP_TIMEOUT_MS}ms (cold host start?)`);
+      log.warn(`[RealESRGAN] native transport endpoint query timed out after ${CAP_TIMEOUT_MS}ms (cold host start?)`);
       return null;
     }
     if (reply && reply.ok) {
       const clean: HttpEndpointInfo = { ok: true, port: Number(reply.port), token: String(reply.token) };
-      console.info(`[RealESRGAN] native transport endpoint ready on 127.0.0.1:${clean.port}`);
+      log.info(`[RealESRGAN] native transport endpoint ready on 127.0.0.1:${clean.port}`);
       return clean;
     }
     if (reply) {
-      console.info('[RealESRGAN] native Vulkan HTTP transport unavailable:', (reply as HttpEndpointFailure).message);
+      log.info('[RealESRGAN] native Vulkan HTTP transport unavailable:', (reply as HttpEndpointFailure).message);
     } else {
-      console.info('[RealESRGAN] native transport query returned no reply (background unreachable or not wired)');
+      log.info('[RealESRGAN] native transport query returned no reply (background unreachable or not wired)');
     }
     return null;
   } catch (error) {
-    console.info('[RealESRGAN] native Vulkan HTTP transport query failed', error);
+    log.info('[RealESRGAN] native Vulkan HTTP transport query failed', error);
     return null;
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
@@ -271,7 +272,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
     try {
       endpoint = await this.ensureEndpoint();
     } catch (error) {
-      console.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.NATIVE_FRAME_FAILED,
+      log.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.NATIVE_FRAME_FAILED,
         `native frame failed at run stage=${runStage} err=${shortError(error)}`));
       throw error;
     }
@@ -361,7 +362,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
             try {
               this.onFramePath?.(label);
             } catch (error) {
-              console.warn('[RealESRGAN] onFramePath hook threw; frame already served', error);
+              log.warn('[RealESRGAN] onFramePath hook threw; frame already served', error);
             }
           };
           if (this.onFramePath && !this.loggedPath) {
@@ -380,7 +381,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
           if (bodyTimeout !== undefined) clearTimeout(bodyTimeout);
         }
       } catch (error) {
-        console.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.NATIVE_FRAME_FAILED,
+        log.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.NATIVE_FRAME_FAILED,
           `native frame failed at run stage=${runStage} err=${shortError(error)}`));
         throw error;
       }

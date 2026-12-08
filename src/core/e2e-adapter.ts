@@ -1,4 +1,4 @@
-import { E2E_BRIDGE_ACTIONS, E2E_BRIDGE_MESSAGE, E2E_KNOBS, knobStorageFromBridge } from '../shared/realesrgan-e2e-knobs.js';
+import { E2E_BRIDGE_ACTIONS, E2E_BRIDGE_MESSAGE, E2E_KNOBS, knobStorageFromBridge } from '../shared/realesrgan-e2e-knobs';
 import { getAllManagedVideos, getEnhancer } from './video-manager';
 import type { VideoEnhancer } from './video-enhancer';
 import type { RenderStats } from '../types';
@@ -22,8 +22,8 @@ export function installLogForwarder(): void {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
   for (const level of ['log', 'info', 'warn', 'error'] as const) {
     try {
-      const original = console[level].bind(console);
-      Object.defineProperty(console, level, {
+      const original = globalThis.console[level].bind(globalThis.console);
+      Object.defineProperty(globalThis.console, level, {
         value: (...args: unknown[]) => {
           let text: string;
           try {

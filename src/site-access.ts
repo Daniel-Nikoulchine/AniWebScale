@@ -1,6 +1,7 @@
 import { parseStatusResponse, siteAccessResultMessage, siteAccessSyncMessage, type ResponseEnvelope } from './shared/runtime-messages';
 import { parseHttpOrigin } from './shared/runtime-messages';
 import { SiteAccessRegistration } from './site-access-registration';
+import { log } from './utils/logger';
 
 function isHttpMatchPattern(pattern: string): boolean {
   return /^https?:\/\/[^/]+\/\*$/.test(pattern);
@@ -201,7 +202,7 @@ export class IframeSiteAccessManager {
   private schedule(pattern: string, origin: string, tabId: number | undefined, pendingToken: symbol): void {
     void this.complete(pattern, origin, tabId, pendingToken)
       .catch(error => {
-        console.error('[AniWebScale] Player access request failed.', error);
+        log.error('[AniWebScale] Player access request failed.', error);
       });
   }
 
@@ -230,14 +231,14 @@ export class IframeSiteAccessManager {
     try {
       await this.deps.synchronize();
     } catch (error) {
-      console.error('[AniWebScale] Could not register scripts for the granted player origin.', error);
+      log.error('[AniWebScale] Could not register scripts for the granted player origin.', error);
     }
     if (tabId !== undefined) {
       let applied = false;
       try {
         applied = await this.deps.inject(tabId);
       } catch (error) {
-        console.error('[AniWebScale] Could not inject scripts into the player frame.', error);
+        log.error('[AniWebScale] Could not inject scripts into the player frame.', error);
       }
       this.deps.notify(tabId, origin, 'granted', applied);
     }

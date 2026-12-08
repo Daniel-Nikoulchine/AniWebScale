@@ -59,7 +59,7 @@ function parseEdgePosition(tokens: readonly string[]): { x: AxisPosition; y: Axi
   let centers = 0;
   let consumedOffset = false;
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
+    const token = tokens[index]!;
     if (token === 'center') {
       centers += 1;
       continue;
@@ -68,8 +68,8 @@ function parseEdgePosition(tokens: readonly string[]): { x: AxisPosition; y: Axi
     const vertical = isVerticalKeyword(token);
     if (!horizontal && !vertical) return null;
     let offset = '0px';
-    if (index + 1 < tokens.length && !isPositionKeyword(tokens[index + 1])) {
-      offset = tokens[index + 1];
+    if (index + 1 < tokens.length && !isPositionKeyword(tokens[index + 1]!)) {
+      offset = tokens[index + 1]!;
       index += 1;
       consumedOffset = true;
     }
@@ -99,7 +99,8 @@ function positions(value: string | undefined): { x: AxisPosition; y: AxisPositio
       ? { x: { token: '50%' }, y: { token } }
       : { x: { token }, y: { token: '50%' } };
   }
-  const [first, second] = tokens;
+  const first = tokens[0]!;
+  const second = tokens[1]!;
   const reversed = isVerticalKeyword(first) || isHorizontalKeyword(second);
   return reversed
     ? { x: { token: second }, y: { token: first } }
@@ -110,7 +111,7 @@ function numericPosition(token: string, freeSpace: number): number | null {
   if (token === '0') return 0;
   const simple = /^([+-]?(?:\d+\.?\d*|\.\d+))(%|px)$/.exec(token);
   if (simple) {
-    const amount = Number.parseFloat(simple[1]);
+    const amount = Number.parseFloat(simple[1]!);
     return simple[2] === '%' ? freeSpace * amount / 100 : amount;
   }
   if (!token.startsWith('calc(') || !token.endsWith(')')) return null;
@@ -121,7 +122,7 @@ function numericPosition(token: string, freeSpace: number): number | null {
   for (const match of expression.matchAll(terms)) {
     consumed += match[0];
     const sign = match[1] === '-' ? -1 : 1;
-    const amount = Number.parseFloat(match[2]);
+    const amount = Number.parseFloat(match[2]!);
     total += sign * (match[3] === '%' ? freeSpace * amount / 100 : amount);
   }
   return consumed.replace(/\s/g, '') === expression.replace(/\s/g, '') && consumed.length > 0

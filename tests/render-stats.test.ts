@@ -54,7 +54,7 @@ describe('presentation protocol', () => {
   });
 
   it('matches the interpolation uniform binding declared in the actual WGSL shader', () => {
-    const presentation = readFileSync(new URL('../src/core/renderer.ts', import.meta.url), 'utf8');
+    const presentation = readFileSync(new URL('../src/core/renderer-presentation.ts', import.meta.url), 'utf8');
     const shader = presentation.match(/const adaptivePresentationWGSL = `([\s\S]*?)`;/)?.[1];
     const binding = shader?.match(/@group\(0\)\s*@binding\((\d+)\)\s*var<uniform> interpolationFactor/);
     expect(binding).not.toBeNull();

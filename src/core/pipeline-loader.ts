@@ -7,6 +7,7 @@ import { loadRealEsrganModelAssets, type RealEsrganModelAssets } from './realesr
 import type { RealEsrganRunnerBinding } from './realesrgan-pipeline';
 import type { GeneratedKernelSet, PipelineConstructor } from './pipeline-types';
 import type { InferenceSession } from 'onnxruntime-web';
+import { log } from '../utils/logger';
 
 type ModuleLoader = () => Promise<Record<string, unknown>>;
 type ConstructorLoader = () => Promise<PipelineConstructor>;
@@ -59,7 +60,7 @@ function createPipelineLoader(): PipelineLoader {
       try {
         sessionFactory = await setupRuntime();
       } catch (error) {
-        console.warn('[RealESRGAN] browser runtime setup failed; pipeline degrades to prime + fallback chain', error);
+        log.warn('[RealESRGAN] browser runtime setup failed; pipeline degrades to prime + fallback chain', error);
       }
       let assets: RealEsrganModelAssets | null = null;
       if (sessionFactory) {
@@ -78,7 +79,7 @@ function createPipelineLoader(): PipelineLoader {
           }
           assets = await modelAssets;
         } catch (error) {
-          console.warn('[RealESRGAN] model assets unavailable; pipeline degrades to the session path', error);
+          log.warn('[RealESRGAN] model assets unavailable; pipeline degrades to the session path', error);
         }
       }
       let runner: RealEsrganInferenceRunner | null = null;
@@ -86,7 +87,7 @@ function createPipelineLoader(): PipelineLoader {
         try {
           runner = await broker.resolveRunner();
         } catch (error) {
-          console.warn('[RealESRGAN] runner resolution failed; pipeline degrades to the session path', error);
+          log.warn('[RealESRGAN] runner resolution failed; pipeline degrades to the session path', error);
         }
       }
       const binding: RealEsrganRunnerBinding | null = runner && assets

@@ -5,6 +5,7 @@ import { fullscreenContext } from './fullscreen-context';
 import { ANIME4K_APPLIED_ATTR } from '../constants';
 import { debug } from '../utils/debug-log';
 import { walkElementTree, walkTree } from './dom-tree-walker';
+import { log } from '../utils/logger';
 
 const mediaEventsToWatch = ['loadedmetadata', 'play', 'playing', 'canplay'] as const;
 
@@ -46,7 +47,7 @@ class VideoDiscovery {
     try {
       associateEnhancer(video, VideoEnhancer.create(video));
     } catch (error) {
-      console.error(`[Anime4K] Failed to manage a video discovered by ${source}.`, error);
+      log.error(`[Anime4K] Failed to manage a video discovered by ${source}.`, error);
     }
   }
 
@@ -183,7 +184,7 @@ const discovery = new VideoDiscovery();
 
 export function initializeOnPage(): Promise<void> {
   return discovery.initialize().catch((error: unknown) => {
-    console.info('[AniWebScale] Page initialization failed.', error);
+    log.info('[AniWebScale] Page initialization failed.', error);
   });
 }
 
@@ -216,7 +217,7 @@ export async function reapplySettings(): Promise<SettingsReapplyResult> {
       await enhancer.updateSettings(newSettings);
       if (isActive) updatedCount += 1;
     } catch (error) {
-      console.error('[Anime4K] Failed to apply updated settings.', error);
+      log.error('[Anime4K] Failed to apply updated settings.', error);
       updateError = error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -358,7 +359,7 @@ export function adoptStashedEnhancer(video: HTMLVideoElement): boolean {
       enhancer.destroy();
     }
   }).catch(error => {
-    console.error('[Anime4K] Failed to reattach a replaced video element.', error);
+    log.error('[Anime4K] Failed to reattach a replaced video element.', error);
     dissociateEnhancer(video);
     enhancer.destroy();
   });

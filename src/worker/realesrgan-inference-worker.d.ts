@@ -1,5 +1,5 @@
-import type { GeometryTile } from '../shared/realesrgan-tile-geometry.js';
-import type { WorkerInferMessage, WorkerInitMessage } from '../shared/realesrgan-worker-protocol.js';
+import type { GeometryTile } from '../shared/realesrgan-tile-geometry';
+import type { WorkerInferMessage, WorkerInitMessage } from '../shared/realesrgan-worker-protocol';
 
 export declare function planUniformTiles(
   width: number,

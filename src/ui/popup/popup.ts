@@ -14,6 +14,7 @@ import { refreshModeUi } from '../mode-ui';
 import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
 import { collectRenderSettings, createSettingsController, syncRenderSettings } from '../settings-controller';
+import { log } from '../../utils/logger';
 
 async function initPopup(): Promise<void> {
   await initI18n();
@@ -108,20 +109,20 @@ async function initPopup(): Promise<void> {
           : message('siteAccessRemoveFailed', 'Site access was not removed.');
       }
     } catch (error) {
-      console.error('[AniWebScale] Could not change site access:', error);
+      log.error('[AniWebScale] Could not change site access:', error);
       status.textContent = error instanceof Error
         ? error.message
         : message('siteAccessChangeFailed', 'Could not change site access.');
     } finally {
       await refreshSiteAccess().catch(error => {
-        console.warn('[AniWebScale] Could not refresh site access state:', error);
+        log.warn('[AniWebScale] Could not refresh site access state:', error);
         siteAccessButton.disabled = false;
       });
     }
   });
 
   await refreshSiteAccess().catch(error => {
-    console.warn('[AniWebScale] Could not inspect site access:', error);
+    log.warn('[AniWebScale] Could not inspect site access:', error);
     siteAccessCard.dataset.state = 'unavailable';
     siteAccessSummary.textContent = message('siteAccessCheckFailed', 'Site access could not be checked.');
     siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
@@ -152,7 +153,7 @@ async function initPopup(): Promise<void> {
   }
 
   subscribeRenderSettings(() => {
-    void refreshPopupSettings().catch(error => console.warn('[AniWebScale] Could not refresh settings.', error));
+    void refreshPopupSettings().catch(error => log.warn('[AniWebScale] Could not refresh settings.', error));
   });
 
   await refreshPopupSettings();
@@ -197,7 +198,7 @@ async function initPopup(): Promise<void> {
 
 document.addEventListener('DOMContentLoaded', () => {
   initPopup().catch(error => {
-    console.error('[Anime4K] popup init failed:', error);
+    log.error('[Anime4K] popup init failed:', error);
     const status = document.getElementById('status');
     if (status) status.textContent = `Anime4K: ${error instanceof Error ? error.message : String(error)}`;
   });

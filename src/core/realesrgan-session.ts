@@ -6,7 +6,8 @@ import {
   realEsrganStaticModelFileForShape,
 } from '../shared/realesrgan-models';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES, withRealEsrganCode } from '../shared/realesrgan-error-codes';
-import { buildFreeDimensionOverrides } from '../shared/realesrgan-ort-shape-pinning.js';
+import { buildFreeDimensionOverrides } from '../shared/realesrgan-ort-shape-pinning';
+import { log } from '../utils/logger';
 
 const SESSION_CREATE_TIMEOUT_MS = 30_000;
 
@@ -110,7 +111,7 @@ export class RealEsrganSessionFactory {
       const crossOriginIsolated = (globalThis as { crossOriginIsolated?: boolean })
         .crossOriginIsolated === true;
       const sharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
-      console.log(
+      log.info(
         '[RealESRGAN] session create: model=%s crossOriginIsolated=%s sharedArrayBuffer=%s',
         fileName, crossOriginIsolated, sharedArrayBuffer,
       );
@@ -123,14 +124,14 @@ export class RealEsrganSessionFactory {
       for (let index = start; index < levels.length; index += 1) {
         const level = levels[index];
         if (level.numThreads > 1 && !sharedArrayBuffer) {
-          console.warn(
+          log.warn(
             '[RealESRGAN] skip level %d (numThreads=%d): SharedArrayBuffer unavailable',
             index, level.numThreads,
           );
           continue;
         }
         ort.env.wasm.numThreads = level.numThreads;
-        console.log(
+        log.info(
           '[RealESRGAN] try level %d: numThreads=%d EPs=%s',
           index, level.numThreads, level.executionProviders.join(','),
         );
@@ -152,15 +153,15 @@ export class RealEsrganSessionFactory {
             throw timeoutError;
           }
           this.workingLevelIndex = index;
-          console.log('[RealESRGAN] session created at level %d', index);
+          log.info('[RealESRGAN] session created at level %d', index);
           return session;
         } catch (error) {
           if (timedOut) throw timeoutError;
           lastError = error;
           const message = error instanceof Error ? error.message : String(error);
-          console.warn('[RealESRGAN] level %d failed: %s', index, message);
+          log.warn('[RealESRGAN] level %d failed: %s', index, message);
           if (isInitWasmPoisoned(message)) {
-            console.error(
+            log.error(
               formatRealEsrganError(REALESRGAN_ERROR_CODES.SESSION_CREATE_FAILED,
                 `initWasm() poisoned on cascade level ${index}; remaining levels skipped ` +
                 '(see the warning above for the underlying cause).'),

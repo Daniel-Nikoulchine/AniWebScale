@@ -66,7 +66,7 @@ export function detectContentRectRgba(
     const base = y * width * 4;
     for (let x = 0; x < width; x += 1) {
       const o = base + x * 4;
-      if (data[o] > threshold || data[o + 1] > threshold || data[o + 2] > threshold) return false;
+      if (data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold) return false;
     }
     return true;
   };
@@ -78,7 +78,7 @@ export function detectContentRectRgba(
   const colIsBlack = (x: number): boolean => {
     for (let y = top; y <= bottom; y += 1) {
       const o = (y * width + x) * 4;
-      if (data[o] > threshold || data[o + 1] > threshold || data[o + 2] > threshold) return false;
+      if (data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold) return false;
     }
     return true;
   };
@@ -104,7 +104,7 @@ export function detectContentRectPlanar(
     const base = y * width;
     for (let x = 0; x < width; x += 1) {
       const p = base + x;
-      if (data[p] > threshold || data[p + pixels] > threshold || data[p + 2 * pixels] > threshold) {
+      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
         return false;
       }
     }
@@ -118,7 +118,7 @@ export function detectContentRectPlanar(
   const colIsBlack = (x: number): boolean => {
     for (let y = top; y <= bottom; y += 1) {
       const p = y * width + x;
-      if (data[p] > threshold || data[p + pixels] > threshold || data[p + 2 * pixels] > threshold) {
+      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
         return false;
       }
     }

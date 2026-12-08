@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 function moveNode(parent: Node, node: Node, before: Node | null): void {
   if ('moveBefore' in parent && typeof parent.moveBefore === 'function' && node.isConnected) {
     parent.moveBefore(node, before);
@@ -59,7 +60,7 @@ function ensureExitHook(): void {
           try {
             listener();
           } catch (error) {
-            console.error('[AniWebScale] fullscreen exit watch failed:', error);
+            log.error('[AniWebScale] fullscreen exit watch failed:', error);
           }
         }
       }, () => {});
@@ -92,7 +93,7 @@ export function watchFullscreenExit(target: Element, onExit: () => void): Fullsc
       try {
         onExit();
       } catch (error) {
-        console.error('[AniWebScale] fullscreen restore failed:', error);
+        log.error('[AniWebScale] fullscreen restore failed:', error);
       }
     }
   };

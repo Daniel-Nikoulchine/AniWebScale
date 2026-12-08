@@ -1,5 +1,5 @@
 import { REALESRGAN_PIXELS_WASM_CHUNK } from '../shared/realesrgan-models';
-import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs.js';
+import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs';
 import { RealEsrganWorkerClient } from './realesrgan-worker-client';
 import { RealEsrganNativeVulkanClient } from './realesrgan-native-vulkan-client';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner';

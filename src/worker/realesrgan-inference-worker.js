@@ -57,7 +57,13 @@ export function featherWindowForOverlap(overlap) {
   return Math.max(1, overlap * 2);
 }
 
-export function planUniformTiles(width, height, maxTileSize, overlap, singleTileMaxHeight) {
+export function planUniformTiles(
+  width,
+  height,
+  maxTileSize,
+  overlap,
+  singleTileMaxHeight,
+) {
   if (!Number.isInteger(width) || width <= 0) {
     throw new Error(`Invalid source width: ${width}`);
   }
@@ -159,7 +165,16 @@ export function packRgbaWord(r, g, b) {
 export const generatedPixelsEnd = 'generated-pixels-end';
 
 export const generatedComposeKernelsBegin = 'generated-compose-kernels-begin';
-export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight, outBuffer) {
+export function extractTilePlanar(
+  inputRgb,
+  sourceWidth,
+  sourceHeight,
+  x,
+  y,
+  tileWidth,
+  tileHeight,
+  outBuffer,
+) {
   const sourcePixels = sourceWidth * sourceHeight;
   const tilePixels = tileWidth * tileHeight;
   const out = outBuffer ?? new Float32Array(3 * tilePixels);
@@ -177,7 +192,13 @@ export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, til
   return out;
 }
 
-export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, outBuffer) {
+export function stackTilesToBatch(
+  inputRgb,
+  sourceWidth,
+  sourceHeight,
+  tiles,
+  outBuffer,
+) {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(inputRgb instanceof Float32Array) || inputRgb.length !== 3 * sourceWidth * sourceHeight) {
     throw new Error('Invalid planar input for tile batching.');
@@ -204,7 +225,13 @@ export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, ou
   return batch;
 }
 
-export function unpackRgbaToTileBatch(rgba, sourceWidth, sourceHeight, tiles, outBuffer) {
+export function unpackRgbaToTileBatch(
+  rgba,
+  sourceWidth,
+  sourceHeight,
+  tiles,
+  outBuffer,
+) {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(rgba instanceof Uint8Array) || rgba.length !== 4 * sourceWidth * sourceHeight) {
     throw new Error('Invalid RGBA input for tile batching.');
@@ -234,7 +261,15 @@ export function unpackRgbaToTileBatch(rgba, sourceWidth, sourceHeight, tiles, ou
   return batch;
 }
 
-export function extractTileRgba(rgba, sourceWidth, x, y, tileWidth, tileHeight, outBuffer) {
+export function extractTileRgba(
+  rgba,
+  sourceWidth,
+  x,
+  y,
+  tileWidth,
+  tileHeight,
+  outBuffer,
+) {
   const tilePixels = tileWidth * tileHeight;
   const out = outBuffer ?? new Float32Array(3 * tilePixels);
   if (out.length !== 3 * tilePixels) {
@@ -255,10 +290,12 @@ export function extractTileRgba(rgba, sourceWidth, x, y, tileWidth, tileHeight, 
   return out;
 }
 
-
-
-
-export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
+export function composeTilesToRgba8(
+  tiles,
+  outWidth,
+  outHeight,
+  featherWindow,
+) {
   const outPixels = outWidth * outHeight;
   const acc = new Float32Array(3 * outPixels);
   const weights = new Float32Array(outPixels);
@@ -281,10 +318,10 @@ export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
         const weight = Math.min(fx[col], wy);
         const srcIndex = srcRow + col;
         const outIndex = outRowBase + col;
-        acc[outIndex] += rgb[srcIndex] * weight;
-        acc[outPixels + outIndex] += rgb[tilePixels + srcIndex] * weight;
-        acc[2 * outPixels + outIndex] += rgb[2 * tilePixels + srcIndex] * weight;
-        weights[outIndex] += weight;
+        acc[outIndex] = acc[outIndex] + rgb[srcIndex] * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex] + rgb[tilePixels + srcIndex] * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex] + rgb[2 * tilePixels + srcIndex] * weight;
+        weights[outIndex] = weights[outIndex] + weight;
       }
     }
   }
@@ -330,7 +367,10 @@ export function cachedFeatherRamp(length, featherWindow) {
   return r;
 }
 
-export function splitBatchedOutput(batched, tiles) {
+export function splitBatchedOutput(
+  batched,
+  tiles,
+) {
   const upPixels = (tiles[0].width * 4) * (tiles[0].height * 4);
   return tiles.map((tile, b) => ({
     ...tile,
@@ -370,7 +410,13 @@ export function composeSingleTileToRgba8(rgb, width, height) {
   return rgba;
 }
 
-export function downscaleRgba8Box(rgba, srcWidth, srcHeight, dstWidth, dstHeight) {
+export function downscaleRgba8Box(
+  rgba,
+  srcWidth,
+  srcHeight,
+  dstWidth,
+  dstHeight,
+) {
   const out = new Uint8Array(dstWidth * dstHeight * 4);
   const isPow2 = (v) => v > 0 && (v & (v - 1)) === 0;
   if (srcWidth % dstWidth === 0 && srcHeight % dstHeight === 0

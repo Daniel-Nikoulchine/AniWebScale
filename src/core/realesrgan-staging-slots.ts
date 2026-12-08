@@ -1,4 +1,5 @@
 import type { PipelineGpuDevice } from './pipeline-types';
+import { log } from '../utils/logger';
 
 interface RealEsrganStagingSlotOptions {
   count: number;
@@ -50,7 +51,7 @@ export class RealEsrganStagingSlots {
   markPending(claim: RealEsrganStagingClaim, frame: number): void {
     const previous = this.pending;
     if (previous) {
-      console.warn('[RealESRGAN] staging markPending overwrote an unconsumed pending claim; releasing the stale claim');
+      log.warn('[RealESRGAN] staging markPending overwrote an unconsumed pending claim; releasing the stale claim');
       this.release(previous.claim);
     }
     this.pending = { claim, frame };

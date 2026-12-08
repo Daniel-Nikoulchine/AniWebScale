@@ -1,6 +1,7 @@
 import { createAsyncSerializer } from './async-serializer';
 import { parseNativeConsentResponse } from './runtime-messages';
 import { nativeConsentRequestMessage } from './runtime-messages';
+import { log } from '../utils/logger';
 
 const CONSENT_STORAGE_KEY = 'anime4kNativeConsentByOrigin';
 
@@ -51,7 +52,7 @@ export async function requestNativeConsent(
   try {
     response = await ask(nativeConsentRequestMessage(origin));
   } catch (error) {
-    console.warn('[NativeConsent] Could not show the native fallback consent.', error);
+    log.warn('[NativeConsent] Could not show the native fallback consent.', error);
     return false;
   }
 

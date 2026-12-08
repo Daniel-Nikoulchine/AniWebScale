@@ -4,6 +4,7 @@ import {
   formatRealEsrganError,
   realEsrganErrorCodeOf,
 } from '../shared/realesrgan-error-codes';
+import { log } from '../utils/logger';
 
 interface RealEsrganRunnerGuardEvents {
   maxTimeouts?: number;
@@ -40,7 +41,7 @@ export class RealEsrganRunnerGuard {
       try {
         await this.events.onRunnerDead?.(error);
       } catch (escalationError) {
-        console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_FAILED,
+        log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_FAILED,
           'runner-dead escalation failed; continuing with fallback warmup'), escalationError);
       }
       try {

@@ -9,6 +9,7 @@ import { nativeConsentPrompt } from '../shared/native-consent';
 import { shouldApplySettingsChange } from '../utils/settings-change';
 import { initDebugLogging, setVerboseLogging } from '../utils/debug-log';
 import { installLogForwarder, installLocalE2ETestBridge } from './e2e-adapter';
+import { log } from '../utils/logger';
 
 const isolation = new NativeIsolationSession();
 const inputBridge = new NativeInputBridge(isolation);
@@ -156,14 +157,14 @@ export function initializePageSession(): void {
     settingsApplyTimer = setTimeout(() => {
       settingsApplyTimer = null;
       void reapplySettings().catch(error => {
-        console.info('[AniWebScale] Could not apply changed fullscreen settings:', error instanceof Error ? error.message : String(error));
+        log.info('[AniWebScale] Could not apply changed fullscreen settings:', error instanceof Error ? error.message : String(error));
       });
     }, 0);
   }
 
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     void handleRuntimeMessage(request).then(sendResponse, error => {
-      console.error('[AniWebScale] Content message handler failed.', error);
+      log.error('[AniWebScale] Content message handler failed.', error);
       sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
     });
     return true;
@@ -180,7 +181,7 @@ export function initializePageSession(): void {
   void initDebugLogging();
   if (__ANIME4K_E2E__) installLogForwarder();
   if (__ANIME4K_E2E__) installLocalE2ETestBridge();
-  console.info('[AniWebScale] content build 1.0.14 (realesrgan freeDimensionOverrides, fp16 disabled)');
+  log.info('[AniWebScale] content build 1.0.14 (realesrgan freeDimensionOverrides, fp16 disabled)');
   void initializeOnPage();
   installIframeSiteAccessProbe();
   window.addEventListener('anime4k-video-reattached', event => {

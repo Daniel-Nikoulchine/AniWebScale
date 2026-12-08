@@ -1,4 +1,4 @@
-
+import { log } from '../utils/logger';
 export interface RealEsrganWorkerHandle {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   terminate(): void;
@@ -9,16 +9,16 @@ export interface RealEsrganWorkerHandle {
 import type {
   WorkerInferMessage,
   WorkerInitMessage,
-} from '../shared/realesrgan-worker-protocol.js';
+} from '../shared/realesrgan-worker-protocol';
 import {
   buildWorkerInferMessage,
   buildWorkerInitMessage,
   isWorkerReply,
   WORKER_REPLY_ERROR_CODES,
-} from '../shared/realesrgan-worker-protocol.js';
+} from '../shared/realesrgan-worker-protocol';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES, withRealEsrganCode } from '../shared/realesrgan-error-codes';
 import { splitBatchedOutputTiles } from '../shared/realesrgan-tensor';
-import type { WorkerInferReply } from '../shared/realesrgan-worker-protocol.js';
+import type { WorkerInferReply } from '../shared/realesrgan-worker-protocol';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
 
 export type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
@@ -142,7 +142,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const name = error instanceof Error ? error.name : 'Error';
-      console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_SPAWN_FAILED,
+      log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_SPAWN_FAILED,
         `worker spawn failed (${name}: ${message}); falling back to main-thread session.`,
       ));
       return null;
@@ -155,7 +155,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
       options.pixelsWasmPath ? resolveUrl(options.pixelsWasmPath) : undefined,
     );
     if (!initialised) {
-      console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_INIT_TIMEOUT,
+      log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_INIT_TIMEOUT,
         `worker init handshake timed out (>${initTimeoutMs}ms); main-thread session will be used.`,
       ));
       client.dispose();
@@ -251,7 +251,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
       try {
         this.onFramePath?.(framePath);
       } catch (error) {
-        console.warn('[RealESRGAN] onFramePath hook threw; frame already settled', error);
+        log.warn('[RealESRGAN] onFramePath hook threw; frame already settled', error);
       }
     }
   }

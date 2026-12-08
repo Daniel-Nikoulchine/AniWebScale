@@ -53,7 +53,7 @@ function skipQuotedText(source: string, start: number): number {
 function skipTrivia(source: string, start: number): number {
   let cursor = start;
   while (cursor < source.length) {
-    if (/\s/.test(source[cursor])) cursor += 1;
+    if (/\s/.test(source[cursor]!)) cursor += 1;
     else if (source.startsWith('//', cursor)) cursor = skipLineComment(source, cursor);
     else if (source.startsWith('/*', cursor)) cursor = skipBlockComment(source, cursor);
     else break;
@@ -212,7 +212,7 @@ export function clampTextureLoadCoordinates(source: string): string {
     if (!parsed) break;
 
     const mip = parsed.arguments.length === 3
-      ? zeroLiteralIgnoringTrivia(parsed.arguments[2])
+      ? zeroLiteralIgnoringTrivia(parsed.arguments[2]!)
       : null;
     if (mip) {
       const [texture, coordinate] = parsed.arguments;
@@ -261,7 +261,7 @@ function hoistComputeTextureDimensions(source: string): string {
   const dimPattern = /vec2i\(textureDimensions\((\w+)\)\)\s*-\s*vec2i\(1\)/g;
   const counts = new Map<string, number>();
   for (const m of body.matchAll(dimPattern)) {
-    counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+    counts.set(m[1]!, (counts.get(m[1]!) ?? 0) + 1);
   }
   const hoistedDecls: string[] = [];
   for (const [tex, count] of counts) {
@@ -318,12 +318,12 @@ interface ParsedConvShader {
 
 function parseConvShader(code: string): ParsedConvShader | null {
   const bindings = [...code.matchAll(/@binding\((\d+)\)\s+var\s+(\w+):\s*([^;]+);/g)]
-    .map(m => ({ binding: Number(m[1]), name: m[2], type: m[3].trim() }))
+    .map(m => ({ binding: Number(m[1]!), name: m[2]!, type: m[3]!.trim() }))
     .sort((a, b) => a.binding - b.binding);
   const sampled = bindings.filter(b => b.type.startsWith('texture_2d'));
   const storage = bindings.filter(b => b.type.startsWith('texture_storage_2d'));
   if (sampled.length === 0 || storage.length !== 1) return null;
-  if (sampled.some((b, i) => b.binding !== i) || storage[0].binding !== sampled.length) return null;
+  if (sampled.some((b, i) => b.binding !== i) || storage[0]!.binding !== sampled.length) return null;
   const sampledIndexByName = new Map(sampled.map((b, i) => [b.name, i]));
   const helpers = new Map<string, HelperInfo>();
   const helperPatterns = [
@@ -332,22 +332,22 @@ function parseConvShader(code: string): ParsedConvShader | null {
   ];
   for (const pattern of helperPatterns) {
     for (const m of code.matchAll(pattern)) {
-      const sampledIndex = sampledIndexByName.get(m[4]);
+      const sampledIndex = sampledIndexByName.get(m[4]!);
       if (sampledIndex === undefined) return null;
-      helpers.set(m[1], { sampledIndex, neg: m[3] === '-', rel: Boolean(m[2]) });
+      helpers.set(m[1]!, { sampledIndex, neg: m[3] === '-', rel: Boolean(m[2]) });
     }
   }
   const terms: ConvTerm[] = [];
   for (const m of code.matchAll(/mat4x4<f32>\(([^)]*)\)\s*\*\s*(go_\d+)\(pixel\.xy,\s*(-?\d+),\s*(-?\d+)\)/g)) {
-    terms.push({ mat: m[1], helperName: m[2], ox: Number(m[3]), oy: Number(m[4]) });
+    terms.push({ mat: m[1]!, helperName: m[2]!, ox: Number(m[3]!), oy: Number(m[4]!) });
   }
   for (const m of code.matchAll(/mat4x4<f32>\(([^)]*)\)\s*\*\s*(g_\d+)\(pixel\.xy\)/g)) {
-    terms.push({ mat: m[1], helperName: m[2], ox: 0, oy: 0 });
+    terms.push({ mat: m[1]!, helperName: m[2]!, ox: 0, oy: 0 });
   }
   if (terms.length === 0) return null;
   if (terms.some(t => !helpers.has(t.helperName))) return null;
   const biasMatches = [...code.matchAll(/result \+= vec4f\(([^)]*)\);/g)];
-  const bias = biasMatches.length > 0 ? biasMatches[biasMatches.length - 1][1] : null;
+  const bias = biasMatches.length > 0 ? biasMatches[biasMatches.length - 1]![1]! : null;
   if (!/textureStore\(\w+,\s*pixel\.xy,\s*result\);/.test(code)) return null;
   return {
     sampledNames: sampled.map(b => b.name),
@@ -368,7 +368,8 @@ export interface FuseConvOptions {
 }
 
 function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions): string | null {
-  const first = parsed[0];
+  if (parsed.length === 0) return null;
+  const first = parsed[0]!;
   for (const p of parsed) {
     if (p.sampledNames.length !== first.sampledNames.length) return null;
     if (p.sampledNames.some((name, i) => name !== first.sampledNames[i])) return null;
@@ -505,9 +506,9 @@ export function foldShaderIntoOrigin(shader: string, existingOriginVar?: string)
 export function convGroupBase(shader: string): { base: string; index: number } | null {
   const m = shader.match(/\/\/ Name: ([^\n\r]+)/);
   if (!m) return null;
-  const mm = m[1].trim().match(/^(.+tf)([12])?$/);
+  const mm = m[1]!.trim().match(/^(.+tf)([12])?$/);
   if (!mm) return null;
-  return { base: mm[1], index: mm[2] ? Number(mm[2]) : 0 };
+  return { base: mm[1]!, index: mm[2] ? Number(mm[2]) : 0 };
 }
 
 interface VendorShaderPolicy {

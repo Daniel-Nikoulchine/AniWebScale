@@ -26,9 +26,9 @@ export function colorDiagStatsFromPlanar(planar: Float32Array, width: number, he
   for (let y = y0; y < y1; y += 1) {
     for (let x = x0; x < x1; x += 1) {
       const p = y * width + x;
-      const r = planar[p];
-      const g = planar[p + pixels];
-      const b = planar[p + 2 * pixels];
+      const r = planar[p]!;
+      const g = planar[p + pixels]!;
+      const b = planar[p + 2 * pixels]!;
       ir += r; ig += g; ib += b; irg += Math.abs(r - g); n += 1;
     }
   }
@@ -45,9 +45,9 @@ export function colorDiagStatsFromRgba(rgba: Uint8Array, width: number, height: 
   for (let y = y0; y < y1; y += 2) {
     for (let x = x0; x < x1; x += 2) {
       const o = (y * width + x) * 4;
-      const r = rgba[o] / 255;
-      const g = rgba[o + 1] / 255;
-      const b = rgba[o + 2] / 255;
+      const r = rgba[o]! / 255;
+      const g = rgba[o + 1]! / 255;
+      const b = rgba[o + 2]! / 255;
       ir += r; ig += g; ib += b; irg += Math.abs(r - g); n += 1;
     }
   }

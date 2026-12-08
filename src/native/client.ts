@@ -6,6 +6,7 @@ import {
   NATIVE_PROTOCOL_VERSION,
   NativeRequest,
 } from './protocol';
+import { log } from '../utils/logger';
 
 type NativeEventListener = (event: NativeEvent) => void;
 
@@ -123,7 +124,7 @@ export class NativeMessagingClient {
 
   private readonly handleMessage = (message: unknown): void => {
     if (!isNativeEvent(message)) {
-      console.warn('[NativeBridge] Ignoring an invalid message from the native host.', message);
+      log.warn('[NativeBridge] Ignoring an invalid message from the native host.', message);
       return;
     }
 
@@ -170,7 +171,7 @@ export class NativeMessagingClient {
       try {
         listener(event);
       } catch (error) {
-        console.error('[NativeBridge] Native event listener failed.', error);
+        log.error('[NativeBridge] Native event listener failed.', error);
       }
     }
   }

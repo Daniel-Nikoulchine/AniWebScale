@@ -12,8 +12,8 @@ import * as workerNamespace from '../src/worker/realesrgan-inference-worker.js';
 import type {
   WorkerInferMessage,
   WorkerInitMessage,
-} from '../src/shared/realesrgan-worker-protocol.js';
-import { buildWorkerInferMessage } from '../src/shared/realesrgan-worker-protocol.js';
+} from '../src/shared/realesrgan-worker-protocol';
+import { buildWorkerInferMessage } from '../src/shared/realesrgan-worker-protocol';
 
 interface PlannedTile {
   x: number;

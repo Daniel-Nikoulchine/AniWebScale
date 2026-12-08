@@ -19,6 +19,7 @@ export default [
   {
     ignores: [
       '.generated/**',
+      'coverage/**',
       '.tmp/**',
       'artifacts/**',
       'dist-*/**',
@@ -78,6 +79,7 @@ export default [
     },
     rules: {
       ...js.configs.recommended.rules,
+      'no-console': 'error',
       'no-undef': 'off',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-floating-promises': ['error', { ignoreIIFE: true, ignoreVoid: true }],
@@ -87,6 +89,12 @@ export default [
         varsIgnorePattern: '^_',
       }],
       '@typescript-eslint/unbound-method': 'error',
+    },
+  },
+  {
+    files: ['src/utils/logger.ts'],
+    rules: {
+      'no-console': 'off',
     },
   },
   {
@@ -117,6 +125,7 @@ export default [
   {
     files: ['tests/**/*.ts'],
     rules: {
+      'no-console': 'off',
       '@typescript-eslint/unbound-method': 'off',
     },
   },

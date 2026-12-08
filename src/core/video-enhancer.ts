@@ -41,21 +41,18 @@ import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesr
 import { OverloadTracker } from './render-stats';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import type { VideoDiagnostics } from '../shared/video-diagnostics';
+import { log } from '../utils/logger';
 
-const FULLSCREEN_RECONCILE_DELAY_MS = 90;
-const FULLSCREEN_RECONCILE_IMMEDIATE_MS = 0;
-const FULLSCREEN_RECONCILE_RETRY_MS = 250;
+import {
+  AUTO_TARGET_REFRESH_DELAY_MS,
+  FULLSCREEN_RECONCILE_DELAY_MS,
+  FULLSCREEN_RECONCILE_IMMEDIATE_MS,
+  FULLSCREEN_RECONCILE_RETRY_MS,
+  shouldMarkAutoFullscreen,
+  type NativeSessionEnded,
+} from './video-enhancer-shared';
 
-const AUTO_TARGET_REFRESH_DELAY_MS = 150;
-
-interface NativeSessionEnded {
-  message: string | null;
-}
-
-export function shouldMarkAutoFullscreen(settings: Anime4KWebExtSettings | null): boolean {
-  return settings !== null
-    && isProcessingEnabled(settings.mode, settings.frameGenerationEnabled);
-}
+export { shouldMarkAutoFullscreen };
 
 export class VideoEnhancer {
   private lastError: string | null = null;
@@ -167,7 +164,7 @@ export class VideoEnhancer {
       this.applyAutoFullscreenMarker(settings);
       this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
     }).catch(error => {
-      console.info('[Anime4K] Could not initialize fullscreen automation:', error instanceof Error ? error.message : String(error));
+      log.info('[Anime4K] Could not initialize fullscreen automation:', error instanceof Error ? error.message : String(error));
     });
   }
 
@@ -267,7 +264,7 @@ export class VideoEnhancer {
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
       this.lastError = error instanceof Error ? error.message : String(error);
-      console.info('[Anime4K] Enhancement could not be started:', this.lastError);
+      log.info('[Anime4K] Enhancement could not be started:', this.lastError);
       await this.stopEnhancement({ stopNative: false });
       if (!this.destroyed) {
         showEnhancementNotification(error instanceof Error ? error.message : 'Anime4K could not be started.');
@@ -454,7 +451,7 @@ export class VideoEnhancer {
   private async handleRendererError(error: Error): Promise<void> {
     this.lastError = error.message;
     if (this.destroyed) return;
-    console.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
+    log.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
     await this.transition(async revision => {
       const settings = this.currentSettings ?? await getSettings();
       if (!this.isTransitionCurrent(revision)) return;
@@ -732,7 +729,7 @@ export class VideoEnhancer {
     this.destroyed = true;
     this.transitions.invalidate();
     void this.stopEnhancement().catch(error => {
-      console.warn('[Anime4K] Failed to finish enhancement cleanup:', error);
+      log.warn('[Anime4K] Failed to finish enhancement cleanup:', error);
     });
     this.transitions.destroy();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
@@ -764,11 +761,11 @@ export class VideoEnhancer {
         return;
       }
       this.firstFrameWatchdogFired = true;
-      console.warn('[Anime4K] First frame never presented; restarting enhancement once.');
+      log.warn('[Anime4K] First frame never presented; restarting enhancement once.');
       void this.stopEnhancement()
         .then(() => { if (!this.destroyed) return this.startEnhancement(); })
         .catch(error => {
-          console.warn('[Anime4K] First-frame watchdog restart failed:', error);
+          log.warn('[Anime4K] First-frame watchdog restart failed:', error);
         });
     }, 8000);
   }
@@ -810,7 +807,7 @@ export class VideoEnhancer {
           nativeSessionId ? { sessionId: nativeSessionId, videoId: this.videoId } : { videoId: this.videoId },
         );
       } catch (error) {
-        console.warn('[Anime4K] Failed to stop native renderer:', error);
+        log.warn('[Anime4K] Failed to stop native renderer:', error);
       }
     }
   }
@@ -847,7 +844,7 @@ export class VideoEnhancer {
     try {
       settings = this.currentSettings ?? await getSettings();
     } catch (error) {
-      console.info('[Anime4K] Could not load settings for fullscreen reconcile:', error instanceof Error ? error.message : String(error));
+      log.info('[Anime4K] Could not load settings for fullscreen reconcile:', error instanceof Error ? error.message : String(error));
       return;
     }
     if (this.destroyed || !this.transitions.isReconcileCurrent(revision)) return;
@@ -1033,7 +1030,7 @@ export class VideoEnhancer {
       }
       return;
     }
-    console.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.AUTO_CAP_STEP,
+    log.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.AUTO_CAP_STEP,
       `RealESRGAN auto-cap -> ${cap}p (sustained ${cap < settings.realesrganCapHeight ? 'overload' : 'headroom'})`));
   }
 

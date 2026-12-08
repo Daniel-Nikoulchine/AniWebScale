@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 export interface PermissionListEntry {
   id: string;
   state: string;
@@ -21,7 +22,7 @@ function runListAction(action: () => void | Promise<void>, onError?: (error: unk
       await action();
     } catch (error) {
       if (onError) onError(error);
-      else console.error('[AniWebScale] Permission list action failed:', error);
+      else log.error('[AniWebScale] Permission list action failed:', error);
     }
   })();
 }

@@ -3,7 +3,7 @@ import {
   REALESRGAN_STATIC_SHAPES,
   selectRealEsrganModelUrl,
 } from '../shared/realesrgan-models';
-import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs.js';
+import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs';
 
 const E2E_MODEL_FILE_STORAGE_KEY = E2E_KNOBS.find(knob => knob.env === 'E2E_MODEL_FILE')?.storage ?? 'e2eModelFile';
 

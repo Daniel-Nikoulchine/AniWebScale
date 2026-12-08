@@ -1,6 +1,6 @@
-import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry.js';
-import { packedRgbaView } from './realesrgan-pixels.js';
-import { cachedFeatherRamp, extractTilePlanar, splitBatchedOutput } from './realesrgan-compose-kernels.js';
+import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry';
+import { packedRgbaView } from './realesrgan-pixels';
+import { cachedFeatherRamp, extractTilePlanar, splitBatchedOutput } from './realesrgan-compose-kernels';
 
 function packPlanarRgba(
   planar: Float32Array,
@@ -197,7 +197,7 @@ export function composeTileResults(
     const tilePixels = upW * upH;
     const tileRgb = tile.rgb;
     for (let row = 0; row < upH; row += 1) {
-      const wy = fy[row];
+      const wy = fy[row]!;
       const srcRow = row * upW;
       const outRowBase = (baseY + row) * outWidth + baseX;
       for (let col = 0; col < upW; col += 1) {
@@ -214,9 +214,9 @@ export function composeTileResults(
 
   for (let i = 0; i < outPixels; i += 1) {
     const w = weights[i] || 1;
-    acc[i] /= w;
-    acc[outPixels + i] /= w;
-    acc[2 * outPixels + i] /= w;
+    acc[i] = acc[i]! / w;
+    acc[outPixels + i] = acc[outPixels + i]! / w;
+    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
   }
 
   return { rgb: acc, width: outWidth, height: outHeight };

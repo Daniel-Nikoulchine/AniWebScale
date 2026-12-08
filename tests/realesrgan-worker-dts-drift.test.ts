@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +7,15 @@ import { describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const workerJs = readFileSync(join(here, '../src/worker/realesrgan-inference-worker.js'), 'utf8');
 const workerDts = readFileSync(join(here, '../src/worker/realesrgan-inference-worker.d.ts'), 'utf8');
+
+const MIGRATED_MODULES = [
+  'realesrgan-tile-geometry',
+  'realesrgan-worker-protocol',
+  'realesrgan-compose-kernels',
+  'realesrgan-ort-shape-pinning',
+  'realesrgan-e2e-knobs',
+  'realesrgan-pixels',
+] as const;
 
 function workerExportNames(source: string): Set<string> {
   const names = new Set<string>();
@@ -44,5 +54,21 @@ describe('worker .d.ts drift', () => {
   it('every declaration names a real worker export', () => {
     const stale = [...declared].filter(name => !exported.has(name)).sort();
     expect(stale).toEqual([]);
+  });
+});
+
+describe('canonical TS sources', () => {
+  it('have no hand-maintained JS or d.ts beside the TS source', () => {
+    for (const name of MIGRATED_MODULES) {
+      expect(existsSync(join(here, `../src/shared/${name}.ts`))).toBe(true);
+      expect(existsSync(join(here, `../src/shared/${name}.js`))).toBe(false);
+      expect(existsSync(join(here, `../src/shared/${name}.d.ts`))).toBe(false);
+    }
+  });
+
+  it('worker copies match the canonical TS sources', () => {
+    const generator = join(here, '../scripts/generate-worker-tiling.mjs');
+    const output = execFileSync(process.execPath, [generator, '--check'], { encoding: 'utf8' });
+    expect(output).toContain('matches the canonical source');
   });
 });

@@ -1,5 +1,6 @@
 
-import { ensureByteToF32, isLittleEndian, packedRgbaView } from './realesrgan-pixels.js';
+import { ensureByteToF32, isLittleEndian, packedRgbaView } from './realesrgan-pixels';
+import { log } from '../utils/logger';
 
 export type ReadbackFormat = 'rgba8unorm' | 'rgba16float';
 
@@ -167,7 +168,7 @@ export function copyMappedRange(
   } catch {
     if (!hostileRangeLogged) {
       hostileRangeLogged = true;
-      console.info('[RealESRGAN] readback range hostile; cloning into compartment');
+      log.info('[RealESRGAN] readback range hostile; cloning into compartment');
     }
     view = new Uint8Array(structuredClone(range).slice(0, out.length));
   }

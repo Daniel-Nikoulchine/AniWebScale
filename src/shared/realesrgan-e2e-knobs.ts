@@ -1,3 +1,10 @@
+export interface E2eKnob {
+  env: string;
+  query: string;
+  bridge: string | null;
+  storage: string | null;
+  kind: 'flag' | 'backend' | 'capHeight' | 'string';
+}
 
 export const E2E_BRIDGE_ACTIONS = {
   CONFIGURE: 'configure',
@@ -5,15 +12,15 @@ export const E2E_BRIDGE_ACTIONS = {
   GET_LOGS: 'get-logs',
   FORCE_OVERLOAD: 'force-overload',
   GET_STATS: 'get-stats',
-};
+} as const;
 
 export const E2E_BRIDGE_MESSAGE = {
   COMMAND: 'anime4k-e2e-command',
   RESPONSE: 'anime4k-e2e-response',
   LOG: 'anime4k-e2e-log',
-};
+} as const;
 
-export const E2E_KNOBS = [
+export const E2E_KNOBS: ReadonlyArray<E2eKnob> = [
   { env: 'E2E_BACKEND', query: 'backend', bridge: 'backend', storage: 'backend', kind: 'backend' },
   { env: 'E2E_CAP_HEIGHT', query: 'cap', bridge: 'realesrganCapHeight', storage: 'realesrganCapHeight', kind: 'capHeight' },
   { env: 'E2E_VULKAN_SRVGG', query: 'srvggVulkan', bridge: 'vulkanSrvgg', storage: 'vulkanSrvgg', kind: 'flag' },
@@ -22,13 +29,16 @@ export const E2E_KNOBS = [
   { env: 'E2E_FORCE_OVERLOAD', query: 'forceOverload', bridge: null, storage: null, kind: 'flag' },
 ];
 
-export function knobQueryFromEnv(knob, envValue) {
+export function knobQueryFromEnv(knob: E2eKnob, envValue: string | null | undefined): string | undefined {
   if (envValue === undefined || envValue === null || envValue === '') return undefined;
   if (knob.kind === 'flag') return envValue === '1' ? '1' : undefined;
   return envValue;
 }
 
-export function knobBridgeFromQuery(knob, queryValue) {
+export function knobBridgeFromQuery(
+  knob: E2eKnob,
+  queryValue: string | null | undefined,
+): string | number | boolean | undefined {
   if (queryValue === undefined || queryValue === null || queryValue === '') return undefined;
   if (knob.kind === 'flag') return queryValue === '1' ? true : undefined;
   if (knob.kind === 'backend') return queryValue === 'native' ? 'native' : queryValue === 'webgpu' ? 'webgpu' : undefined;
@@ -39,12 +49,12 @@ export function knobBridgeFromQuery(knob, queryValue) {
   return queryValue;
 }
 
-export function knobStorageFromBridge(knob, bridgeValue) {
+export function knobStorageFromBridge(knob: E2eKnob, bridgeValue: unknown): Record<string, unknown> | null {
   if (!knob.storage || bridgeValue === undefined) return null;
   if (knob.kind === 'flag') return bridgeValue === true ? { [knob.storage]: true } : null;
   return { [knob.storage]: bridgeValue };
 }
 
-export function e2eKnobQueryKeys() {
+export function e2eKnobQueryKeys(): string[] {
   return E2E_KNOBS.map(knob => knob.query);
 }

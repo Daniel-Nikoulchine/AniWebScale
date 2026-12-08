@@ -9,16 +9,9 @@ import {
   unpackReadbackToPlanarRgb,
   type ReadbackFormat,
 } from '../shared/realesrgan-readback';
-import { adaptiveRealEsrganTiling } from '../shared/realesrgan-tile-geometry.js';
+import { adaptiveRealEsrganTiling } from '../shared/realesrgan-tile-geometry';
+import { inferTiledResults, type TiledInferenceResult } from '../shared/realesrgan-tensor';
 import {
-  composeTileResults,
-  inferTiledResults,
-  isSingleFullCoverTile,
-  rgbPlanarToPaddedRgba,
-  type TiledInferenceResult,
-} from '../shared/realesrgan-tensor';
-import {
-  contentRectKey,
   cropPlanarRect,
   cropRgbaRect,
   LetterboxTracker,
@@ -26,7 +19,6 @@ import {
 } from '../shared/realesrgan-letterbox';
 import { StillframeTracker } from '../shared/realesrgan-stillframe';
 import {
-  decideCropPaste,
   decideFrameContent,
   planCropGeometry,
   shouldHoldPresentedResult,
@@ -43,7 +35,6 @@ import {
   REALESRGAN_ERROR_CODES,
   withRealEsrganCode,
 } from '../shared/realesrgan-error-codes';
-import { RealEsrganGpuComposer } from './realesrgan-compose';
 import { RealEsrganStagingSlots, type RealEsrganStagingClaim } from './realesrgan-staging-slots';
 import type { RealEsrganInferenceRunner, RealEsrganFrameResult } from './realesrgan-worker-client';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
@@ -51,139 +42,32 @@ import { RealEsrganFrameJobRunner } from './realesrgan-frame-job';
 import type { RealEsrganExecutionConfig } from './realesrgan-session';
 import { RealEsrganRunnerGuard } from './realesrgan-runner-guard';
 import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './pipeline-types';
+import { log } from '../utils/logger';
 
-interface RealEsrganTilingConfig {
-  maxTileSize: number;
-  overlap: number;
-  singleTileMaxHeight: number;
-}
+import {
+  DEFAULT_REALESRGAN_TILING,
+  FATAL_INFERENCE_FAILURES,
+  MAP_ASYNC_TIMEOUT_MS,
+  POOL_MAX_TOTAL_BYTES,
+  SESSION_CREATE_TIMEOUT_MS,
+  SESSION_RUN_TIMEOUT_MS,
+  STALE_SKIP_BEHIND,
+  downscaleWGSL,
+  errorMessage,
+  errorStack,
+  isReadbackFormat,
+  loadOrtTensor,
+  parseMaxInferenceHeight,
+  runnerSupportsTargetDownscale,
+  withInferenceTimeout,
+  type PipelineDescriptor,
+  type RealEsrganRunnerBinding,
+} from './realesrgan-pipeline-helpers';
+import { RealEsrganPipelineOutput } from './realesrgan-pipeline-output';
 
-export const DEFAULT_REALESRGAN_TILING: RealEsrganTilingConfig = {
-  maxTileSize: 512,
-  overlap: 24,
-  singleTileMaxHeight: 512,
-};
+export { DEFAULT_REALESRGAN_TILING };
+export type { RealEsrganRunnerBinding };
 
-const POOL_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
-
-const FATAL_INFERENCE_FAILURES = 4;
-
-function errorMessage(error: unknown): string {
-  try {
-    const message = (error as { message?: unknown })?.message;
-    if (typeof message === 'string' && message) return message;
-  } catch { void 0; }
-  try {
-    return String(error);
-  } catch {
-    return '<unreadable cross-compartment error>';
-  }
-}
-
-function errorStack(error: unknown): string {
-  try {
-    const stack = (error as { stack?: unknown })?.stack;
-    return typeof stack === 'string' && stack ? `\n${stack}` : '';
-  } catch { void 0; }
-  return '';
-}
-
-const MAP_ASYNC_TIMEOUT_MS = 8000;
-const STALE_SKIP_BEHIND = 6;
-const SESSION_CREATE_TIMEOUT_MS = 30_000;
-const SESSION_RUN_TIMEOUT_MS = 30_000;
-
-async function withInferenceTimeout<T>(operation: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(withRealEsrganCode(
-          new Error(message), REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
-        )), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-type OrtTensorConstructor = typeof import('onnxruntime-web')['Tensor'];
-
-let ortTensorPromise: Promise<OrtTensorConstructor> | null = null;
-
-function loadOrtTensor(): Promise<OrtTensorConstructor> {
-  ortTensorPromise ??= import('onnxruntime-web').then(
-    module => module.Tensor,
-    error => {
-      ortTensorPromise = null;
-      throw error;
-    },
-  );
-  return ortTensorPromise;
-}
-
-const downscaleWGSL = `
-struct VertexOutput {
-  @builtin(position) position: vec4f,
-  @location(0) uv: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) index: u32) -> VertexOutput {
-  const positions = array(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0)
-  );
-  const uvs = array(
-    vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0),
-    vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0)
-  );
-  var output: VertexOutput;
-  output.position = vec4f(positions[index], 0.0, 1.0);
-  output.uv = uvs[index];
-  return output;
-}
-
-@group(0) @binding(0) var sourceSampler: sampler;
-@group(0) @binding(1) var sourceTexture: texture_2d<f32>;
-
-@fragment
-fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {
-  return textureSample(sourceTexture, sourceSampler, uv);
-}
-`;
-
-interface PipelineDescriptor {
-  device: PipelineGpuDevice;
-  inputTexture: GPUTexture;
-  nativeDimensions?: { width: number; height: number };
-  targetDimensions?: { width: number; height: number };
-  params?: { [key: string]: unknown };
-  onDeviceContextLost?: () => void;
-  onFatalInferenceFailure?: () => void;
-}
-
-function isReadbackFormat(format: GPUTextureFormat): format is ReadbackFormat {
-  return format === 'rgba8unorm' || format === 'rgba16float';
-}
-
-function parseMaxInferenceHeight(params: { [key: string]: unknown } | undefined): number | null {
-  const value = params?.maxInferenceHeight;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
-  return Math.floor(value);
-}
-
-function runnerSupportsTargetDownscale(runner: RealEsrganInferenceRunner | null | undefined): boolean {
-  return runner?.kind === 'native';
-}
-
-export interface RealEsrganRunnerBinding {
-  runner: RealEsrganInferenceRunner;
-  modelAssets: RealEsrganModelAssets;
-  onRunnerDead?: (runner: RealEsrganInferenceRunner) => unknown;
-}
 
 export function createRealEsrganPipelineClass(
   binding: RealEsrganRunnerBinding | null = null,
@@ -220,11 +104,8 @@ export function createRealEsrganPipelineClass(
     private readonly downscaleBindGroupLayout: GPUBindGroupLayout;
     private readonly primePipeline: GPURenderPipeline;
     private readonly primeBindGroup: GPUBindGroup;
-    private composer: RealEsrganGpuComposer | null;
-    private gpuComposeFailures = 0;
+    private readonly output: RealEsrganPipelineOutput;
     private outputPrimed = false;
-    private cropBarsKey: string | null = null;
-    private consecutiveCropSkips = 0;
     private colorDiagDone = false;
     private colorDiagOutputDone = false;
     private firstResultLanded = false;
@@ -232,7 +113,7 @@ export function createRealEsrganPipelineClass(
     private readonly modelAssets: RealEsrganModelAssets | null;
     private readonly runnerGuard = new RealEsrganRunnerGuard({
       onTimeout: (attempt, max, error) => {
-        console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_TIMEOUT,
+        log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_TIMEOUT,
           `runner inference timed out (${attempt}/${max}); retrying runner next frame`),
           error,
         );
@@ -242,7 +123,7 @@ export function createRealEsrganPipelineClass(
           this.runner = null;
           return;
         }
-        console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_FAILED,
+        log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_FAILED,
           'runner inference failed; disabling runner, main-thread session takes over'), error);
         const dead = this.runner;
         this.runner = null;
@@ -397,8 +278,11 @@ export function createRealEsrganPipelineClass(
           { binding: 1, resource: this.inputTexture.createView() },
         ],
       });
-      const gpuComposer = RealEsrganGpuComposer.tryCreate(device as unknown as GPUDevice, this.outputTexture);
-      this.composer = gpuComposer;
+      this.output = new RealEsrganPipelineOutput(
+        device, this.outputTexture, this.outputWidth, this.outputHeight,
+        this.inferenceWidth, this.inferenceHeight, this.pool,
+        () => this.frameJobs.notePresentedDropped(),
+      );
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
       this.onRunnerDead = binding?.onRunnerDead ?? null;
@@ -406,23 +290,23 @@ export function createRealEsrganPipelineClass(
       const maxFrameDim = this.runner?.maxFrameDim;
       if (maxFrameDim !== undefined
         && (this.inferenceWidth > maxFrameDim || this.inferenceHeight > maxFrameDim)) {
-        console.warn(`[RealESRGAN] inference ${this.inferenceWidth}x${this.inferenceHeight} exceeds the runner limit ${maxFrameDim}; this video uses the main-thread session.`);
+        log.warn(`[RealESRGAN] inference ${this.inferenceWidth}x${this.inferenceHeight} exceeds the runner limit ${maxFrameDim}; this video uses the main-thread session.`);
         this.runner = null;
       }
       if (!this.runner && getSession) {
         void this.ensureFallbackSession().then(
           () => undefined,
           (error) => {
-            console.warn('[RealESRGAN] fallback session warmup failed; first frame will build it', error);
+            log.warn('[RealESRGAN] fallback session warmup failed; first frame will build it', error);
           },
         );
       }
       if (this.runner) {
         this.runner.onFramePath = path => {
-          console.info('[RealESRGAN] runner composition path:', path);
+          log.info('[RealESRGAN] runner composition path:', path);
         };
         const kind = typeof this.runner.runFrameRgba === 'function' ? 'native' : 'worker';
-        console.info(`[RealESRGAN] pipeline runner=${kind} depth=${this.inferenceDepth()} `
+        log.info(`[RealESRGAN] pipeline runner=${kind} depth=${this.inferenceDepth()} `
           + `infer=${this.inferenceWidth}x${this.inferenceHeight}`);
       }
     }
@@ -510,7 +394,7 @@ export function createRealEsrganPipelineClass(
       this.outputPrimed = true;
       try {
         if (frameCounter <= 2) {
-          console.info('[RealESRGAN] priming output', this.outputTexture.width, 'x', this.outputTexture.height,
+          log.info('[RealESRGAN] priming output', this.outputTexture.width, 'x', this.outputTexture.height,
             'from', this.inputWidth, 'x', this.inputHeight, 'fmt', this.outputTexture.format);
         }
         this.device.pushErrorScope('validation');
@@ -529,243 +413,12 @@ export function createRealEsrganPipelineClass(
           renderPass.end();
         } finally {
           void this.device.popErrorScope().then(error => {
-            if (error) console.warn('[RealESRGAN] prime validation error:', error.message);
+            if (error) log.warn('[RealESRGAN] prime validation error:', error.message);
           }, () => undefined);
         }
       } catch (error) {
-        console.warn('[RealESRGAN] output texture priming failed; first frames may be black', error);
+        log.warn('[RealESRGAN] output texture priming failed; first frames may be black', error);
       }
-    }
-
-    private withCpuComposedTiles<T>(
-      tiled: TiledInferenceResult,
-      present: (composed: ReturnType<typeof composeTileResults>) => T,
-    ): T {
-      if (isSingleFullCoverTile(tiled)) {
-        return present(composeTileResults(tiled));
-      }
-      const outPixels = tiled.outWidth * tiled.outHeight;
-      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
-      const weightSumBuffer = this.pool.acquire(outPixels * 4);
-      try {
-        return present(composeTileResults(
-          tiled,
-          new Float32Array(accumulatorBuffer),
-          new Float32Array(weightSumBuffer),
-        ));
-      } finally {
-        this.pool.release(accumulatorBuffer);
-        this.pool.release(weightSumBuffer);
-      }
-    }
-
-    private writeComposedResult(tiled: TiledInferenceResult): boolean {
-      if (this.composer) {
-        try {
-          if (this.composer.compose(tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow)) {
-            this.gpuComposeFailures = 0;
-            return true;
-          }
-        } catch (error) {
-          this.gpuComposeFailures += 1;
-          if (this.gpuComposeFailures >= 3) {
-            console.warn('[RealESRGAN] GPU compose failed repeatedly; retiring the composer', error);
-            try {
-              this.composer.destroy();
-            } catch { void 0; }
-            this.composer = null;
-          } else {
-            console.warn('[RealESRGAN] GPU compose failed for this frame; using CPU composer', error);
-          }
-        }
-      }
-      return this.withCpuComposedTiles(tiled, composed => {
-        this.writeResult(composed.rgb, composed.width, composed.height);
-        return false;
-      });
-    }
-
-    private writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
-      this.cropBarsKey = null;
-      this.consecutiveCropSkips = 0;
-      this.writeRgbaSubview(rgba, width, height, 0, 0);
-    }
-
-    private writeRgbaSubview(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, ox: number, oy: number): void {
-      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
-      const tightRowBytes = width * 4;
-      const origin = { x: ox, y: oy };
-      if (bytesPerRow === tightRowBytes) {
-        this.device.queue.writeTexture(
-          { texture: this.outputTexture, origin },
-          rgba,
-          { bytesPerRow, rowsPerImage: height },
-          [width, height, 1],
-        );
-        return;
-      }
-      const uploadBuffer = this.pool.acquire(bytesPerRow * height);
-      try {
-        const padded = new Uint8Array(uploadBuffer);
-        for (let row = 0; row < height; row += 1) {
-          padded.set(rgba.subarray(row * tightRowBytes, (row + 1) * tightRowBytes), row * bytesPerRow);
-        }
-        this.device.queue.writeTexture(
-          { texture: this.outputTexture, origin },
-          padded,
-          { bytesPerRow, rowsPerImage: height },
-          [width, height, 1],
-        );
-      } finally {
-        this.pool.release(uploadBuffer);
-      }
-    }
-
-    private presentCroppedResult(
-      rgba: Uint8Array<ArrayBuffer>,
-      width: number,
-      height: number,
-      crop: ContentRect,
-      targetWidth: number,
-      targetHeight: number,
-    ): void {
-      const outW = this.outputWidth;
-      const outH = this.outputHeight;
-      const targeted = targetWidth > 0 && targetHeight > 0;
-      const rw = targeted ? targetWidth : width;
-      const rh = targeted ? targetHeight : height;
-      if (width !== rw || height !== rh) {
-        throw new Error(`RealESRGAN crop result ${width}x${height} does not match `
-          + `its transport target ${rw}x${rh}.`);
-      }
-      const decision = decideCropPaste(
-        crop, this.inferenceWidth, this.inferenceHeight, outW, outH, rw, rh,
-      );
-      if (decision.kind === 'skip') {
-        this.frameJobs.notePresentedDropped();
-        this.consecutiveCropSkips += 1;
-        if (this.consecutiveCropSkips >= FATAL_INFERENCE_FAILURES) {
-          throw new Error(`RealESRGAN crop result ${rw}x${rh} cannot be presented `
-            + `in ${outW}x${outH} (${this.consecutiveCropSkips} consecutive skips).`);
-        }
-        return;
-      }
-      this.consecutiveCropSkips = 0;
-      const { ox, oy } = decision.paste;
-      this.writeRgbaSubview(rgba, width, height, ox, oy);
-      this.ensureCropBarsFilled(crop, ox, oy, rw, rh);
-    }
-
-    private ensureCropBarsFilled(crop: ContentRect, ox: number, oy: number, rw: number, rh: number): void {
-      const key = `${this.outputWidth}x${this.outputHeight}:${contentRectKey(crop)}`;
-      if (this.cropBarsKey === key) return;
-      const outW = this.outputWidth;
-      const outH = this.outputHeight;
-      const bars: Array<[number, number, number, number]> = [
-        [0, 0, outW, oy],
-        [0, oy + rh, outW, outH - oy - rh],
-        [0, oy, ox, rh],
-        [ox + rw, oy, outW - ox - rw, rh],
-      ];
-      for (const [bx, by, bw, bh] of bars) {
-        if (bw <= 0 || bh <= 0) continue;
-        this.writeBlackRect(bx, by, bw, bh);
-      }
-      this.cropBarsKey = key;
-    }
-
-    private writeBlackRect(x: number, y: number, width: number, height: number): void {
-      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
-      const black = new Uint8Array(bytesPerRow * height);
-      for (let row = 0; row < height; row += 1) {
-        const base = row * bytesPerRow;
-        for (let col = 0; col < width; col += 1) black[base + col * 4 + 3] = 255;
-      }
-      this.device.queue.writeTexture(
-        { texture: this.outputTexture, origin: { x, y } },
-        black,
-        { bytesPerRow, rowsPerImage: height },
-        [width, height, 1],
-      );
-    }
-
-    private writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
-      return this.withCpuComposedTiles(tiled, composed => {
-        const tightRowBytes = composed.width * 4;
-        const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
-        try {
-          const rgba = rgbPlanarToPaddedRgba(
-            composed.rgb, composed.width, composed.height, tightRowBytes, new Uint8Array(rgbaBuffer),
-          );
-          this.presentCroppedResult(rgba, composed.width, composed.height, crop, 0, 0);
-        } finally {
-          this.pool.release(rgbaBuffer);
-        }
-        return false;
-      });
-    }
-
-    private writeResult(planarRgb: Float32Array, width: number, height: number): void {
-      this.cropBarsKey = null;
-      if (width !== this.outputWidth || height !== this.outputHeight) {
-        this.stretchNearestNeighbor(planarRgb, width, height);
-        return;
-      }
-      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
-      const uploadBuffer = this.pool.acquire(bytesPerRow * height);
-      try {
-        const padded = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
-        this.device.queue.writeTexture(
-          { texture: this.outputTexture },
-          padded,
-          { bytesPerRow, rowsPerImage: height },
-          [width, height, 1],
-        );
-      } finally {
-        this.pool.release(uploadBuffer);
-      }
-    }
-
-    private stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
-      const outW = this.outputWidth;
-      const outH = this.outputHeight;
-      const { bytesPerRow } = planReadback(outW, outH, 'rgba8unorm');
-      const uploadBuffer = this.pool.acquire(bytesPerRow * outH);
-      try {
-        const padded = new Uint8Array(uploadBuffer);
-        const srcPixels = width * height;
-        const sxScale = width / outW;
-        const syScale = height / outH;
-        for (let y = 0; y < outH; y += 1) {
-          const srcY = Math.min(height - 1, (y * syScale) | 0);
-          const srcRow = srcY * width;
-          const dstOff = y * bytesPerRow;
-          for (let x = 0; x < outW; x += 1) {
-            const srcX = Math.min(width - 1, (x * sxScale) | 0);
-            const srcIdx = srcRow + srcX;
-            const r = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx])) * 255);
-            const g = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + srcPixels])) * 255);
-            const b = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + 2 * srcPixels])) * 255);
-            const o = dstOff + x * 4;
-            padded[o] = r; padded[o + 1] = g; padded[o + 2] = b; padded[o + 3] = 255;
-          }
-        }
-        this.device.queue.writeTexture(
-          { texture: this.outputTexture },
-          padded,
-          { bytesPerRow, rowsPerImage: outH },
-          [outW, outH, 1],
-        );
-      } finally {
-        this.pool.release(uploadBuffer);
-      }
-    }
-
-    private destroyComposer(): void {
-      try {
-        this.composer?.destroy();
-      } catch { void 0; }
-      this.composer = null;
     }
 
     private ensureFallbackSessionFor(width: number, height: number): Promise<InferenceSession> {
@@ -973,7 +626,7 @@ export function createRealEsrganPipelineClass(
           try {
             this.stretchNearestNeighbor(inputRgb, this.inferenceWidth, this.inferenceHeight);
           } catch (e) {
-            console.warn('[RealESRGAN] CPU prime fallback failed', e);
+            log.warn('[RealESRGAN] CPU prime fallback failed', e);
           }
         }
         if (this.firstResultLanded && !this.destroyed
@@ -1089,6 +742,33 @@ export function createRealEsrganPipelineClass(
       }
     }
 
+    private writeComposedResult(tiled: TiledInferenceResult): boolean {
+      return this.output.writeComposedResult(tiled);
+    }
+
+    private writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
+      this.output.writeRgbaResult(rgba, width, height);
+    }
+
+    private presentCroppedResult(
+      rgba: Uint8Array<ArrayBuffer>,
+      width: number,
+      height: number,
+      crop: ContentRect,
+      targetWidth: number,
+      targetHeight: number,
+    ): void {
+      this.output.presentCroppedResult(rgba, width, height, crop, targetWidth, targetHeight);
+    }
+
+    private writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
+      return this.output.writeCroppedComposedResult(tiled, crop);
+    }
+
+    private stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
+      this.output.stretchNearestNeighbor(planarRgb, width, height);
+    }
+
     private noteSkip(reason: 'slot' | 'busy' | 'queue'): void {
       if (reason === 'slot') this.skippedNoSlot += 1;
       else if (reason === 'busy') this.skippedBusy += 1;
@@ -1096,7 +776,7 @@ export function createRealEsrganPipelineClass(
       const total = this.skippedNoSlot + this.skippedBusy + this.skippedQueue;
       if (total - this.skipLogAt >= 60) {
         this.skipLogAt = total;
-        console.info(
+        log.info(
           `[RealESRGAN] skipping arrivals: ${total} total `
           + `(no-slot ${this.skippedNoSlot}, busy ${this.skippedBusy}, queue ${this.skippedQueue})`,
         );
@@ -1107,10 +787,10 @@ export function createRealEsrganPipelineClass(
       if (this.colorDiagDone || this.colorDiagOutputDone || this.destroyed) return;
       this.colorDiagDone = true;
       try {
-        console.log(formatColorDiag('in', this.inferenceWidth, this.inferenceHeight,
+        log.info(formatColorDiag('in', this.inferenceWidth, this.inferenceHeight,
           colorDiagStatsFromPlanar(planarRgb, this.inferenceWidth, this.inferenceHeight)));
       } catch (e) {
-        console.warn('[RealESRGAN] colordiag input failed', e);
+        log.warn('[RealESRGAN] colordiag input failed', e);
       }
     }
 
@@ -1118,10 +798,10 @@ export function createRealEsrganPipelineClass(
       if (!this.colorDiagDone || this.colorDiagOutputDone) return;
       this.colorDiagOutputDone = true;
       try {
-        console.log(formatColorDiag('out', result.width, result.height,
+        log.info(formatColorDiag('out', result.width, result.height,
           colorDiagStatsFromRgba(result.data, result.width, result.height)));
       } catch (e) {
-        console.warn('[RealESRGAN] colordiag output failed', e);
+        log.warn('[RealESRGAN] colordiag output failed', e);
       }
     }
 
@@ -1131,17 +811,17 @@ export function createRealEsrganPipelineClass(
       const message = errorMessage(error);
       if (!this.contextLostReported && /context lost/i.test(message)) {
         this.contextLostReported = true;
-        console.warn('[RealESRGAN] WebGPU context lost; requesting device recovery', error);
+        log.warn('[RealESRGAN] WebGPU context lost; requesting device recovery', error);
         this.onDeviceContextLost?.();
       } else {
-        console.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
+        log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
           'inference failed; retrying on next frame'
           + ` at drain stage=${stage}` + errorStack(error)), error);
       }
       if (!this.fatalReported && !this.firstResultLanded
           && this.inferenceErrors >= FATAL_INFERENCE_FAILURES) {
         this.fatalReported = true;
-        console.error(
+        log.error(
           '[RealESRGAN] %d inference failures without a single result; giving up on this pipeline',
           this.inferenceErrors,
         );
@@ -1213,7 +893,7 @@ export function createRealEsrganPipelineClass(
       this.destroyed = true;
       this.frameJobs.reset();
       const releases: Array<() => void> = [
-        () => this.destroyComposer(),
+        () => this.output.destroy(),
         () => this.downscaleTexture?.destroy(),
         () => this.stagingSlots.destroy(),
         () => this.outputTexture.destroy(),
@@ -1223,7 +903,7 @@ export function createRealEsrganPipelineClass(
         try {
           release();
         } catch (error) {
-          console.warn('[RealESRGAN] Pipeline cleanup failed:', error);
+          log.warn('[RealESRGAN] Pipeline cleanup failed:', error);
         }
       }
     }

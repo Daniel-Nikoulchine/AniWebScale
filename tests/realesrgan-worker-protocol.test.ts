@@ -7,7 +7,7 @@ import {
   buildWorkerInitMessage,
   isWorkerReply,
   WORKER_REPLY_ERROR_CODES,
-} from '../src/shared/realesrgan-worker-protocol.js';
+} from '../src/shared/realesrgan-worker-protocol';
 import { REALESRGAN_ERROR_CODES } from '../src/shared/realesrgan-error-codes';
 
 describe('isWorkerReply', () => {

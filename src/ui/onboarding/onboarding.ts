@@ -9,6 +9,7 @@ import { readTheme, type ThemeMode } from '../../utils/settings-change';
 import { themeManager } from '../theme-manager';
 import { applySettings } from '../../utils/settings-change';
 import { localizeDocument, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
+import { log } from '../../utils/logger';
 
 document.addEventListener('DOMContentLoaded', async () => {
   await initI18n();
@@ -80,7 +81,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
     }).catch(() => 'failed' as const);
     if (result === 'failed') {
-      console.error('[AniWebScale] Setup failed.');
+      log.error('[AniWebScale] Setup failed.');
       status.textContent = message('setupSaveFailed', 'Setup could not be saved.');
       finish.disabled = false;
       return;

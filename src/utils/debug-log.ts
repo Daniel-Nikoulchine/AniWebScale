@@ -1,3 +1,4 @@
+import { log, setEnabled } from './logger';
 
 const PREFIX = '[AniWebScale]';
 
@@ -11,11 +12,13 @@ export async function initDebugLogging(): Promise<void> {
   } catch {
     verboseEnabled = false;
   }
+  setEnabled(verboseEnabled);
   initialized = true;
 }
 
 export function setVerboseLogging(enabled: boolean): void {
   verboseEnabled = enabled;
+  setEnabled(enabled);
   initialized = true;
 }
 
@@ -24,5 +27,5 @@ export function debug(message: string, ...args: unknown[]): void {
     void initDebugLogging();
   }
   if (!verboseEnabled) return;
-  console.log(`${PREFIX} ${message}`, ...args);
+  log.info(`${PREFIX} ${message}`, ...args);
 }

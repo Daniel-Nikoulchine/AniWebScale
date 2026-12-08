@@ -131,7 +131,7 @@ never cosmetically paint over a newer result, but an older yet newest completed 
 is still shown), as well as delegation to the scheduler. Slot bookkeeping and
 adapter backpressure stay with their owners (pipeline staging, client).
 
-**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.js`
+**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.ts`
 as the canonical tool with a generated worker copy): static models for
 exact shape match, dynamic models otherwise. The geometry tool also owns
 the main-thread planning API (`adaptiveRealEsrganTiling`,

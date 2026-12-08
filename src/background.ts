@@ -13,6 +13,7 @@ import {
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
 import { NativeSession } from './background/native-session';
 import { createRealEsrganHttpInfoHandler } from './background/realesrgan-http-info';
+import { log } from './utils/logger';
 
 const serialized = createAsyncSerializer();
 const serializeSiteAccess = createAsyncSerializer();
@@ -157,7 +158,7 @@ export async function handleBackgroundMessage(
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   void handleBackgroundMessage(request, sender).then(sendResponse, error => {
-    console.error('[Background] Message handler failed.', error);
+    log.error('[Background] Message handler failed.', error);
     sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
   });
   return true;
@@ -180,7 +181,7 @@ chrome.windows.onRemoved.addListener(windowId => {
 chrome.runtime.onStartup.addListener(() => {
   runBackgroundTask(serialized(() => nativeSession.recoverPersistedSession()), 'recovering the persisted session on startup');
   void updateSiteAccess().catch(error => {
-    console.warn('[Site access] Startup synchronization failed.', error);
+    log.warn('[Site access] Startup synchronization failed.', error);
   });
 });
 
@@ -190,23 +191,23 @@ chrome.runtime.onInstalled.addListener(details => {
     if (details.reason === 'install' || details.reason === 'update') await checkOnboarding();
   }), 'recovering the persisted session on install');
   void updateSiteAccess().catch(error => {
-    console.warn('[Site access] Installation synchronization failed.', error);
+    log.warn('[Site access] Installation synchronization failed.', error);
   });
 });
 
 chrome.permissions.onAdded.addListener(() => {
   void updateSiteAccess().catch(error => {
-    console.warn('[Site access] Could not register scripts for newly granted access.', error);
+    log.warn('[Site access] Could not register scripts for newly granted access.', error);
   });
 });
 
 chrome.permissions.onRemoved.addListener(() => {
   void updateSiteAccess().catch(error => {
-    console.warn('[Site access] Could not remove scripts for revoked access.', error);
+    log.warn('[Site access] Could not remove scripts for revoked access.', error);
   });
 });
 
 runBackgroundTask(serialized(() => nativeSession.recoverPersistedSession()), 'recovering the persisted session on evaluate');
 void updateSiteAccess().catch(error => {
-  console.warn('[Site access] Initial synchronization failed.', error);
+  log.warn('[Site access] Initial synchronization failed.', error);
 });

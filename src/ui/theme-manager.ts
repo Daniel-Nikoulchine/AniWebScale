@@ -1,5 +1,6 @@
 
 import { isThemeMode, type ThemeMode } from '../utils/settings-change';
+import { log } from '../utils/logger';
 
 export type { ThemeMode };
 
@@ -44,7 +45,7 @@ class ThemeManager {
       }
       this.applyTheme();
     } catch (error) {
-      console.warn('Failed to load theme from storage:', error);
+      log.warn('Failed to load theme from storage:', error);
       this.applyTheme();
     }
   }
@@ -53,7 +54,7 @@ class ThemeManager {
     try {
       await chrome.storage.local.set({ theme: this.currentTheme });
     } catch (error) {
-      console.warn('Failed to save theme to storage:', error);
+      log.warn('Failed to save theme to storage:', error);
     }
   }
 

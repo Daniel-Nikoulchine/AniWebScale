@@ -4,6 +4,7 @@ import '../theme-manager';
 import { sitePatternForUrl, injectSiteScripts } from '../../site-access';
 import { parseStatusResponse, siteAccessSyncMessage } from '../../shared/runtime-messages';
 import { initI18n, localizeDocument, message } from '../i18n';
+import { log } from '../../utils/logger';
 
 
 const params = new URLSearchParams(location.search);
@@ -70,7 +71,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       granted = await chrome.permissions.request({ origins: [pattern] });
     } catch (error) {
-      console.error('[AniWebScale] Grant page permission request failed.', error);
+      log.error('[AniWebScale] Grant page permission request failed.', error);
       finish(false, message('grantRefused', 'The browser refused the request. Grant access from the extension popup instead.'));
       return;
     }

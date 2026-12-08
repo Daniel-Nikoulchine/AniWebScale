@@ -10,7 +10,7 @@ import {
   planRealEsrganTiles,
   planUniformTiles as planCanonicalTiles,
   planWorkerFrame,
-} from '../src/shared/realesrgan-tile-geometry.js';
+} from '../src/shared/realesrgan-tile-geometry';
 import {
   planUniformTiles as planWorkerTiles,
   defaultSingleTileMaxHeight as workerSingleTileMaxHeight,

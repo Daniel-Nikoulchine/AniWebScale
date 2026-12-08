@@ -23,11 +23,9 @@ function configurableRenderer(): any {
   renderer.stopFrameCallbacks = vi.fn();
   renderer.waitForFrameIdle = vi.fn(() => Promise.resolve());
   renderer.startFrameCallbacks = vi.fn();
-  renderer.frameGeneration = {
-    createResources: vi.fn(),
-    flush: vi.fn(),
-    markPausedForSeek: vi.fn(),
-  };
+  renderer.createFrameGenerationResources = vi.fn();
+  renderer.flushGeneratedFrame = vi.fn();
+  renderer.markGeneratedPausedForSeek = vi.fn();
   renderer.presentation = { attach: vi.fn() };
   renderer.processFrame = vi.fn(async () => {
     renderer.firstFrameRendered = true;
@@ -60,7 +58,7 @@ describe('renderer configuration transactions', () => {
   it('destroys the renderer if a failure happens after GPU resources were committed', async () => {
     const renderer = configurableRenderer();
     renderer.buildPipelines = vi.fn(() => Promise.resolve());
-    renderer.frameGeneration.createResources = vi.fn(() => { throw new Error('history allocation failed'); });
+    renderer.createFrameGenerationResources = vi.fn(() => { throw new Error('history allocation failed'); });
     renderer.destroy = vi.fn(() => { renderer.destroyed = true; });
 
     await expect(renderer.applyConfiguration({
@@ -160,7 +158,7 @@ describe('renderer configuration transactions', () => {
     });
 
     expect(renderer.buildPipelines).not.toHaveBeenCalled();
-    expect(renderer.frameGeneration.createResources).not.toHaveBeenCalled();
+    expect(renderer.createFrameGenerationResources).not.toHaveBeenCalled();
     expect(renderer.startFrameCallbacks).not.toHaveBeenCalled();
   });
 
@@ -195,7 +193,7 @@ describe('renderer configuration transactions', () => {
     });
 
     expect(renderer.buildPipelines).not.toHaveBeenCalled();
-    expect(renderer.frameGeneration.createResources).toHaveBeenCalledOnce();
+    expect(renderer.createFrameGenerationResources).toHaveBeenCalledOnce();
   });
 
   it('resizes the canvas without a rebuild when only the target dimensions change', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FrameGeneration, type FrameGenerationHistory, type FrameGenerationHost } from '../src/core/frame-generation';
+import type { FrameGenerationHistory } from '../src/core/frame-generation';
 import { Renderer } from '../src/core/renderer';
 
 function texture(width: number, height: number): GPUTexture {
@@ -15,25 +15,31 @@ function makeHistory(): FrameGenerationHistory {
   return { seed: vi.fn(), capture: vi.fn(), swap: vi.fn() };
 }
 
-function frameGenerationHost(overrides: Partial<FrameGenerationHost> = {}): FrameGenerationHost {
-  const base: FrameGenerationHost = {
-    video: { paused: false, ended: false } as HTMLVideoElement,
-    frameBudgetMs: 1000 / 24,
-    frameGenerationEnabled: true,
-    isDestroyed: () => false,
-    isRebuilding: () => false,
-    isFrameProcessing: () => false,
+function createRenderer(): any {
+  const renderer = Object.create(Renderer.prototype) as any;
+  renderer.destroyed = false;
+  renderer.rebuilding = false;
+  renderer.frameProcessing = false;
+  renderer.frameGenerationEnabled = true;
+  renderer.frameBudgetMs = 1000 / 24;
+  renderer.video = { paused: false, ended: false };
+  renderer.frameGenerationHistory = null;
+  renderer.frameGenerationHistoryReady = false;
+  renderer.generatedFrameAnimationId = null;
+  renderer.frameGenerationStartedAt = 0;
+  renderer.playbackFlushPending = false;
+  renderer.presentation = {
     ensureHistory: vi.fn(() => makeHistory()),
     releaseHistory: vi.fn(),
-    writePresentationFactor: vi.fn(),
-    presentFrame: vi.fn(),
+    writeFactor: vi.fn(),
+    present: vi.fn(),
   };
-  return { ...base, ...overrides };
+  return renderer;
 }
 
-function seedHistory(generation: FrameGeneration): void {
-  generation.createResources();
-  generation.prepareFrame({ copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder);
+function seedHistory(renderer: any): void {
+  renderer.createFrameGenerationResources();
+  renderer.prepareGeneratedFrame({ copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder);
 }
 
 describe('frame-generation presentation resources', () => {
@@ -50,38 +56,36 @@ describe('frame-generation presentation resources', () => {
 
   it('seeds both history orientations, then swaps and captures the next frame', () => {
     const history = makeHistory();
-    const ensureHistory = vi.fn(() => history);
-    const writePresentationFactor = vi.fn();
-    const host = frameGenerationHost({ ensureHistory, writePresentationFactor });
-    const generation = new FrameGeneration(host);
+    const renderer = createRenderer();
+    renderer.presentation.ensureHistory = vi.fn(() => history);
+    const writeFactor = renderer.presentation.writeFactor;
 
-    generation.createResources();
-    expect(ensureHistory).toHaveBeenCalledOnce();
+    renderer.createFrameGenerationResources();
+    expect(renderer.presentation.ensureHistory).toHaveBeenCalledWith(true);
 
     const encoder = { copyTextureToTexture: vi.fn() } as unknown as GPUCommandEncoder;
-    expect(generation.prepareFrame(encoder)).toBe(false);
+    expect(renderer.prepareGeneratedFrame(encoder)).toBe(false);
     expect(history.seed).toHaveBeenCalledOnce();
     expect(history.swap).not.toHaveBeenCalled();
-    expect(Array.from(writePresentationFactor.mock.calls[0][0] as Float32Array)).toEqual([1, 0, 0, 0]);
+    expect(Array.from(writeFactor.mock.calls[0][0] as Float32Array)).toEqual([1, 0, 0, 0]);
 
-    expect(generation.prepareFrame(encoder)).toBe(true);
+    expect(renderer.prepareGeneratedFrame(encoder)).toBe(true);
     expect(history.swap).toHaveBeenCalledOnce();
     expect(history.capture).toHaveBeenCalledOnce();
-    expect(Array.from(writePresentationFactor.mock.calls.at(-1)![0] as Float32Array)).toEqual([0, 0, 0, 0]);
+    expect(Array.from(writeFactor.mock.calls.at(-1)![0] as Float32Array)).toEqual([0, 0, 0, 0]);
   });
 
   it('releases the history the host owns when resources are rebuilt', () => {
-    const releaseHistory = vi.fn();
-    const host = frameGenerationHost({ releaseHistory });
-    const generation = new FrameGeneration(host);
+    const renderer = createRenderer();
+    const releaseHistory = renderer.presentation.releaseHistory;
 
-    generation.createResources();
-    expect(generation.historyAvailable).toBe(true);
-    generation.createResources();
+    renderer.createFrameGenerationResources();
+    expect(renderer.frameGenerationHistory).not.toBeNull();
+    renderer.createFrameGenerationResources();
     expect(releaseHistory).toHaveBeenCalledTimes(2);
-    generation.destroyResources();
+    renderer.destroyFrameGenerationResources();
     expect(releaseHistory).toHaveBeenCalledTimes(3);
-    expect(generation.historyAvailable).toBe(false);
+    expect(renderer.frameGenerationHistory).toBeNull();
   });
 
   it('flushes the latest real frame when playback stops between generated frames', () => {
@@ -89,19 +93,16 @@ describe('frame-generation presentation resources', () => {
     const requestAnimationFrame = vi.fn(() => 42);
     vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrame);
     vi.stubGlobal('requestAnimationFrame', requestAnimationFrame);
-    const presentFrame = vi.fn();
+    const renderer = createRenderer();
+    const presentFrame = renderer.presentation.present;
     const videoState = { paused: false, ended: false };
-    const host = frameGenerationHost({
-      video: videoState as unknown as HTMLVideoElement,
-      presentFrame,
-    });
-    const generation = new FrameGeneration(host);
-    seedHistory(generation);
-    generation.scheduleIntermediate();
+    renderer.video = videoState;
+    seedHistory(renderer);
+    renderer.scheduleGeneratedIntermediateFrame();
     expect(requestAnimationFrame).toHaveBeenCalledOnce();
 
     videoState.paused = true;
-    generation.onPlaybackStopped();
+    renderer.onGeneratedPlaybackStopped();
 
     expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
     expect(presentFrame).toHaveBeenCalledOnce();
@@ -110,26 +111,22 @@ describe('frame-generation presentation resources', () => {
   });
 
   it('defers the pause flush until an in-flight source frame has completed', () => {
-    let frameProcessing = true;
-    const presentFrame = vi.fn();
-    const host = frameGenerationHost({
-      video: { paused: true, ended: false } as HTMLVideoElement,
-      isFrameProcessing: () => frameProcessing,
-      presentFrame,
-    });
-    const generation = new FrameGeneration(host);
-    seedHistory(generation);
+    const renderer = createRenderer();
+    renderer.video = { paused: true, ended: false };
+    renderer.frameProcessing = true;
+    const presentFrame = renderer.presentation.present;
+    seedHistory(renderer);
 
-    generation.onPlaybackStopped();
+    renderer.onGeneratedPlaybackStopped();
     expect(presentFrame).not.toHaveBeenCalled();
 
-    frameProcessing = false;
-    generation.flush();
+    renderer.frameProcessing = false;
+    renderer.flushGeneratedFrame();
 
     expect(presentFrame).toHaveBeenCalledOnce();
     expect(Array.from(presentFrame.mock.calls[0][0] as Float32Array)).toEqual([1, 0, 0, 0]);
 
-    generation.flush();
+    renderer.flushGeneratedFrame();
     expect(presentFrame).toHaveBeenCalledOnce();
   });
 
@@ -144,13 +141,14 @@ describe('frame-generation presentation resources', () => {
     renderer.frameProcessing = false;
     renderer.rebuilding = false;
     renderer.startFrameCallbacks = vi.fn();
-    renderer.frameGeneration = { markPausedForSeek: vi.fn(), flush: vi.fn() };
+    renderer.markGeneratedPausedForSeek = vi.fn();
+    renderer.flushGeneratedFrame = vi.fn();
     renderer.drainFrames = vi.fn();
 
     renderer.handleVideoFrame(source, 4, 0, { mediaTime: 1 } as VideoFrameCallbackMetadata);
 
     expect(renderer.startFrameCallbacks).toHaveBeenCalledOnce();
-    expect(renderer.frameGeneration.markPausedForSeek).toHaveBeenCalledOnce();
+    expect(renderer.markGeneratedPausedForSeek).toHaveBeenCalledOnce();
     expect(renderer.drainFrames).toHaveBeenCalledOnce();
   });
 
@@ -267,7 +265,8 @@ describe('frame-generation presentation resources', () => {
     renderer.videoFrameTexture = texture(640, 360);
     renderer.copyCurrentVideoFrame = vi.fn(async () => undefined);
     renderer.pipelines = [];
-    renderer.frameGeneration = { prepareFrame: vi.fn(() => false), scheduleIntermediate: vi.fn() };
+    renderer.prepareGeneratedFrame = vi.fn(() => false);
+    renderer.scheduleGeneratedIntermediateFrame = vi.fn();
     renderer.presentation = { encode: vi.fn() };
     renderer.recordStats = vi.fn();
     renderer.firstFrameRendered = false;
@@ -305,13 +304,14 @@ describe('frame-generation presentation resources', () => {
     renderer.video = { removeEventListener: vi.fn() };
     renderer.playbackStoppedHandler = vi.fn();
     renderer.stopFrameCallbacks = vi.fn();
-    renderer.frameGeneration = { destroy: vi.fn(), destroyResources: vi.fn() };
+    renderer.destroyGeneratedFrame = vi.fn();
+    renderer.destroyFrameGenerationResources = vi.fn();
     renderer.cleanupScheduled = false;
     renderer.waitForFrameIdle = vi.fn(async () => undefined);
     renderer.releaseResources = vi.fn();
 
     renderer.destroy();
-    expect(renderer.frameGeneration.destroy).toHaveBeenCalledOnce();
+    expect(renderer.destroyGeneratedFrame).toHaveBeenCalledOnce();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(renderer.releaseResources).not.toHaveBeenCalled();
 
@@ -338,9 +338,7 @@ describe('frame-generation presentation resources', () => {
     renderer.sourceFormatStale = false;
     renderer.copyCurrentVideoFrame = vi.fn(async () => undefined);
     renderer.pipelines = [];
-    renderer.frameGeneration = {
-      prepareFrame: vi.fn(() => { throw new Error('lost device'); }),
-    };
+    renderer.prepareGeneratedFrame = vi.fn(() => { throw new Error('lost device'); });
     renderer.presentation = { encode: vi.fn() };
     renderer.runAfterSubmit = vi.fn();
     renderer.droppedFrames = 0;

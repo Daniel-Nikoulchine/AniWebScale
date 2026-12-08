@@ -1,81 +1,172 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createBackgroundRouter, type BackgroundRouterDependencies } from '../src/background/router';
-import type { NativeSessionIdentity } from '../src/shared/native-session-messages';
-import type { RealEsrganHttpEndpoint } from '../src/background/realesrgan-http-info';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const SESSION: NativeSessionIdentity = {
-  sessionId: 'session-1',
-  tabId: 7,
-  frameId: 0,
-  videoId: 'video-1',
-};
+const SESSION = { sessionId: 'session-1', tabId: 7, frameId: 0, videoId: 'video-1' };
 
-function installDeps(overrides: {
-  enhancement?: Partial<BackgroundRouterDependencies['enhancement']>;
-  native?: Partial<BackgroundRouterDependencies['native']>;
-  platform?: Partial<BackgroundRouterDependencies['platform']>;
-} = {}) {
-  const deps: BackgroundRouterDependencies = {
-    enhancement: {
-      claim: vi.fn(async () => ({ ok: true })),
-      release: vi.fn(async () => undefined),
-      loadActive: vi.fn(async () => ({ tabId: 7 })),
-      ...overrides.enhancement,
-    },
-    native: {
-      startFallback: vi.fn(async () => ({ ok: true, sessionId: 'session-1' })),
-      stopFromControlMessage: vi.fn(async (_message, sender) => (sender.tab?.id === SESSION.tabId
-        && (sender.frameId ?? 0) === SESSION.frameId
-        ? { ok: true }
-        : { ok: false, message: 'The native stop request did not belong to the active session.' })),
-      updateConfigurationFromControlMessage: vi.fn(async () => undefined),
-      playbackStateFromControlMessage: vi.fn(async (_message, sender) => (sender.tab?.id === SESSION.tabId
-        && (sender.frameId ?? 0) === SESSION.frameId
-        ? { ok: true }
-        : { ok: false, message: 'Invalid native playback state.' })),
-      refreshStoredConfiguration: vi.fn(async () => false),
-      disableForSettings: vi.fn(async () => undefined),
-      ...overrides.native,
-    },
-    platform: {
-      serialized: vi.fn(task => task()),
-      isExtensionEnabled: vi.fn(async () => true),
-      broadcastSettingsUpdated: vi.fn(async () => false),
-      updateSiteAccess: vi.fn(async () => undefined),
-      requestFrameSiteAccess: vi.fn(async () => ({ ok: true, outcome: 'injected' as const })),
-      resetConsent: vi.fn(async () => undefined),
-      realEsrganHttpInfo: vi.fn(async (): Promise<RealEsrganHttpEndpoint> => ({ ok: false, message: 'not wired in tests' })),
-      ...overrides.platform,
-    },
+const mocks = vi.hoisted(() => {
+  const inSession = (sender: any) => sender?.tab?.id === 7 && (sender?.frameId ?? 0) === 0;
+  const defaults = {
+    claim: async () => ({ ok: true }),
+    release: async () => undefined,
+    startFallback: async () => ({ ok: true, sessionId: 'session-1' }),
+    stop: async (_message: any, sender: any) => (inSession(sender)
+      ? { ok: true }
+      : { ok: false, message: 'The native stop request did not belong to the active session.' }),
+    updateConfiguration: async () => undefined,
+    playbackState: async (_message: any, sender: any) => (inSession(sender)
+      ? { ok: true }
+      : { ok: false, message: 'Invalid native playback state.' }),
+    refresh: async () => false,
+    disable: async () => undefined,
+    loadActive: async () => ({ tabId: 7 }) as { tabId: number } | null,
   };
-  return { deps, handleMessage: createBackgroundRouter(deps) };
+  const session = {
+    claimEnhancement: vi.fn(defaults.claim),
+    releaseEnhancement: vi.fn(defaults.release),
+    startNativeFallback: vi.fn(defaults.startFallback),
+    stopFromControlMessage: vi.fn(defaults.stop),
+    updateConfigurationFromControlMessage: vi.fn(defaults.updateConfiguration),
+    playbackStateFromControlMessage: vi.fn(defaults.playbackState),
+    refreshStoredConfiguration: vi.fn(defaults.refresh),
+    disableForSettings: vi.fn(defaults.disable),
+    recoverPersistedSession: vi.fn(async () => undefined),
+    handleTabNavigated: vi.fn(async () => undefined),
+    handleTabRemoved: vi.fn(async () => undefined),
+    handleWindowRemoved: vi.fn(async () => undefined),
+    store: { loadActiveEnhancement: vi.fn(defaults.loadActive) },
+  };
+  const frameAccess = { handle: vi.fn(async () => ({ ok: true, outcome: 'injected' as const })) };
+  const resetConsent = vi.fn(async () => undefined);
+  const state = {
+    extensionEnabled: true,
+    tabs: [] as Array<{ id: number }>,
+    tabReply: undefined as unknown,
+  };
+  function resetFakes() {
+    session.claimEnhancement.mockReset().mockImplementation(defaults.claim);
+    session.releaseEnhancement.mockReset().mockImplementation(defaults.release);
+    session.startNativeFallback.mockReset().mockImplementation(defaults.startFallback);
+    session.stopFromControlMessage.mockReset().mockImplementation(defaults.stop);
+    session.updateConfigurationFromControlMessage.mockReset().mockImplementation(defaults.updateConfiguration);
+    session.playbackStateFromControlMessage.mockReset().mockImplementation(defaults.playbackState);
+    session.refreshStoredConfiguration.mockReset().mockImplementation(defaults.refresh);
+    session.disableForSettings.mockReset().mockImplementation(defaults.disable);
+    session.store.loadActiveEnhancement.mockReset().mockImplementation(defaults.loadActive);
+    frameAccess.handle.mockReset().mockImplementation(async () => ({ ok: true, outcome: 'injected' as const }));
+    resetConsent.mockReset().mockImplementation(async () => undefined);
+    state.extensionEnabled = true;
+    state.tabs = [];
+    state.tabReply = undefined;
+  }
+  return { session, frameAccess, resetConsent, state, resetFakes };
+});
+
+vi.mock('../src/background/native-session', () => ({
+  NativeSession: class {
+    constructor() { return mocks.session; }
+  },
+}));
+vi.mock('../src/background/iframe-site-access', () => ({
+  IframeSiteAccessManager: class {
+    constructor() { return { handle: mocks.frameAccess.handle }; }
+  },
+}));
+vi.mock('../src/shared/native-consent', () => ({
+  requestNativeConsent: vi.fn(async () => true),
+  resetNativeConsent: mocks.resetConsent,
+}));
+vi.mock('../src/site-access', () => ({
+  synchronizeRegisteredContentScripts: vi.fn(async () => {}),
+  injectSiteScripts: vi.fn(async () => true),
+}));
+
+function installChrome() {
+  vi.stubGlobal('chrome', {
+    runtime: {
+      onMessage: { addListener: vi.fn() },
+      onStartup: { addListener: vi.fn() },
+      onInstalled: { addListener: vi.fn() },
+      getURL: (path: string) => path,
+      lastError: undefined,
+    },
+    tabs: {
+      onUpdated: { addListener: vi.fn() },
+      onRemoved: { addListener: vi.fn() },
+      query: vi.fn(async () => mocks.state.tabs),
+      sendMessage: vi.fn(async () => mocks.state.tabReply),
+      create: vi.fn(async () => undefined),
+    },
+    windows: {
+      onRemoved: { addListener: vi.fn() },
+      create: vi.fn(async () => undefined),
+    },
+    permissions: {
+      onAdded: { addListener: vi.fn() },
+      onRemoved: { addListener: vi.fn() },
+      contains: vi.fn(async () => true),
+      request: vi.fn(async () => true),
+    },
+    storage: {
+      local: {
+        get: vi.fn(async (keys: string | string[]) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const out: Record<string, unknown> = {};
+          if (list.includes('extensionEnabled')) out.extensionEnabled = mocks.state.extensionEnabled;
+          return out;
+        }),
+        set: vi.fn(async () => undefined),
+        remove: vi.fn(async () => undefined),
+      },
+      sync: {
+        get: vi.fn(async () => ({})),
+        set: vi.fn(async () => undefined),
+        remove: vi.fn(async () => undefined),
+      },
+      onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+    },
+  });
 }
 
-const senderFrom = (session = SESSION): chrome.runtime.MessageSender => ({
-  tab: { id: session.tabId },
-  frameId: session.frameId,
+let handleBackgroundMessage: typeof import('../src/background').handleBackgroundMessage;
+
+beforeAll(async () => {
+  installChrome();
+  ({ handleBackgroundMessage } = await import('../src/background'));
+});
+
+beforeEach(() => {
+  mocks.resetFakes();
+});
+
+const senderFrom = (): chrome.runtime.MessageSender => ({
+  tab: { id: SESSION.tabId },
+  frameId: SESSION.frameId,
 } as unknown as chrome.runtime.MessageSender);
 
-describe('background router', () => {
+describe('background message handler', () => {
   it('returns undefined for unknown message types', async () => {
-    const { handleMessage } = installDeps();
-    await expect(handleMessage({ type: 'SOMETHING_ELSE' }, {} as chrome.runtime.MessageSender))
+    await expect(handleBackgroundMessage({ type: 'SOMETHING_ELSE' }, {} as chrome.runtime.MessageSender))
       .resolves.toBeUndefined();
-    await expect(handleMessage({ type: 'NATIVE_STATUS' }, {} as chrome.runtime.MessageSender))
+    await expect(handleBackgroundMessage({ type: 'NATIVE_STATUS' }, {} as chrome.runtime.MessageSender))
       .resolves.toBeUndefined();
   });
 
   it('answers malformed payloads with the exact rejection envelope', async () => {
-    const { handleMessage } = installDeps();
-    await expect(handleMessage({ type: 'ENHANCEMENT_CLAIM' }, {} as chrome.runtime.MessageSender))
+    await expect(handleBackgroundMessage({ type: 'ENHANCEMENT_CLAIM' }, {} as chrome.runtime.MessageSender))
       .resolves.toEqual({ ok: false, message: 'Missing video ID.' });
-    await expect(handleMessage({ type: 'NATIVE_FALLBACK_REQUEST' }, {} as chrome.runtime.MessageSender))
+    await expect(handleBackgroundMessage({ type: 'NATIVE_FALLBACK_REQUEST' }, {} as chrome.runtime.MessageSender))
       .resolves.toEqual({ ok: false, status: 'denied', message: 'The native fallback request was invalid.' });
   });
 
+  it('claims the enhancement through the native session', async () => {
+    const sender = senderFrom();
+    await expect(handleBackgroundMessage({ type: 'ENHANCEMENT_CLAIM', videoId: 'video-1' }, sender))
+      .resolves.toEqual({ ok: true });
+    expect(mocks.session.claimEnhancement).toHaveBeenCalledWith('video-1', sender);
+  });
+
   it('denies native fallback while the extension is disabled', async () => {
-    const { deps, handleMessage } = installDeps({ platform: { isExtensionEnabled: vi.fn(async () => false) } });
-    await expect(handleMessage({
+    mocks.state.extensionEnabled = false;
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_FALLBACK_REQUEST',
       videoId: 'video-1',
       configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
@@ -85,14 +176,13 @@ describe('background router', () => {
       status: 'denied',
       message: 'AniWebScale is disabled.',
     });
-    expect(deps.native.startFallback).not.toHaveBeenCalled();
+    expect(mocks.session.startNativeFallback).not.toHaveBeenCalled();
   });
 
   it('rejects control messages from senders outside the active session', async () => {
-    const { handleMessage } = installDeps();
     const outsider = { tab: { id: 99 }, frameId: 3 } as unknown as chrome.runtime.MessageSender;
 
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_STOP',
       sessionId: SESSION.sessionId,
       videoId: SESSION.videoId,
@@ -103,110 +193,99 @@ describe('background router', () => {
   });
 
   it('denies a configuration update while the extension is disabled', async () => {
-    const { deps, handleMessage } = installDeps({ platform: { isExtensionEnabled: vi.fn(async () => false) } });
-    await expect(handleMessage({
+    mocks.state.extensionEnabled = false;
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_UPDATE_CONFIGURATION',
       videoId: SESSION.videoId,
       configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'AniWebScale is disabled.' });
-    expect(deps.native.updateConfigurationFromControlMessage).not.toHaveBeenCalled();
+    expect(mocks.session.updateConfigurationFromControlMessage).not.toHaveBeenCalled();
   });
 
   it('delegates playback state to the native session operation', async () => {
-    const { deps, handleMessage } = installDeps();
     const outsider = { tab: { id: 99 }, frameId: 4 } as unknown as chrome.runtime.MessageSender;
 
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_PLAYBACK_STATE',
       sessionId: SESSION.sessionId,
       videoId: SESSION.videoId,
       playbackActive: true,
       mediaTime: 1,
     }, outsider)).resolves.toEqual({ ok: false, message: 'Invalid native playback state.' });
-    expect(deps.native.playbackStateFromControlMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.session.playbackStateFromControlMessage).toHaveBeenCalledTimes(1);
 
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_PLAYBACK_STATE',
       sessionId: SESSION.sessionId,
       videoId: SESSION.videoId,
       playbackActive: true,
       mediaTime: 1,
     }, senderFrom())).resolves.toEqual({ ok: true });
-    expect(deps.native.playbackStateFromControlMessage).toHaveBeenCalledTimes(2);
+    expect(mocks.session.playbackStateFromControlMessage).toHaveBeenCalledTimes(2);
   });
 
   it('stops the session and clears the claim when settings arrive while disabled', async () => {
-    const { deps, handleMessage } = installDeps({ platform: { isExtensionEnabled: vi.fn(async () => false) } });
+    mocks.state.extensionEnabled = false;
 
-    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
-    expect(deps.native.disableForSettings).toHaveBeenCalledTimes(1);
-    expect(deps.native.refreshStoredConfiguration).not.toHaveBeenCalled();
+    await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
+    expect(mocks.session.disableForSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.session.refreshStoredConfiguration).not.toHaveBeenCalled();
   });
 
   it('pushes the persisted configuration only for an orphaned live session', async () => {
-    const { deps, handleMessage } = installDeps({
-      native: { refreshStoredConfiguration: vi.fn(async () => true) },
-    });
+    mocks.session.refreshStoredConfiguration.mockResolvedValue(true);
 
-    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
-    expect(deps.native.refreshStoredConfiguration).toHaveBeenCalledTimes(1);
+    await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
+    expect(mocks.session.refreshStoredConfiguration).toHaveBeenCalledTimes(1);
 
-    const idle = installDeps({
-      enhancement: { loadActive: vi.fn(async () => null) },
-    });
-    await expect(idle.handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
+    mocks.session.store.loadActiveEnhancement.mockResolvedValue(null);
+    await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
       .resolves.toEqual({ ok: true, applied: false });
-    expect(idle.deps.native.refreshStoredConfiguration).not.toHaveBeenCalled();
+    expect(mocks.session.refreshStoredConfiguration).toHaveBeenCalledTimes(1);
   });
 
   it('reports applied when a tab confirms the settings apply', async () => {
-    const { handleMessage } = installDeps({
-      platform: { broadcastSettingsUpdated: vi.fn(async () => true) },
-      enhancement: { loadActive: vi.fn(async () => null) },
-    });
-    await expect(handleMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
+    mocks.state.tabs = [{ id: 1 }];
+    mocks.state.tabReply = { applied: true };
+    mocks.session.store.loadActiveEnhancement.mockResolvedValue(null);
+    await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
       .resolves.toEqual({ ok: true, applied: true });
   });
 
   it('resets one consent origin or all of them', async () => {
-    const { deps, handleMessage } = installDeps();
-    await handleMessage({ type: 'NATIVE_RESET_CONSENT', origin: 'https://a.example' }, senderFrom());
-    expect(deps.platform.resetConsent).toHaveBeenCalledWith('https://a.example');
-    await handleMessage({ type: 'NATIVE_RESET_CONSENT' }, senderFrom());
-    expect(deps.platform.resetConsent).toHaveBeenCalledWith(undefined);
+    await handleBackgroundMessage({ type: 'NATIVE_RESET_CONSENT', origin: 'https://a.example' }, senderFrom());
+    expect(mocks.resetConsent).toHaveBeenCalledWith('https://a.example');
+    await handleBackgroundMessage({ type: 'NATIVE_RESET_CONSENT' }, senderFrom());
+    expect(mocks.resetConsent).toHaveBeenCalledWith(undefined);
   });
 
   it('rejects an invalid consent origin without clearing all consents', async () => {
-    const { deps, handleMessage } = installDeps();
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'NATIVE_RESET_CONSENT',
       origin: 'javascript:alert(1)',
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'Invalid consent origin.' });
-    expect(deps.platform.resetConsent).not.toHaveBeenCalled();
+    expect(mocks.resetConsent).not.toHaveBeenCalled();
   });
 
-  it('routes site-access sync to its dep', async () => {
-    const { deps, handleMessage } = installDeps();
-    await handleMessage({ type: 'SITE_ACCESS_SYNC' }, senderFrom());
-    expect(deps.platform.updateSiteAccess).toHaveBeenCalledTimes(1);
+  it('answers site-access sync', async () => {
+    await expect(handleBackgroundMessage({ type: 'SITE_ACCESS_SYNC' }, senderFrom()))
+      .resolves.toEqual({ ok: true });
   });
 
   it('routes fullscreen player access requests to the manager', async () => {
-    const { deps, handleMessage } = installDeps();
     const sender = senderFrom();
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'SITE_ACCESS_IFRAME_REQUEST',
       origin: 'https://voe.sx',
     }, sender)).resolves.toEqual({ ok: true, outcome: 'injected' });
-    expect(deps.platform.requestFrameSiteAccess).toHaveBeenCalledWith('https://voe.sx', sender);
+    expect(mocks.frameAccess.handle).toHaveBeenCalledWith('https://voe.sx', SESSION.tabId);
   });
 
   it('rejects player access requests with a non-http origin', async () => {
-    const { deps, handleMessage } = installDeps();
-    await expect(handleMessage({
+    await expect(handleBackgroundMessage({
       type: 'SITE_ACCESS_IFRAME_REQUEST',
       origin: 'chrome://settings',
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'Invalid player origin.' });
-    expect(deps.platform.requestFrameSiteAccess).not.toHaveBeenCalled();
+    expect(mocks.frameAccess.handle).not.toHaveBeenCalled();
   });
 });

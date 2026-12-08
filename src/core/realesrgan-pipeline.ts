@@ -5,15 +5,29 @@ import { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
 import {
   copyMappedRange,
   planReadback,
+  planUpload,
   unpackReadback,
   unpackReadbackToPlanarRgb,
   type ReadbackFormat,
 } from '../shared/realesrgan-readback';
 import { adaptiveRealEsrganTiling } from '../shared/realesrgan-tile-geometry.js';
-import { inferTiledResults } from '../shared/realesrgan-tensor';
-import { cropPlanarRect, cropRgbaRect, LetterboxTracker } from '../shared/realesrgan-letterbox';
+import {
+  composeTileResults,
+  inferTiledResults,
+  isSingleFullCoverTile,
+  rgbPlanarToPaddedRgba,
+  type TiledInferenceResult,
+} from '../shared/realesrgan-tensor';
+import {
+  contentRectKey,
+  cropPlanarRect,
+  cropRgbaRect,
+  LetterboxTracker,
+  type ContentRect,
+} from '../shared/realesrgan-letterbox';
 import { StillframeTracker } from '../shared/realesrgan-stillframe';
 import {
+  decideCropPaste,
   decideFrameContent,
   planCropGeometry,
   shouldHoldPresentedResult,
@@ -31,7 +45,6 @@ import {
   withRealEsrganCode,
 } from '../shared/realesrgan-error-codes';
 import { RealEsrganGpuComposer } from './realesrgan-compose';
-import { RealEsrganOutputWriter, FATAL_INFERENCE_FAILURES } from './realesrgan-output-writer';
 import { RealEsrganStagingSlots, type RealEsrganStagingClaim } from './realesrgan-staging-slots';
 import type { RealEsrganInferenceRunner, RealEsrganFrameResult } from './realesrgan-worker-client';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
@@ -53,6 +66,8 @@ export const DEFAULT_REALESRGAN_TILING: RealEsrganTilingConfig = {
 };
 
 const POOL_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+
+export const FATAL_INFERENCE_FAILURES = 4;
 
 function errorMessage(error: unknown): string {
   try {
@@ -212,7 +227,11 @@ export function createRealEsrganPipelineClass(
     private readonly downscaleBindGroupLayout: GPUBindGroupLayout;
     private readonly primePipeline: GPURenderPipeline;
     private readonly primeBindGroup: GPUBindGroup;
-    private readonly outputWriter: RealEsrganOutputWriter;
+    private composer: RealEsrganGpuComposer | null;
+    private gpuComposeFailures = 0;
+    private outputPrimed = false;
+    private cropBarsKey: string | null = null;
+    private consecutiveCropSkips = 0;
     private colorDiagDone = false;
     private colorDiagOutputDone = false;
     private firstResultLanded = false;
@@ -387,22 +406,7 @@ export function createRealEsrganPipelineClass(
         ],
       });
       const gpuComposer = RealEsrganGpuComposer.tryCreate(device as unknown as GPUDevice, this.outputTexture);
-      this.outputWriter = new RealEsrganOutputWriter({
-        device: this.device,
-        outputTexture: this.outputTexture,
-        outputWidth: this.outputWidth,
-        outputHeight: this.outputHeight,
-        inputWidth: this.inputWidth,
-        inputHeight: this.inputHeight,
-        inferenceWidth: this.inferenceWidth,
-        inferenceHeight: this.inferenceHeight,
-        pool: this.pool,
-        primePipeline: this.primePipeline,
-        primeBindGroup: this.primeBindGroup,
-        isDestroyed: () => this.destroyed,
-        isFirstResultLanded: () => this.firstResultLanded,
-        notePresentedDropped: () => { this.frameJobs.notePresentedDropped(); },
-      }, gpuComposer);
+      this.composer = gpuComposer;
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
       this.onRunnerDead = binding?.onRunnerDead ?? null;
@@ -435,7 +439,7 @@ export function createRealEsrganPipelineClass(
       if (this.destroyed) return;
       this.frameCounter += 1;
       const frame = this.frameCounter;
-      this.outputWriter.primeOutputTexture(encoder, this.frameCounter);
+      this.primeOutputTexture(encoder, this.frameCounter);
       const leaked = this.stagingSlots.releasePending();
       if (leaked) {
         this.frameJobs.noteSkipped(leaked.frame);
@@ -506,6 +510,297 @@ export function createRealEsrganPipelineClass(
         this.frameJobs.noteSkipped(frame);
         this.noteSkip('queue');
       });
+    }
+
+    private primeOutputTexture(encoder: GPUCommandEncoder, frameCounter: number): void {
+      if (this.destroyed) return;
+      if (this.outputPrimed && this.firstResultLanded) return;
+      this.outputPrimed = true;
+      try {
+        if (frameCounter <= 2) {
+          console.info('[RealESRGAN] priming output', this.outputTexture.width, 'x', this.outputTexture.height,
+            'from', this.inputWidth, 'x', this.inputHeight, 'fmt', this.outputTexture.format);
+        }
+        this.device.pushErrorScope('validation');
+        try {
+          const renderPass = encoder.beginRenderPass({
+            colorAttachments: [{
+              view: this.outputTexture.createView(),
+              loadOp: 'clear',
+              clearValue: { r: 0, g: 0, b: 0, a: 1 },
+              storeOp: 'store',
+            }],
+          });
+          renderPass.setPipeline(this.primePipeline);
+          renderPass.setBindGroup(0, this.primeBindGroup);
+          renderPass.draw(6);
+          renderPass.end();
+        } finally {
+          void this.device.popErrorScope().then(error => {
+            if (error) console.warn('[RealESRGAN] prime validation error:', error.message);
+          }, () => undefined);
+        }
+      } catch (error) {
+        console.warn('[RealESRGAN] output texture priming failed; first frames may be black', error);
+      }
+    }
+
+    private writeComposedResult(tiled: TiledInferenceResult): boolean {
+      if (this.composer) {
+        try {
+          if (this.composer.compose(tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow)) {
+            this.gpuComposeFailures = 0;
+            return true;
+          }
+        } catch (error) {
+          this.gpuComposeFailures += 1;
+          if (this.gpuComposeFailures >= 3) {
+            console.warn('[RealESRGAN] GPU compose failed repeatedly; retiring the composer', error);
+            try {
+              this.composer.destroy();
+            } catch { void 0; }
+            this.composer = null;
+          } else {
+            console.warn('[RealESRGAN] GPU compose failed for this frame; using CPU composer', error);
+          }
+        }
+      }
+      const outPixels = tiled.outWidth * tiled.outHeight;
+      if (isSingleFullCoverTile(tiled)) {
+        const composed = composeTileResults(tiled);
+        this.writeResult(composed.rgb, composed.width, composed.height);
+        return false;
+      }
+      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
+      const weightSumBuffer = this.pool.acquire(outPixels * 4);
+      try {
+        const composed = composeTileResults(
+          tiled,
+          new Float32Array(accumulatorBuffer),
+          new Float32Array(weightSumBuffer),
+        );
+        this.writeResult(composed.rgb, composed.width, composed.height);
+        return false;
+      } finally {
+        this.pool.release(accumulatorBuffer);
+        this.pool.release(weightSumBuffer);
+      }
+    }
+
+    private writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
+      this.cropBarsKey = null;
+      this.consecutiveCropSkips = 0;
+      this.writeRgbaSubview(rgba, width, height, 0, 0);
+    }
+
+    private writeRgbaSubview(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, ox: number, oy: number): void {
+      const { bytesPerRow } = planUpload(width, height);
+      const tightRowBytes = width * 4;
+      const origin = { x: ox, y: oy };
+      if (bytesPerRow === tightRowBytes) {
+        this.device.queue.writeTexture(
+          { texture: this.outputTexture, origin },
+          rgba,
+          { bytesPerRow, rowsPerImage: height },
+          [width, height, 1],
+        );
+        return;
+      }
+      const uploadBuffer = this.pool.acquire(bytesPerRow * height);
+      try {
+        const padded = new Uint8Array(uploadBuffer);
+        for (let row = 0; row < height; row += 1) {
+          padded.set(rgba.subarray(row * tightRowBytes, (row + 1) * tightRowBytes), row * bytesPerRow);
+        }
+        this.device.queue.writeTexture(
+          { texture: this.outputTexture, origin },
+          padded,
+          { bytesPerRow, rowsPerImage: height },
+          [width, height, 1],
+        );
+      } finally {
+        this.pool.release(uploadBuffer);
+      }
+    }
+
+    private presentCroppedResult(
+      rgba: Uint8Array<ArrayBuffer>,
+      width: number,
+      height: number,
+      crop: ContentRect,
+      targetWidth: number,
+      targetHeight: number,
+    ): void {
+      const outW = this.outputWidth;
+      const outH = this.outputHeight;
+      const targeted = targetWidth > 0 && targetHeight > 0;
+      const rw = targeted ? targetWidth : width;
+      const rh = targeted ? targetHeight : height;
+      if (width !== rw || height !== rh) {
+        throw new Error(`RealESRGAN crop result ${width}x${height} does not match `
+          + `its transport target ${rw}x${rh}.`);
+      }
+      const decision = decideCropPaste(
+        crop, this.inferenceWidth, this.inferenceHeight, outW, outH, rw, rh,
+      );
+      if (decision.kind === 'skip') {
+        this.frameJobs.notePresentedDropped();
+        this.consecutiveCropSkips += 1;
+        if (this.consecutiveCropSkips >= FATAL_INFERENCE_FAILURES) {
+          throw new Error(`RealESRGAN crop result ${rw}x${rh} cannot be presented `
+            + `in ${outW}x${outH} (${this.consecutiveCropSkips} consecutive skips).`);
+        }
+        return;
+      }
+      this.consecutiveCropSkips = 0;
+      const { ox, oy } = decision.paste;
+      this.writeRgbaSubview(rgba, width, height, ox, oy);
+      this.ensureCropBarsFilled(crop, ox, oy, rw, rh);
+    }
+
+    private ensureCropBarsFilled(crop: ContentRect, ox: number, oy: number, rw: number, rh: number): void {
+      const key = `${this.outputWidth}x${this.outputHeight}:${contentRectKey(crop)}`;
+      if (this.cropBarsKey === key) return;
+      const outW = this.outputWidth;
+      const outH = this.outputHeight;
+      const bars: Array<[number, number, number, number]> = [
+        [0, 0, outW, oy],
+        [0, oy + rh, outW, outH - oy - rh],
+        [0, oy, ox, rh],
+        [ox + rw, oy, outW - ox - rw, rh],
+      ];
+      for (const [bx, by, bw, bh] of bars) {
+        if (bw <= 0 || bh <= 0) continue;
+        this.writeBlackRect(bx, by, bw, bh);
+      }
+      this.cropBarsKey = key;
+    }
+
+    private writeBlackRect(x: number, y: number, width: number, height: number): void {
+      const { bytesPerRow } = planUpload(width, height);
+      const black = new Uint8Array(bytesPerRow * height);
+      for (let row = 0; row < height; row += 1) {
+        const base = row * bytesPerRow;
+        for (let col = 0; col < width; col += 1) black[base + col * 4 + 3] = 255;
+      }
+      this.device.queue.writeTexture(
+        { texture: this.outputTexture, origin: { x, y } },
+        black,
+        { bytesPerRow, rowsPerImage: height },
+        [width, height, 1],
+      );
+    }
+
+    private writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
+      if (isSingleFullCoverTile(tiled)) {
+        const composed = composeTileResults(tiled);
+        const tightRowBytes = composed.width * 4;
+        const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
+        try {
+          const rgba = rgbPlanarToPaddedRgba(
+            composed.rgb, composed.width, composed.height, tightRowBytes, new Uint8Array(rgbaBuffer),
+          );
+          this.presentCroppedResult(rgba, composed.width, composed.height, crop, 0, 0);
+        } finally {
+          this.pool.release(rgbaBuffer);
+        }
+        return false;
+      }
+      const outPixels = tiled.outWidth * tiled.outHeight;
+      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
+      const weightSumBuffer = this.pool.acquire(outPixels * 4);
+      try {
+        const composed = composeTileResults(
+          tiled,
+          new Float32Array(accumulatorBuffer),
+          new Float32Array(weightSumBuffer),
+        );
+        const tightRowBytes = composed.width * 4;
+        const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
+        try {
+          const rgba = rgbPlanarToPaddedRgba(
+            composed.rgb, composed.width, composed.height, tightRowBytes, new Uint8Array(rgbaBuffer),
+          );
+          this.presentCroppedResult(rgba, composed.width, composed.height, crop, 0, 0);
+        } finally {
+          this.pool.release(rgbaBuffer);
+        }
+        return false;
+      } finally {
+        this.pool.release(accumulatorBuffer);
+        this.pool.release(weightSumBuffer);
+      }
+    }
+
+    private writeResult(planarRgb: Float32Array, width: number, height: number): void {
+      this.cropBarsKey = null;
+      if (width !== this.outputWidth || height !== this.outputHeight) {
+        this.writeStretchedFallback(planarRgb, width, height);
+        return;
+      }
+      const { bytesPerRow } = planUpload(width, height);
+      const uploadBuffer = this.pool.acquire(bytesPerRow * height);
+      try {
+        const padded = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
+        this.device.queue.writeTexture(
+          { texture: this.outputTexture },
+          padded,
+          { bytesPerRow, rowsPerImage: height },
+          [width, height, 1],
+        );
+      } finally {
+        this.pool.release(uploadBuffer);
+      }
+    }
+
+    private writePrimeFrame(planarRgb: Float32Array, width: number, height: number): void {
+      this.stretchNearestNeighbor(planarRgb, width, height);
+    }
+
+    private writeStretchedFallback(planarRgb: Float32Array, width: number, height: number): void {
+      this.stretchNearestNeighbor(planarRgb, width, height);
+    }
+
+    private stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
+      const outW = this.outputWidth;
+      const outH = this.outputHeight;
+      const { bytesPerRow } = planUpload(outW, outH);
+      const uploadBuffer = this.pool.acquire(bytesPerRow * outH);
+      try {
+        const padded = new Uint8Array(uploadBuffer);
+        const srcPixels = width * height;
+        const sxScale = width / outW;
+        const syScale = height / outH;
+        for (let y = 0; y < outH; y += 1) {
+          const srcY = Math.min(height - 1, (y * syScale) | 0);
+          const srcRow = srcY * width;
+          const dstOff = y * bytesPerRow;
+          for (let x = 0; x < outW; x += 1) {
+            const srcX = Math.min(width - 1, (x * sxScale) | 0);
+            const srcIdx = srcRow + srcX;
+            const r = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx])) * 255);
+            const g = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + srcPixels])) * 255);
+            const b = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + 2 * srcPixels])) * 255);
+            const o = dstOff + x * 4;
+            padded[o] = r; padded[o + 1] = g; padded[o + 2] = b; padded[o + 3] = 255;
+          }
+        }
+        this.device.queue.writeTexture(
+          { texture: this.outputTexture },
+          padded,
+          { bytesPerRow, rowsPerImage: outH },
+          [outW, outH, 1],
+        );
+      } finally {
+        this.pool.release(uploadBuffer);
+      }
+    }
+
+    private destroyComposer(): void {
+      try {
+        this.composer?.destroy();
+      } catch { void 0; }
+      this.composer = null;
     }
 
     private ensureFallbackSessionFor(width: number, height: number): Promise<InferenceSession> {
@@ -692,7 +987,7 @@ export function createRealEsrganPipelineClass(
         if (inputRgb) this.logInputColorDiag(inputRgb);
         if (inputRgb && !this.firstResultLanded && !this.destroyed) {
           try {
-            this.outputWriter.writePrimeFrame(inputRgb, this.inferenceWidth, this.inferenceHeight);
+            this.writePrimeFrame(inputRgb, this.inferenceWidth, this.inferenceHeight);
           } catch (e) {
             console.warn('[RealESRGAN] CPU prime fallback failed', e);
           }
@@ -741,9 +1036,9 @@ export function createRealEsrganPipelineClass(
           drainStage = 'present';
           if (this.frameJobs.claimPresentation(frame)) {
             if (cropActive) {
-              this.outputWriter.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
+              this.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
             } else {
-              this.outputWriter.writeRgbaResult(result.data, result.width, result.height);
+              this.writeRgbaResult(result.data, result.width, result.height);
             }
             servedNative = inferRgba !== null;
             this.lastServedNative = servedNative;
@@ -768,9 +1063,9 @@ export function createRealEsrganPipelineClass(
           drainStage = 'present';
           if (this.frameJobs.claimPresentation(frame)) {
             if (cropActive) {
-              composeUsedGpu = this.outputWriter.writeCroppedComposedResult(tiled, crop);
+              composeUsedGpu = this.writeCroppedComposedResult(tiled, crop);
             } else {
-              composeUsedGpu = this.outputWriter.writeComposedResult(tiled);
+              composeUsedGpu = this.writeComposedResult(tiled);
             }
             servedNative = false;
             this.lastServedNative = false;
@@ -926,7 +1221,7 @@ export function createRealEsrganPipelineClass(
       this.destroyed = true;
       this.frameJobs.reset();
       const releases: Array<() => void> = [
-        () => this.outputWriter.destroy(),
+        () => this.destroyComposer(),
         () => this.downscaleTexture?.destroy(),
         () => this.stagingSlots.destroy(),
         () => this.outputTexture.destroy(),

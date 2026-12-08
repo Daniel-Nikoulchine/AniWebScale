@@ -6,11 +6,9 @@ import { VideoEnhancer } from '../src/core/video-enhancer';
 import { createNativeSessionClient } from '../src/core/native-session-client';
 import { EnhancerTransition } from '../src/core/enhancer-transition';
 import { EventScope } from '../src/shared/event-scope';
-import { DEFAULT_SETTINGS, getSettings } from '../src/utils/settings';
+import { DEFAULT_SETTINGS } from '../src/utils/settings';
 import { fullscreenContext } from '../src/core/fullscreen-context';
-import { EnhancerStatsConsumer } from '../src/core/enhancer-stats-consumer';
-import { FullscreenReconciler } from '../src/core/enhancer-fullscreen-reconciler';
-import { NativeSessionObserver } from '../src/core/enhancer-native-observer';
+import { OverloadTracker } from '../src/core/render-stats';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -79,6 +77,16 @@ function createBareEnhancer() {
     destroyed: false,
     targetResizeObserver,
     unsubscribeFullscreenContext: () => undefined,
+    autoCap: null,
+    lastStats: null,
+    targetUpdateTimer: undefined,
+    nativeSessionId: null,
+    nativePlaybackTimer: undefined,
+    nativeOverloadTracker: new OverloadTracker(),
+    lastDroppedFrames: 0,
+    automaticSession: false,
+    nativeRetryBlocked: false,
+    reconcileDebounceTimer: undefined,
     events: new EventScope(),
     videoEvents: new EventScope(),
     encryptedHandler: () => undefined,
@@ -88,49 +96,6 @@ function createBareEnhancer() {
     fullscreenChangeHandler: () => undefined,
     windowScrollHandler: () => undefined,
   });
-  enhancer.statsConsumer = new EnhancerStatsConsumer({
-    isDestroyed: () => enhancer.destroyed,
-    getSettings: () => enhancer.currentSettings,
-    getRenderer: () => enhancer.renderer,
-    isWebGPUActive: () => enhancer.transitions.isWebGPUActive,
-    getVideo: () => enhancer.video,
-    getCanvas: () => enhancer.overlay.getCanvas(),
-    setOverlayStats: stats => enhancer.overlay.setStats(stats),
-    enqueue: operation => enhancer.transitions.enqueue(operation),
-    onRendererError: error => enhancer.handleRendererError(error),
-  });
-  enhancer.reconciler = new FullscreenReconciler({
-    isDestroyed: () => enhancer.destroyed,
-    getVideo: () => enhancer.video,
-    getSettings: () => enhancer.currentSettings,
-    setSettings: settings => { enhancer.currentSettings = settings; },
-    loadSettings: () => getSettings(),
-    hasRenderer: () => enhancer.renderer !== null,
-    isNativeActive: () => enhancer.transitions.isNativeActive,
-    isStarting: () => enhancer.transitions.isStarting,
-    hasActiveFallback: () => enhancer.native.hasActiveFallback(enhancer.videoId),
-    hasPendingFallback: () => enhancer.native.hasPendingFallback(enhancer.videoId),
-    enterLayout: () => enhancer.fullscreenLayout.enter(),
-    exitLayout: () => enhancer.fullscreenLayout.exit(),
-    start: settings => enhancer.startEnhancement(settings),
-    stop: () => enhancer.stopEnhancement(),
-    beginReconcile: () => enhancer.transitions.beginReconcile(),
-    isReconcileCurrent: (token: number) => enhancer.transitions.isReconcileCurrent(token),
-    enqueue: operation => enhancer.transitions.enqueue(operation),
-  });
-  enhancer.nativeObserver = new NativeSessionObserver({
-    isDestroyed: () => enhancer.destroyed,
-    isNativeActive: () => enhancer.transitions.isNativeActive,
-    getVideo: () => enhancer.video,
-    getVideoId: () => enhancer.videoId,
-    isAbandonedSwitchCurrent: () => enhancer.transitions.isAbandonedSwitchCurrent(),
-    abandonsSwitch: sessionId => enhancer.transitions.abandonsNativeSwitch(sessionId),
-    recordStats: stats => enhancer.handleStats(stats),
-    markIdle: () => enhancer.transitions.markIdle(),
-    blockAutoRetry: () => enhancer.reconciler.blockAutoRetry(),
-    scheduleFullscreenReconcile: (delay: number) => enhancer.reconciler.schedule(delay),
-    onSessionTerminated: ended => enhancer.handleNativeSessionEnded(ended),
-  }, enhancer.native);
   return { enhancer, video, overlay, fullscreenLayout, targetResizeObserver };
 }
 
@@ -213,12 +178,12 @@ describe('VideoEnhancer lifecycle transitions', () => {
     });
 
     enhancer.transitions.markNativeActive();
-    enhancer.nativeObserver.playbackTimer = 41;
+    enhancer.nativePlaybackTimer = 41;
     (VideoEnhancer as any).activeEnhancer = enhancer;
     const stopping = enhancer.stopEnhancement();
 
     expect(enhancer.transitions.isNativeActive).toBe(false);
-    expect(enhancer.nativeObserver.playbackTimer).toBeUndefined();
+    expect(enhancer.nativePlaybackTimer).toBeUndefined();
     expect(clearIntervalSpy).toHaveBeenCalledWith(41);
     expect(video.removeAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR);
     expect((VideoEnhancer as any).activeEnhancer).toBeNull();
@@ -393,7 +358,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     (video as unknown as Record<string, unknown>).isConnected = false;
     const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
 
-    await enhancer.reconciler.reconcile(enhancer.transitions.currentReconcileToken());
+    await enhancer.reconcileFullscreen(enhancer.transitions.currentReconcileToken());
 
     expect(stop).not.toHaveBeenCalled();
   });
@@ -402,14 +367,14 @@ describe('VideoEnhancer lifecycle transitions', () => {
     const { enhancer } = createBareEnhancer();
     const clearTimeout = window.clearTimeout as unknown as ReturnType<typeof vi.fn>;
 
-    enhancer.reconciler.schedule(90);
-    expect(enhancer.reconciler.hasPendingReconcile).toBe(true);
+    enhancer.scheduleReconcile(90);
+    expect(enhancer.reconcileDebounceTimer).toBe(72);
     const tokenBeforeStop = enhancer.transitions.currentReconcileToken();
 
     await enhancer.stopEnhancement();
 
     expect(clearTimeout).toHaveBeenCalledWith(72);
-    expect(enhancer.reconciler.hasPendingReconcile).toBe(false);
+    expect(enhancer.reconcileDebounceTimer).toBeUndefined();
     expect(enhancer.transitions.currentReconcileToken()).toBeGreaterThan(tokenBeforeStop);
   });
 
@@ -421,7 +386,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
       .mockReturnValue(video as unknown as HTMLVideoElement);
     const hasContext = vi.spyOn(fullscreenContext, 'hasContext').mockReturnValue(true);
     try {
-      await enhancer.reconciler.reconcile(enhancer.transitions.currentReconcileToken());
+      await enhancer.reconcileFullscreen(enhancer.transitions.currentReconcileToken());
     } finally {
       hasContext.mockRestore();
       preferred.mockRestore();
@@ -429,7 +394,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
     expect(fullscreenLayout.enter).toHaveBeenCalledOnce();
     expect(fullscreenLayout.exit).toHaveBeenCalled();
-    expect(enhancer.reconciler.isAutomaticSession).toBe(false);
+    expect(enhancer.automaticSession).toBe(false);
   });
 
   function createRealesrganEnhancer(capHeight: 480 | 432 | 405 = 480) {
@@ -468,7 +433,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
     const effects = updateConfiguration.mock.calls[0]![0].effects;
     expect(effects[0]!.params).toMatchObject({ maxInferenceHeight: 432 });
-    expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
+    expect(enhancer.effectiveAutoCap).toBe(432);
     expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
   });
 
@@ -479,7 +444,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
     await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: true });
     expect(updateConfiguration).toHaveBeenCalledOnce();
-    expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
+    expect(enhancer.effectiveAutoCap).toBe(432);
     expect(overlay.setStats).toHaveBeenLastCalledWith(overloadStats());
     await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: false });
     expect(overlay.setStats).toHaveBeenLastCalledWith(null);
@@ -517,14 +482,14 @@ describe('VideoEnhancer lifecycle transitions', () => {
     const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
     if (!__ANIME4K_E2E__) {
       expect(enhancer.e2eInjectOverloadStats()).toBeNull();
-      expect(enhancer.statsConsumer.effectiveAutoCap).toBeNull();
+      expect(enhancer.effectiveAutoCap).toBeNull();
       expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
       expect(updateConfiguration).not.toHaveBeenCalled();
       return;
     }
     expect(enhancer.e2eInjectOverloadStats()).toBe(432);
     await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
-    expect(enhancer.statsConsumer.effectiveAutoCap).toBe(432);
+    expect(enhancer.effectiveAutoCap).toBe(432);
   });
 
   it('drops a queued step after the renderer is released', async () => {

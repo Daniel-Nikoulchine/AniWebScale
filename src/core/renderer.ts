@@ -15,7 +15,12 @@ import {
   pipelineSkippedFrames,
 } from './pipeline-types';
 import { OverloadTracker } from './render-stats';
-import { FrameGeneration, type FrameGenerationHost } from './frame-generation';
+import type { FrameGenerationHistory } from './frame-generation';
+import {
+  PRESENT_CURRENT_FRAME,
+  PRESENT_INTERMEDIATE_FRAME,
+  PRESENT_PREVIOUS_FRAME,
+} from './presentation-protocol';
 import { Presentation } from './presentation';
 import { EventScope } from '../shared/event-scope';
 
@@ -63,7 +68,11 @@ export class Renderer {
   private pipelines: Anime4KPipeline[] = [];
   private finalTexture!: GPUTexture;
   private presentation!: Presentation;
-  private readonly frameGeneration: FrameGeneration;
+  private frameGenerationHistory: FrameGenerationHistory | null = null;
+  private frameGenerationHistoryReady = false;
+  private generatedFrameAnimationId: number | null = null;
+  private frameGenerationStartedAt = 0;
+  private playbackFlushPending = false;
   private pipelineTextures = new Set<GPUTexture>();
   private buildingPipelineTextures: Set<GPUTexture> | null = null;
   private pipelineEffectKey = '';
@@ -113,20 +122,6 @@ export class Renderer {
     this.onStats = options.onStats;
     this.videoFrameHandler = this.createVideoFrameHandler(this.video, this.videoSourceRevision);
     this.observePlaybackEvents();
-    const thisRef = this;
-    const host: FrameGenerationHost = {
-      get video() { return thisRef.video; },
-      get frameBudgetMs() { return thisRef.frameBudgetMs; },
-      get frameGenerationEnabled() { return thisRef.frameGenerationEnabled; },
-      isDestroyed: () => thisRef.isDestroyed(),
-      isRebuilding: () => thisRef.rebuilding,
-      isFrameProcessing: () => thisRef.frameProcessing,
-      ensureHistory: () => thisRef.presentation.ensureHistory(thisRef.frameGenerationEnabled),
-      releaseHistory: () => thisRef.presentation.releaseHistory(),
-      writePresentationFactor: factor => thisRef.presentation.writeFactor(factor),
-      presentFrame: (factor, label) => thisRef.presentation.present(factor, label),
-    };
-    this.frameGeneration = new FrameGeneration(host);
   }
 
   public static async create(options: RendererOptions): Promise<Renderer> {
@@ -435,7 +430,7 @@ export class Renderer {
   }
 
   private handlePlaybackStopped(): void {
-    this.frameGeneration.onPlaybackStopped();
+    this.onGeneratedPlaybackStopped();
   }
 
   private async processFrame(): Promise<boolean> {
@@ -462,7 +457,7 @@ export class Renderer {
     }
     let generateIntermediate: boolean;
     try {
-      generateIntermediate = this.frameGeneration.prepareFrame(encoder);
+      generateIntermediate = this.prepareGeneratedFrame(encoder);
     } catch (error) {
       if (this.isSecurityError(error)) throw error;
       this.droppedFrames += 1;
@@ -488,7 +483,7 @@ export class Renderer {
     this.frameCompletion = this.device.queue.onSubmittedWorkDone().then(() => {
       try {
         if (this.destroyed) return;
-        if (generateIntermediate) this.frameGeneration.scheduleIntermediate();
+        if (generateIntermediate) this.scheduleGeneratedIntermediateFrame();
         this.recordStats(performance.now() - started);
         if (!this.firstFrameRendered) {
           this.firstFrameRendered = true;
@@ -604,7 +599,7 @@ export class Renderer {
     this.frameCallbackId = null;
     this.startFrameCallbacks();
     if (this.video.paused || this.video.ended) {
-      this.frameGeneration.markPausedForSeek();
+      this.markGeneratedPausedForSeek();
     }
     if (this.lastCallbackMediaTime !== null && metadata.mediaTime > this.lastCallbackMediaTime) {
       const interval = (metadata.mediaTime - this.lastCallbackMediaTime) * 1000;
@@ -640,7 +635,7 @@ export class Renderer {
       this.onError?.(runtimeError);
     } finally {
       this.frameProcessing = false;
-      this.frameGeneration.flush();
+      this.flushGeneratedFrame();
     }
   }
 
@@ -687,11 +682,118 @@ export class Renderer {
     await this.buildPipelines();
     onGenerationBuilt?.();
     this.presentation.attach(this.finalTexture);
-    this.frameGeneration.createResources();
+    this.createFrameGenerationResources();
+  }
+
+  private createFrameGenerationResources(): void {
+    this.destroyFrameGenerationResources();
+    this.frameGenerationHistory = this.presentation.ensureHistory(this.frameGenerationEnabled);
+  }
+
+  private destroyFrameGenerationResources(): void {
+    this.stopGeneratedFrameAnimation();
+    this.frameGenerationHistory = null;
+    this.frameGenerationHistoryReady = false;
+    this.presentation.releaseHistory();
+  }
+
+  private prepareGeneratedFrame(encoder: GPUCommandEncoder): boolean {
+    if (!this.frameGenerationEnabled || !this.frameGenerationHistory) {
+      this.presentation.writeFactor(PRESENT_CURRENT_FRAME);
+      return false;
+    }
+    this.stopGeneratedFrameAnimation();
+    if (!this.frameGenerationHistoryReady) {
+      this.frameGenerationHistory.seed(encoder);
+      this.frameGenerationHistoryReady = true;
+      this.presentation.writeFactor(PRESENT_CURRENT_FRAME);
+      return false;
+    }
+
+    this.frameGenerationHistory.swap();
+    this.frameGenerationHistory.capture(encoder);
+    this.presentation.writeFactor(PRESENT_PREVIOUS_FRAME);
+    return true;
+  }
+
+  private renderHistoryFrame(factor: Float32Array<ArrayBuffer>, label: string): void {
+    if (this.destroyed || !this.frameGenerationEnabled
+        || !this.frameGenerationHistoryReady || this.rebuilding) return;
+    try {
+      this.presentation.present(factor, label);
+    } catch (error) {
+      console.warn('[Anime4K] Frame generation present failed:', error);
+    }
+  }
+
+  private renderGeneratedIntermediate(): void {
+    this.renderHistoryFrame(PRESENT_INTERMEDIATE_FRAME, 'Generated intermediate frame');
+  }
+
+  private onGeneratedPlaybackStopped(): void {
+    this.stopGeneratedFrameAnimation();
+    this.playbackFlushPending = true;
+    this.flushGeneratedFrame();
+  }
+
+  private markGeneratedPausedForSeek(): void {
+    this.stopGeneratedFrameAnimation();
+    this.playbackFlushPending = true;
+  }
+
+  private flushGeneratedFrame(): void {
+    if (!this.playbackFlushPending) return;
+    if (!this.video.paused && !this.video.ended) {
+      this.playbackFlushPending = false;
+      return;
+    }
+    if (this.destroyed || !this.frameGenerationEnabled || !this.frameGenerationHistoryReady) {
+      this.playbackFlushPending = false;
+      return;
+    }
+    if (this.frameProcessing || this.rebuilding) return;
+    this.playbackFlushPending = false;
+    this.renderHistoryFrame(PRESENT_CURRENT_FRAME, 'Frame generation pause flush');
+  }
+
+  private scheduleGeneratedIntermediateFrame(): void {
+    if (!this.frameGenerationEnabled || this.destroyed
+        || this.video.paused || this.video.ended) return;
+    this.frameGenerationStartedAt = performance.now();
+    const tick = (now: number) => {
+      this.generatedFrameAnimationId = null;
+      if (this.destroyed || !this.frameGenerationEnabled || this.rebuilding) return;
+      if (this.frameProcessing) {
+        this.generatedFrameAnimationId = requestAnimationFrame(tick);
+        return;
+      }
+      if (this.video.paused || this.video.ended) {
+        this.onGeneratedPlaybackStopped();
+        return;
+      }
+      if (now - this.frameGenerationStartedAt >= this.frameBudgetMs * 0.5) {
+        this.renderGeneratedIntermediate();
+        return;
+      }
+      this.generatedFrameAnimationId = requestAnimationFrame(tick);
+    };
+    this.generatedFrameAnimationId = requestAnimationFrame(tick);
+  }
+
+  private stopGeneratedFrameAnimation(): void {
+    if (this.generatedFrameAnimationId !== null) {
+      cancelAnimationFrame(this.generatedFrameAnimationId);
+      this.generatedFrameAnimationId = null;
+    }
+  }
+
+  private destroyGeneratedFrame(): void {
+    this.stopGeneratedFrameAnimation();
+    this.playbackFlushPending = false;
   }
 
   private refreshFrameGenerationResources(): void {
-    this.frameGeneration.createResources();
+    this.createFrameGenerationResources();
   }
 
   private async rebuildForSourceResize(): Promise<void> {
@@ -706,7 +808,7 @@ export class Renderer {
       await this.commitPipelineGeneration();
     } finally {
       this.rebuilding = false;
-      this.frameGeneration.flush();
+      this.flushGeneratedFrame();
     }
   }
 
@@ -813,7 +915,7 @@ export class Renderer {
       } else if (pendingMetadata && !this.destroyed) {
         await this.drainFrames(pendingMetadata);
       }
-      this.frameGeneration.flush();
+      this.flushGeneratedFrame();
       this.startFrameCallbacks();
     }
     if (postConfigurationError) throw postConfigurationError;
@@ -859,7 +961,7 @@ export class Renderer {
       await this.processFrame();
     } finally {
       this.rebuilding = false;
-      this.frameGeneration?.flush();
+      this.flushGeneratedFrame();
     }
     this.startFrameCallbacks();
   }
@@ -891,7 +993,7 @@ export class Renderer {
       this.onError?.(new RendererRuntimeError('WebGPU device recovery failed.', { cause: error as Error }));
     } finally {
       this.rebuilding = false;
-      this.frameGeneration.flush();
+      this.flushGeneratedFrame();
     }
   }
 
@@ -900,7 +1002,7 @@ export class Renderer {
     this.destroyed = true;
     this.videoEvents?.dispose();
     this.stopFrameCallbacks();
-    this.frameGeneration.destroy();
+    this.destroyGeneratedFrame();
     if (this.cleanupScheduled) return;
     this.cleanupScheduled = true;
     void this.waitForIdle().then(async () => {
@@ -911,7 +1013,7 @@ export class Renderer {
 
   private releaseResources(): void {
     const releases: Array<() => void> = [
-      () => this.frameGeneration.destroyResources(),
+      () => this.destroyFrameGenerationResources(),
       ...this.pipelines.map(pipeline => () => pipelineDestroy(pipeline)),
       () => this.destroyPipelineTextures(this.pipelineTextures),
       ...(this.buildingPipelineTextures

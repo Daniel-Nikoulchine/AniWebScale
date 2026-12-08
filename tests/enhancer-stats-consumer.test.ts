@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  EnhancerStatsConsumer,
-  type StatsConsumerContext,
-} from '../src/core/enhancer-stats-consumer';
+import { VideoEnhancer } from '../src/core/video-enhancer';
+import { EnhancerTransition } from '../src/core/enhancer-transition';
 import type { Anime4KWebExtSettings, RenderStats } from '../src/types';
 import { DEFAULT_SETTINGS } from '../src/utils/settings';
 
@@ -22,42 +20,44 @@ function realesrganSettings(capHeight: 480 | 432 | 405 = 480) {
   return { ...DEFAULT_SETTINGS, mode: 'REALESRGAN' as const, realesrganCapHeight: capHeight };
 }
 
-function createHarness(overrides: Partial<StatsConsumerContext> = {}) {
+function createHarness(overrides: { renderer?: unknown; destroyed?: boolean; video?: unknown } = {}) {
   const canvas = { width: 0, height: 0 };
   const updateConfiguration = vi.fn(async (_config: { effects?: Array<{ params?: Record<string, unknown> }> }) => undefined);
-  const renderer = { updateConfiguration };
+  const renderer = { updateConfiguration, destroy: vi.fn() };
   const setOverlayStats = vi.fn();
-  let settings: Anime4KWebExtSettings = { ...realesrganSettings(), statsEnabled: true };
-  let webgpu = true;
-  let destroyed = false;
-  const context: StatsConsumerContext = {
-    isDestroyed: () => destroyed,
-    getSettings: () => settings,
-    getRenderer: () => renderer as never,
-    isWebGPUActive: () => webgpu,
-    getVideo: () => ({
-      getBoundingClientRect: () => ({ width: 640, height: 360 }),
-      videoWidth: 640,
-      videoHeight: 360,
-    }) as unknown as HTMLVideoElement,
-    getCanvas: () => canvas as unknown as HTMLCanvasElement,
-    setOverlayStats,
-    enqueue: operation => operation(),
-    onRendererError: vi.fn(async () => undefined),
-    ...overrides,
+  const enhancer = Object.create(VideoEnhancer.prototype) as any;
+  enhancer.destroyed = overrides.destroyed ?? false;
+  enhancer.currentSettings = { ...realesrganSettings(), statsEnabled: true };
+  enhancer.renderer = 'renderer' in overrides ? overrides.renderer : renderer;
+  enhancer.transitions = new EnhancerTransition();
+  enhancer.transitions.markWebGPUActive();
+  enhancer.video = overrides.video ?? {
+    getBoundingClientRect: () => ({ width: 640, height: 360 }),
+    videoWidth: 640,
+    videoHeight: 360,
   };
-  const consumer = new EnhancerStatsConsumer(context);
+  enhancer.overlay = {
+    getCanvas: () => canvas,
+    setStats: setOverlayStats,
+  };
+  enhancer.autoCap = null;
+  enhancer.lastStats = null;
+  enhancer.targetUpdateTimer = undefined;
+  enhancer.handleRendererError = vi.fn(async () => undefined);
   return {
-    consumer,
+    enhancer,
     updateConfiguration,
     setOverlayStats,
-    setSettings: (next: Anime4KWebExtSettings) => { settings = next; },
-    setWebgpu: (next: boolean) => { webgpu = next; },
-    setDestroyed: (next: boolean) => { destroyed = next; },
+    setSettings: (next: Anime4KWebExtSettings) => { enhancer.currentSettings = next; },
+    setWebgpu: (next: boolean) => {
+      if (next) enhancer.transitions.markWebGPUActive();
+      else enhancer.transitions.markIdle();
+    },
+    setDestroyed: (next: boolean) => { enhancer.destroyed = next; },
   };
 }
 
-describe('EnhancerStatsConsumer', () => {
+describe('VideoEnhancer stats and auto-cap', () => {
   beforeEach(() => {
     vi.stubGlobal('window', {
       devicePixelRatio: 1,
@@ -72,72 +72,77 @@ describe('EnhancerStatsConsumer', () => {
   });
 
   it('fans stats to the overlay only while stats are enabled', () => {
-    const { consumer, setOverlayStats, setSettings } = createHarness();
-    consumer.handleStats(OVERLOAD_STATS);
+    const { enhancer, setOverlayStats, setSettings } = createHarness();
+    enhancer.handleStats(OVERLOAD_STATS);
     expect(setOverlayStats).toHaveBeenLastCalledWith(OVERLOAD_STATS);
 
     setSettings({ ...DEFAULT_SETTINGS, statsEnabled: false });
-    consumer.handleStats(OVERLOAD_STATS);
+    enhancer.handleStats(OVERLOAD_STATS);
     expect(setOverlayStats).toHaveBeenLastCalledWith(null);
   });
 
-  it('steps the RealESRGAN auto-cap on sustained overload and rebuilds effects', () => {
-    const { consumer, updateConfiguration } = createHarness();
-    consumer.handleStats(OVERLOAD_STATS);
+  it('steps the RealESRGAN auto-cap on sustained overload and rebuilds effects', async () => {
+    const { enhancer, updateConfiguration } = createHarness();
+    enhancer.handleStats(OVERLOAD_STATS);
 
-    expect(updateConfiguration).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
     const effects = updateConfiguration.mock.calls[0]![0].effects!;
     expect(effects[0]!.params).toMatchObject({ maxInferenceHeight: 432 });
-    expect(consumer.effectiveAutoCap).toBe(432);
+    expect(enhancer.effectiveAutoCap).toBe(432);
   });
 
-  it('does not step when RealESRGAN is not webgpu-active', () => {
-    const { consumer, updateConfiguration, setWebgpu } = createHarness();
+  it('does not step when RealESRGAN is not webgpu-active', async () => {
+    const { enhancer, updateConfiguration, setWebgpu } = createHarness();
     setWebgpu(false);
-    consumer.handleStats(OVERLOAD_STATS);
+    enhancer.handleStats(OVERLOAD_STATS);
+    await Promise.resolve();
+
     expect(updateConfiguration).not.toHaveBeenCalled();
-    expect(consumer.effectiveAutoCap).toBeNull();
+    expect(enhancer.effectiveAutoCap).toBeNull();
   });
 
-  it('retargets the override to the stored cap on a settings change', () => {
-    const { consumer } = createHarness();
-    consumer.handleStats(OVERLOAD_STATS);
-    expect(consumer.effectiveAutoCap).toBe(432);
+  it('retargets the override to the stored cap on a settings change', async () => {
+    const { enhancer } = createHarness();
+    enhancer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(enhancer.effectiveAutoCap).toBe(432));
 
-    consumer.applySettings(realesrganSettings(405));
-    expect(consumer.effectiveAutoCap).toBe(405);
+    enhancer.applyStatsSettings(realesrganSettings(405));
+    expect(enhancer.effectiveAutoCap).toBe(405);
   });
 
-  it('preserves the effective cap when only statistics visibility changes', () => {
-    const { consumer, setSettings, updateConfiguration, setOverlayStats } = createHarness();
-    consumer.handleStats(OVERLOAD_STATS);
+  it('preserves the effective cap when only statistics visibility changes', async () => {
+    const { enhancer, setSettings, updateConfiguration, setOverlayStats } = createHarness();
+    enhancer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(enhancer.effectiveAutoCap).toBe(432));
     const previous = { ...realesrganSettings(), statsEnabled: true };
     const next = { ...previous, statsEnabled: false };
     setSettings(next);
-    consumer.applySettings(next, previous);
+    enhancer.applyStatsSettings(next, previous);
 
-    expect(consumer.effectiveAutoCap).toBe(432);
+    expect(enhancer.effectiveAutoCap).toBe(432);
     expect(updateConfiguration).toHaveBeenCalledOnce();
     expect(setOverlayStats).toHaveBeenLastCalledWith(null);
     setSettings(previous);
-    consumer.applySettings(previous, next);
+    enhancer.applyStatsSettings(previous, next);
     expect(setOverlayStats).toHaveBeenLastCalledWith(OVERLOAD_STATS);
   });
 
   it('keeps the effective cap when the player target changes', async () => {
     let width = 640;
-    const { consumer, updateConfiguration } = createHarness({
-      getVideo: () => ({
+    const { enhancer, updateConfiguration } = createHarness({
+      video: {
         videoWidth: 640, videoHeight: 360,
         getBoundingClientRect: () => ({ width, height: width * 9 / 16 }),
-      }) as HTMLVideoElement,
+      },
     });
-    consumer.handleStats(OVERLOAD_STATS);
+    enhancer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(enhancer.effectiveAutoCap).toBe(432));
     width = 1280;
-    consumer.scheduleTargetUpdate();
+    enhancer.scheduleAutoTargetUpdate();
     const refresh = vi.mocked(window.setTimeout).mock.calls[0]![0];
     if (typeof refresh !== 'function') throw new Error('Expected a target refresh callback');
     refresh();
+    await Promise.resolve();
     await Promise.resolve();
 
     expect(updateConfiguration).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -145,37 +150,37 @@ describe('EnhancerStatsConsumer', () => {
     }));
   });
 
-  it('drops the ephemeral cap when the mode leaves RealESRGAN or resources release', () => {
-    const { consumer, setSettings } = createHarness();
-    consumer.handleStats(OVERLOAD_STATS);
-    expect(consumer.effectiveAutoCap).toBe(432);
+  it('drops the ephemeral cap when the mode leaves RealESRGAN or resources release', async () => {
+    const { enhancer, setSettings } = createHarness();
+    enhancer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(enhancer.effectiveAutoCap).toBe(432));
 
     const plain: Anime4KWebExtSettings = { ...DEFAULT_SETTINGS, mode: 'A' };
     setSettings(plain);
-    consumer.applySettings(plain);
-    expect(consumer.effectiveAutoCap).toBeNull();
+    enhancer.applyStatsSettings(plain);
+    expect(enhancer.effectiveAutoCap).toBeNull();
 
-    consumer.handleStats(OVERLOAD_STATS);
+    enhancer.handleStats(OVERLOAD_STATS);
     const realesrgan = realesrganSettings();
     setSettings(realesrgan);
-    consumer.applySettings(realesrgan);
-    consumer.handleStats(OVERLOAD_STATS);
-    expect(consumer.effectiveAutoCap).toBe(432);
-    consumer.releaseResources();
-    expect(consumer.effectiveAutoCap).toBeNull();
+    enhancer.applyStatsSettings(realesrgan);
+    enhancer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(enhancer.effectiveAutoCap).toBe(432));
+    enhancer.releaseWebGPUResources();
+    expect(enhancer.effectiveAutoCap).toBeNull();
   });
 
-  it('queues a delayed auto-target refresh and clearTargetUpdate cancels it', () => {
-    const { consumer } = createHarness();
-    consumer.scheduleTargetUpdate();
+  it('queues a delayed auto-target refresh and clearAutoTargetUpdate cancels it', () => {
+    const { enhancer } = createHarness();
+    enhancer.scheduleAutoTargetUpdate();
     expect(window.setTimeout).toHaveBeenCalledOnce();
-    consumer.clearTargetUpdate();
+    enhancer.clearAutoTargetUpdate();
     expect(window.clearTimeout).toHaveBeenCalledWith(7);
   });
 
   it('does not queue an auto-target refresh without a live renderer or after destroy', () => {
-    createHarness({ getRenderer: () => null }).consumer.scheduleTargetUpdate();
-    createHarness({ isDestroyed: () => true }).consumer.scheduleTargetUpdate();
+    createHarness({ renderer: null }).enhancer.scheduleAutoTargetUpdate();
+    createHarness({ destroyed: true }).enhancer.scheduleAutoTargetUpdate();
     expect(window.setTimeout).not.toHaveBeenCalled();
   });
 });

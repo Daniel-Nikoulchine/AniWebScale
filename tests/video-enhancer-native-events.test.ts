@@ -120,17 +120,17 @@ describe('VideoEnhancer native session events (real instance)', () => {
         begin(): number;
         armNativeSwitch(revision: number, sessionId: string | null): void;
       };
-      nativeObserver: { currentSessionId: string | null };
+      nativeSessionId: string | null;
     };
     inner.transitions.markNativeActive();
-    expect(inner.nativeObserver.currentSessionId).toBeNull();
+    expect(inner.nativeSessionId).toBeNull();
     inner.transitions.armNativeSwitch(inner.transitions.begin(), 'session-old');
     (VideoEnhancer as unknown as { activeEnhancer: unknown }).activeEnhancer = enhancer;
 
     fireSessionEvent({ type: 'stopped', sessionId: 'session-old' });
 
     expect(inner.transitions.isNativeActive).toBe(false);
-    expect(inner.nativeObserver.currentSessionId).toBeNull();
+    expect(inner.nativeSessionId).toBeNull();
     expect(native.release).not.toHaveBeenCalled();
     expect(native.stop).not.toHaveBeenCalled();
     expect((VideoEnhancer as unknown as { activeEnhancer: unknown }).activeEnhancer).toBe(enhancer);
@@ -141,15 +141,16 @@ describe('VideoEnhancer native session events (real instance)', () => {
     const { enhancer, native, fireSessionEvent } = createEnhancer();
     const inner = enhancer as unknown as {
       transitions: { markNativeActive(): void; isNativeActive: boolean };
-      nativeObserver: { beginSession(sessionId: string): void; currentSessionId: string | null };
+      nativeSessionId: string | null;
+      beginNativeSession(sessionId: string): void;
     };
     inner.transitions.markNativeActive();
-    inner.nativeObserver.beginSession('session-new');
+    inner.beginNativeSession('session-new');
 
     fireSessionEvent({ type: 'stopped', sessionId: 'session-old' });
 
     expect(inner.transitions.isNativeActive).toBe(true);
-    expect(inner.nativeObserver.currentSessionId).toBe('session-new');
+    expect(inner.nativeSessionId).toBe('session-new');
     expect(native.release).not.toHaveBeenCalled();
     expect(native.stop).not.toHaveBeenCalled();
     enhancer.destroy();

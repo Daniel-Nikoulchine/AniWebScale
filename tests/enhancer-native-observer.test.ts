@@ -1,58 +1,53 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  NativeSessionObserver,
-  type NativeSessionObserverContext,
-} from '../src/core/enhancer-native-observer';
+import { VideoEnhancer } from '../src/core/video-enhancer';
+import { EnhancerTransition } from '../src/core/enhancer-transition';
+import { OverloadTracker } from '../src/core/render-stats';
 import { fullscreenContext } from '../src/core/fullscreen-context';
-import type { NativeSessionClient } from '../src/core/native-session-client';
 
 function createHarness() {
   const video = { paused: false, ended: false, currentTime: 1.5 } as unknown as HTMLVideoElement;
   const sendPlaybackState = vi.fn(async (_input: unknown) => undefined);
-  const native = { sendPlaybackState } as unknown as NativeSessionClient;
-  let nativeActive = true;
-  let destroyed = false;
-  let abandonedCurrent = false;
-  let abandonedId: string | null = null;
   const recordStats = vi.fn();
-  const markIdle = vi.fn();
-  const blockAutoRetry = vi.fn();
-  const scheduleFullscreenReconcile = vi.fn();
   const onSessionTerminated = vi.fn();
-  const context: NativeSessionObserverContext = {
-    isDestroyed: () => destroyed,
-    isNativeActive: () => nativeActive,
-    getVideo: () => video,
-    getVideoId: () => 'video-1',
-    isAbandonedSwitchCurrent: () => abandonedCurrent,
-    abandonsSwitch: sessionId => abandonedId !== null && sessionId === abandonedId,
-    recordStats,
-    markIdle,
-    blockAutoRetry,
-    scheduleFullscreenReconcile,
-    onSessionTerminated,
-  };
-  const observer = new NativeSessionObserver(context, native);
+  const scheduleReconcile = vi.fn();
+  const enhancer = Object.create(VideoEnhancer.prototype) as any;
+  enhancer.destroyed = false;
+  enhancer.video = video;
+  enhancer.videoId = 'video-1';
+  enhancer.native = { sendPlaybackState };
+  enhancer.transitions = new EnhancerTransition();
+  enhancer.transitions.markNativeActive();
+  enhancer.nativeSessionId = null;
+  enhancer.nativePlaybackTimer = undefined;
+  enhancer.nativeOverloadTracker = new OverloadTracker();
+  enhancer.lastDroppedFrames = 0;
+  enhancer.nativeRetryBlocked = false;
+  enhancer.handleStats = recordStats;
+  enhancer.handleNativeSessionEnded = onSessionTerminated;
+  enhancer.scheduleReconcile = scheduleReconcile;
   return {
-    observer,
-    native,
+    enhancer,
     sendPlaybackState,
     recordStats,
-    markIdle,
-    blockAutoRetry,
-    scheduleFullscreenReconcile,
+    scheduleReconcile,
     onSessionTerminated,
-    setNativeActive: (next: boolean) => { nativeActive = next; },
-    setDestroyed: (next: boolean) => { destroyed = next; },
-    setAbandoned: (current: boolean, id: string | null) => {
-      abandonedCurrent = current;
-      abandonedId = id;
+    setNativeActive: (next: boolean) => {
+      if (next) enhancer.transitions.markNativeActive();
+      else enhancer.transitions.markIdle();
     },
-    fire: (detail: Record<string, unknown>) => observer.handleEvent({ detail } as unknown as Event),
+    setDestroyed: (next: boolean) => { enhancer.destroyed = next; },
+    setAbandoned: (current: boolean, id: string | null) => {
+      if (id !== null) {
+        const revision = enhancer.transitions.begin();
+        enhancer.transitions.armNativeSwitch(revision, id);
+        if (!current) enhancer.transitions.begin();
+      }
+    },
+    fire: (detail: Record<string, unknown>) => enhancer.handleNativeSessionEvent({ detail } as unknown as Event),
   };
 }
 
-describe('NativeSessionObserver', () => {
+describe('VideoEnhancer native session events', () => {
   let setIntervalSpy: ReturnType<typeof vi.fn>;
   let clearIntervalSpy: ReturnType<typeof vi.fn>;
 
@@ -68,9 +63,9 @@ describe('NativeSessionObserver', () => {
 
   it('tracks the session id and sends an immediate playback heartbeat', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
 
-    expect(harness.observer.currentSessionId).toBe('s1');
+    expect(harness.enhancer.nativeSessionId).toBe('s1');
     expect(setIntervalSpy).toHaveBeenCalledOnce();
     expect(harness.sendPlaybackState).toHaveBeenCalledWith({
       sessionId: 's1',
@@ -80,17 +75,17 @@ describe('NativeSessionObserver', () => {
     });
   });
 
-  it('stops the heartbeat and clears the session on reset', () => {
+  it('stops the heartbeat and clears the session on clear', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
-    harness.observer.clearSession();
-    expect(harness.observer.currentSessionId).toBeNull();
+    harness.enhancer.beginNativeSession('s1');
+    harness.enhancer.clearNativeSession();
+    expect(harness.enhancer.nativeSessionId).toBeNull();
     expect(clearIntervalSpy).toHaveBeenCalledWith(5);
   });
 
   it('records a metrics sample as render stats while native-active', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
     harness.fire({ type: 'metrics', sessionId: 's1', fps: 30, frameTimeMs: 10, droppedFrames: 2 });
 
     expect(harness.recordStats).toHaveBeenCalledWith({
@@ -103,7 +98,7 @@ describe('NativeSessionObserver', () => {
 
   it('ignores metrics while not native-active and events for other sessions', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
 
     harness.setNativeActive(false);
     harness.fire({ type: 'metrics', sessionId: 's1', fps: 30, frameTimeMs: 10, droppedFrames: 0 });
@@ -119,26 +114,26 @@ describe('NativeSessionObserver', () => {
     harness.setAbandoned(true, 'session-old');
     harness.fire({ type: 'stopped', sessionId: 'session-old' });
 
-    expect(harness.markIdle).toHaveBeenCalledOnce();
-    expect(harness.observer.currentSessionId).toBeNull();
+    expect(harness.enhancer.transitions.isBusy).toBe(false);
+    expect(harness.enhancer.nativeSessionId).toBeNull();
     expect(harness.onSessionTerminated).not.toHaveBeenCalled();
   });
 
   it('reports a terminal event and surfaces its message', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
     harness.fire({ type: 'error', sessionId: 's1', state: 'failed', message: 'host exploded' });
 
     expect(harness.onSessionTerminated).toHaveBeenCalledWith({
       message: 'host exploded',
       retryCaptureAfterFailedExit: false,
     });
-    expect(harness.scheduleFullscreenReconcile).not.toHaveBeenCalled();
+    expect(harness.scheduleReconcile).not.toHaveBeenCalled();
   });
 
   it('retries a fullscreen reconcile after a capture-window close', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
     const hasContext = vi.spyOn(fullscreenContext, 'hasContext').mockReturnValue(true);
     try {
       harness.fire({ type: 'stopped', sessionId: 's1', reason: 'capture_window_closed' });
@@ -150,14 +145,14 @@ describe('NativeSessionObserver', () => {
       message: null,
       retryCaptureAfterFailedExit: true,
     });
-    expect(harness.scheduleFullscreenReconcile).toHaveBeenCalledWith(250);
+    expect(harness.scheduleReconcile).toHaveBeenCalledWith(250);
   });
 
   it('blocks auto-retry on a protected-capture terminal event', () => {
     const harness = createHarness();
-    harness.observer.beginSession('s1');
+    harness.enhancer.beginNativeSession('s1');
     harness.fire({ type: 'error', sessionId: 's1', code: 'protected_capture_blocked' });
 
-    expect(harness.blockAutoRetry).toHaveBeenCalledOnce();
+    expect(harness.enhancer.nativeRetryBlocked).toBe(true);
   });
 });

@@ -61,7 +61,9 @@ describe('renderer idle waits', () => {
       video: { videoWidth: 8, videoHeight: 8 },
       canvas: { width: 0, height: 0 },
       device: { queue: { onSubmittedWorkDone: async () => undefined } },
-      frameGeneration: { flush: vi.fn(), createResources: vi.fn() },
+      flushGeneratedFrame: vi.fn(),
+      createFrameGenerationResources: vi.fn(),
+      generatedFrameAnimationId: null,
       presentation: { attach: vi.fn() },
       rebuilding: true,
     });

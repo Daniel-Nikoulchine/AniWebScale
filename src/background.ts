@@ -1,10 +1,10 @@
 import { ensureLatestConfig } from './utils/migration';
 import { createAsyncSerializer, fireAndForget } from './shared/async-serializer';
+import { parseRuntimeRequest } from './shared/runtime-messages';
 import {
   requestNativeConsent,
   resetNativeConsent,
 } from './shared/native-consent';
-import { createBackgroundRouter } from './background/router';
 import { IframeSiteAccessManager, type FrameAccessReply } from './background/iframe-site-access';
 import { settingsApplyMessage, siteAccessResultMessage } from './shared/runtime-messages';
 import {
@@ -104,33 +104,85 @@ async function checkOnboarding(): Promise<void> {
   await chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html'), active: false });
 }
 
-const handleMessage = createBackgroundRouter({
-  enhancement: {
-    claim: (videoId, sender) => nativeSession.claimEnhancement(videoId, sender),
-    release: (videoId, sender) => nativeSession.releaseEnhancement(videoId, sender),
-    loadActive: () => nativeSession.store.loadActiveEnhancement(),
-  },
-  native: {
-    startFallback: (request, sender) => nativeSession.startNativeFallback(request, sender),
-    stopFromControlMessage: (message, sender) => nativeSession.stopFromControlMessage(message, sender),
-    updateConfigurationFromControlMessage: (message, sender) => nativeSession.updateConfigurationFromControlMessage(message, sender),
-    playbackStateFromControlMessage: (message, sender) => nativeSession.playbackStateFromControlMessage(message, sender),
-    refreshStoredConfiguration: () => nativeSession.refreshStoredConfiguration(),
-    disableForSettings: () => nativeSession.disableForSettings(),
-  },
-  platform: {
-    serialized,
-    isExtensionEnabled,
-    broadcastSettingsUpdated,
-    updateSiteAccess,
-    requestFrameSiteAccess,
-    resetConsent: resetNativeConsent,
-    realEsrganHttpInfo: createRealEsrganHttpInfoHandler(),
-  },
-});
+const realEsrganHttpInfo = createRealEsrganHttpInfoHandler();
+
+export async function handleBackgroundMessage(
+  request: unknown,
+  sender: chrome.runtime.MessageSender,
+): Promise<unknown> {
+  const parsed = parseRuntimeRequest(request);
+  if (parsed.kind === 'unknown') return undefined;
+  if (parsed.kind === 'invalid') {
+    return { ok: false, ...(parsed.status ? { status: parsed.status } : {}), message: parsed.message };
+  }
+  const message = parsed.message;
+
+  switch (message.type) {
+    case 'ENHANCEMENT_CLAIM':
+      return nativeSession.claimEnhancement(message.videoId, sender);
+
+    case 'ENHANCEMENT_RELEASE':
+      if (typeof message.videoId === 'string') {
+        await nativeSession.releaseEnhancement(message.videoId, sender);
+      }
+      return { ok: true };
+
+    case 'NATIVE_FALLBACK_REQUEST':
+      if (!await isExtensionEnabled()) {
+        return { ok: false, status: 'denied', message: 'AniWebScale is disabled.' };
+      }
+      return nativeSession.startNativeFallback(message, sender);
+
+    case 'NATIVE_UPDATE_CONFIGURATION': {
+      if (!await isExtensionEnabled()) {
+        return { ok: false, message: 'AniWebScale is disabled.' };
+      }
+      try {
+        await nativeSession.updateConfigurationFromControlMessage(message, sender);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
+    case 'NATIVE_STOP':
+      return nativeSession.stopFromControlMessage(message, sender);
+
+    case 'NATIVE_PLAYBACK_STATE':
+      return nativeSession.playbackStateFromControlMessage(message, sender);
+
+    case 'NATIVE_RESET_CONSENT':
+      await resetNativeConsent(message.origin);
+      return { ok: true };
+
+    case 'SETTINGS_UPDATED': {
+      const extensionEnabled = await isExtensionEnabled();
+      if (!extensionEnabled) {
+        await nativeSession.disableForSettings();
+        return { ok: true, applied: true };
+      }
+      const current = await nativeSession.store.loadActiveEnhancement();
+      const nativeUpdated = current
+        ? await nativeSession.refreshStoredConfiguration().catch(() => false)
+        : false;
+      const tabApplied = await broadcastSettingsUpdated().catch(() => false);
+      return { ok: true, applied: nativeUpdated || tabApplied };
+    }
+
+    case 'SITE_ACCESS_SYNC':
+      await updateSiteAccess();
+      return { ok: true };
+
+    case 'SITE_ACCESS_IFRAME_REQUEST':
+      return requestFrameSiteAccess(message.origin, sender);
+
+    case 'REALESRGAN_HTTP_INFO':
+      return realEsrganHttpInfo();
+  }
+}
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  void handleMessage(request, sender).then(sendResponse, error => {
+  void handleBackgroundMessage(request, sender).then(sendResponse, error => {
     console.error('[Background] Message handler failed.', error);
     sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
   });

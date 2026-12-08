@@ -373,7 +373,7 @@ describe('pipeline frame drain', () => {
       writeCroppedComposedResult: vi.fn(),
       writePrimeFrame: vi.fn(),
     };
-    Object.assign(pipeline.outputWriter, outputWriter);
+    Object.assign(pipeline, outputWriter);
     return outputWriter;
   }
 

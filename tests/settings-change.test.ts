@@ -8,9 +8,8 @@ import {
 import { normalizeSettingChange, normalizeSettings } from '../src/utils/settings';
 
 describe('settings normalization', () => {
-  it('normalizeSettings reads schema fields and the legacy selected mode', () => {
-    expect(normalizeSettings({ mode: 'B', quality: 'UL', selectedModeId: 'x' }).mode).toBe('B');
-    expect(normalizeSettings({ selectedModeId: 'builtin-mode-b' }).mode).toBe('B');
+  it('normalizeSettings reads schema fields', () => {
+    expect(normalizeSettings({ mode: 'B', quality: 'UL' }).mode).toBe('B');
     expect(normalizeSettings({ quality: 'NOPE', extensionEnabled: 'yes' })).toMatchObject({
       quality: 'M',
       extensionEnabled: true,
@@ -56,9 +55,6 @@ describe('settings storage change routing', () => {
     expect(containsRenderSettingChange({})).toBe(false);
   });
 
-  it('autoFullscreenEnabled is a render key (drift regression)', () => {
-    expect(shouldApplySettingsChange({ autoFullscreenEnabled: { oldValue: true, newValue: false } }, 'local')).toBe(true);
-  });
 });
 
 describe('subscribeRenderSettings', () => {

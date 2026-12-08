@@ -2,14 +2,14 @@ import type { EnhancementMode } from '../types';
 import { populateModeSelect } from './mode-select';
 import { message } from './i18n';
 
-export interface EnhancementSelects {
+interface EnhancementSelects {
   mode: HTMLSelectElement;
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
   realesrganCap?: HTMLSelectElement;
 }
 
-export interface ToggleSpec {
+interface ToggleSpec {
   id: string;
   titleKey: string;
   titleFallback: string;
@@ -63,21 +63,6 @@ function createSelectField(
 
   label.append(title, select);
   return { label, select };
-}
-
-function updateSelectLabels(select: HTMLSelectElement): void {
-  select.querySelectorAll<HTMLOptionElement>('[data-i18n]').forEach(option => {
-    option.textContent = message(option.dataset.i18n || '', option.textContent || '');
-  });
-  const label = select.parentElement?.querySelector<HTMLElement>(':scope > span[data-i18n]');
-  if (label) label.textContent = message(label.dataset.i18n || '', label.textContent || '');
-}
-
-export function refreshEnhancementControlLabels(controls: EnhancementSelects): void {
-  updateSelectLabels(controls.quality);
-  updateSelectLabels(controls.backend);
-  if (controls.realesrganCap) updateSelectLabels(controls.realesrganCap);
-  populateModeSelect(controls.mode, controls.mode.value);
 }
 
 export function renderEnhancementSelects(
@@ -135,7 +120,6 @@ export function renderToggle(root: HTMLElement, spec: ToggleSpec): HTMLInputElem
   if (spec.descriptionFallback !== undefined) {
     const description = document.createElement('small');
     if (spec.descriptionKey) description.dataset.i18n = spec.descriptionKey;
-    if (spec.id === 'frame-generation') description.id = 'frame-generation-description';
     description.textContent = message(spec.descriptionKey || '', spec.descriptionFallback);
     content.appendChild(description);
   }

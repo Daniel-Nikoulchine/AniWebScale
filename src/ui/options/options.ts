@@ -17,7 +17,7 @@ import { refreshModeUi } from '../mode-ui';
 import { createSettingsController, syncRenderSettings, type SettingsController } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
 
-import { localizeDocument, relocalize, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
+import { localizeDocument, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 import { createPermissionController } from './permissions';
 import { renderSystemStatus, runWebGpuTestRender, copyText, setBadge, type CapabilityStatus } from './diagnostics';
 import { buildDiagnosticsText, collectVideoDiagnostics } from './diagnostics';
@@ -175,7 +175,7 @@ async function initOptions(): Promise<void> {
   updateModeUi();
 
   const refreshLocalizedContent = (): void => {
-    relocalize();
+    localizeDocument();
     compatibilityHint.dataset.message = message(
       'frameGenerationLoad',
       'Frame generation increases GPU memory use and processing load.',
@@ -225,13 +225,11 @@ async function initOptions(): Promise<void> {
     ]);
     if (current) {
       const changes: Record<string, chrome.storage.StorageChange> = {
-        extensionEnabled: { newValue: current.extensionEnabled },
         mode: { newValue: current.mode },
         quality: { newValue: current.quality },
         backend: { newValue: current.backend },
         realesrganCapHeight: { newValue: current.realesrganCapHeight },
         statsEnabled: { newValue: current.statsEnabled },
-        autoFullscreenEnabled: { newValue: current.autoFullscreenEnabled },
         frameGenerationEnabled: { newValue: current.frameGenerationEnabled },
       };
       syncRenderSettings(

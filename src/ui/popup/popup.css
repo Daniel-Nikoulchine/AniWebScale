@@ -1,5 +1,3 @@
-@import '../common-vars.css';
-
 * { box-sizing: border-box; }
 
 html { background: var(--surface-container-lowest); }

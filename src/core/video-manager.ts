@@ -174,10 +174,6 @@ class VideoDiscovery {
     this.handlePageUnload();
   }
 
-  getManagedVideos(): HTMLVideoElement[] {
-    return getAllManagedVideos();
-  }
-
   isInitialized(): boolean {
     return this.initialized;
   }
@@ -191,12 +187,12 @@ export function initializeOnPage(): Promise<void> {
   });
 }
 
-export type SettingsReapplyResult = { status: 'SUCCESS' | 'NO_ACTION' | 'ERROR'; message: string };
+type SettingsReapplyResult = { status: 'SUCCESS' | 'NO_ACTION' | 'ERROR'; message: string };
 
 export async function reapplySettings(): Promise<SettingsReapplyResult> {
   const newSettings: Anime4KWebExtSettings = await getSettings();
   if (!newSettings.extensionEnabled) {
-    const managedCount = discovery.getManagedVideos().length;
+    const managedCount = getAllManagedVideos().length;
     discovery.deinitialize();
     return managedCount > 0
       ? { status: 'SUCCESS', message: `Disabled Anime4K on ${managedCount} managed video(s).` }
@@ -211,7 +207,7 @@ export async function reapplySettings(): Promise<SettingsReapplyResult> {
   let updatedCount = 0;
   let updateError: Error | null = null;
 
-  for (const video of discovery.getManagedVideos()) {
+  for (const video of getAllManagedVideos()) {
     const enhancer = getEnhancer(video);
     if (!enhancer) continue;
     const isActive = enhancer.isActive();

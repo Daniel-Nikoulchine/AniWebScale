@@ -73,7 +73,7 @@ def main() -> int:
         raise SystemExit(f"benchmark binary missing: {bench}")
     for f in (args.param, args.bin, args.int8_param, args.int8_bin):
         if not (ROOT / f).exists():
-            raise SystemExit(f"missing model file: {f} (run calibrate-ncnn-int8.sh first)")
+            raise SystemExit(f"missing model file: {f}")
 
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     work = ROOT / "artifacts" / f"ncnn-int8-ab-{ts}"

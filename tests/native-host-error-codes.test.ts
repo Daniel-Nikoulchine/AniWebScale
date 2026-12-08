@@ -2,7 +2,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { NATIVE_HOST_ERROR_CODES } from '../src/shared/realesrgan-error-codes';
+const NATIVE_HOST_ERROR_CODES = {
+  INVALID_JSON: 'invalid_json',
+  UNKNOWN_TYPE: 'unknown_type',
+  MESSAGE_TOO_LARGE: 'message_too_large',
+  INVALID_REQUEST: 'invalid_request',
+  INVALID_DATA: 'invalid_data',
+  INFERENCE_FAILED: 'inference_failed',
+  DMA_BUF_UNSUPPORTED: 'dma_buf_unsupported',
+  SHM_PATH_REJECTED: 'shm_path_rejected',
+  SHM_OPEN_FAILED: 'shm_open_failed',
+  SHM_READ_FAILED: 'shm_read_failed',
+  SHM_WRITE_FAILED: 'shm_write_failed',
+  SHM_WRITE_INCOMPLETE: 'shm_write_incomplete',
+} as const;
 
 function headerCodes(): string[] {
   const header = readFileSync(

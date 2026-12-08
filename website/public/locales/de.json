@@ -98,9 +98,6 @@
   "diagnosticsCopyFailed": {
     "message": "Diagnose konnte nicht kopiert werden."
   },
-  "disablingExtension": {
-    "message": "Erweiterung wird deaktiviert..."
-  },
   "dlGithub": {
     "message": "Entwicklung auf GitHub verfolgen →"
   },
@@ -122,9 +119,6 @@
   "enableVerboseLogging": {
     "message": "Ausführliche Protokollierung aktivieren"
   },
-  "enablingExtension": {
-    "message": "Erweiterung wird aktiviert..."
-  },
   "enhancement": {
     "message": "Verbesserung"
   },
@@ -142,12 +136,6 @@
   },
   "extensionName": {
     "message": "AniWebScale"
-  },
-  "extensionStatusChangeFailed": {
-    "message": "Erweiterungsstatus konnte nicht geändert werden."
-  },
-  "extensionStatusSavedNotApplied": {
-    "message": "Erweiterungsstatus gespeichert, konnte aber nicht angewendet werden."
   },
   "faq1A": {
     "message": "Nein. Die Verbesserung läuft lokal auf deiner GPU oder, wenn explizit aktiviert, über den lokalen nativen Windows-Renderer."
@@ -554,9 +542,6 @@
   "privacyTitle": {
     "message": "Datenschutz,<br><em>verständlich erklärt.</em>"
   },
-  "processVideos": {
-    "message": "Videos in diesem Browser verarbeiten"
-  },
   "profileBestAt2x": {
     "message": "Am besten ab 2x"
   },
@@ -742,9 +727,6 @@
   },
   "statusUnavailable": {
     "message": "Nicht verfügbar"
-  },
-  "statusWindowsOnly": {
-    "message": "Nur Windows"
   },
   "storeAvailableFor": {
     "message": "VERFÜGBAR FÜR"
@@ -949,9 +931,6 @@
   },
   "grantFine": {
     "message": "Die Freigabe gilt nur für diese Player-Domain. Du kannst sie jederzeit im Erweiterungs-Popup widerrufen."
-  },
-  "nativeConsentPrompt": {
-    "message": "AniWebScale erlauben, diesen Browser-Tab mit dem lokalen Windows-Renderer für {origin} aufzuzeichnen?\n\nDRM-Wiedergabe erfordert, dass die Hardwarebeschleunigung des Browsers deaktiviert und der Browser neu gestartet wird. Andernfalls kann geschütztes Video schwarz erscheinen. Der Renderer empfängt nur zusammengesetzte Pixel und umgeht DRM nicht."
   },
   "quickProfile": {
     "message": "Profil"

@@ -17,7 +17,7 @@ export function allowsNativeFallback(requested: RenderBackend): boolean {
   return requested === 'auto' || requested === 'native';
 }
 
-export interface ProtectedPlaybackSignals {
+interface ProtectedPlaybackSignals {
   encryptedDetected: boolean;
   hasMediaKeys: boolean;
   pageProtectedPlaybackDetected: boolean;

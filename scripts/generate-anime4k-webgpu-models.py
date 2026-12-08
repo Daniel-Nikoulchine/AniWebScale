@@ -455,6 +455,7 @@ def main() -> int:
             return 1
         print("generated Anime4K WebGPU models are current")
         return 0
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(content, encoding="utf-8", newline="\n")
     print(f"generated {len(MODEL_SPECS)} Anime4K WebGPU model graphs")
     return 0

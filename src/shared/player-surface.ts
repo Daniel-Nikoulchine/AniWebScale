@@ -1,6 +1,6 @@
 import { ANIME4K_FULLSCREEN_ROOT_ATTR } from '../constants';
 
-export interface RectSize {
+interface RectSize {
   width: number;
   height: number;
 }

@@ -9,9 +9,9 @@ export function isRealEsrganCapHeight(value: unknown): value is RealEsrganCapHei
 
 export const AUTO_CAP_DOWN_COOLDOWN_MS = 5000;
 export const AUTO_CAP_UP_WINDOW_MS = 15000;
-export const AUTO_CAP_HEADROOM_RATIO = 0.6;
+const AUTO_CAP_HEADROOM_RATIO = 0.6;
 
-export interface AutoCapSample {
+interface AutoCapSample {
   warning: boolean;
   inferMs: number | null;
   frameBudgetMs: number | null;
@@ -31,10 +31,6 @@ export class RealEsrganAutoCap {
   get effectiveCap(): RealEsrganCapHeight {
     if (this.override === null) return this.userCap;
     return this.override > this.userCap ? this.userCap : this.override;
-  }
-
-  get hasOverride(): boolean {
-    return this.effectiveCap !== this.userCap;
   }
 
   reset(userCap: RealEsrganCapHeight, now = 0): void {

@@ -30,13 +30,11 @@ import { calculateVideoCaptureRegion } from '../shared/popup-geometry';
 import {
   NATIVE_SESSION_VERSION,
   matchesExpectedNativeSession,
-  requiresLegacyPopupRestore,
   selectRecoveredSessionTab,
 } from './session-recovery';
 import {
   isNativePlaybackStateAuthorized,
   isNativeSessionControlAuthorized,
-  isNativeSessionSenderAuthorized,
   type NativeSessionControlMessage,
 } from '../shared/runtime-messages';
 import {
@@ -55,7 +53,6 @@ import { NativeSessionStore } from './session-store';
 import { NativeBridge } from './native-bridge';
 import type {
   NativeSessionRecord,
-  NativeStatusSnapshot,
   PopupMeasurement,
   PreparedVideo,
 } from '../background-types';
@@ -72,16 +69,16 @@ function asObjectReply<T>(value: unknown): T | null {
   return value !== null && typeof value === 'object' ? (value as T) : null;
 }
 
-export interface NativeFallbackStartResult {
+interface NativeFallbackStartResult {
   ok: boolean;
   status: 'started' | 'unavailable' | 'denied';
   message?: string;
   sessionId?: string;
 }
 
-export type NativeEventHandler = (event: NativeEvent, client: NativeMessagingClient) => Promise<void>;
+type NativeEventHandler = (event: NativeEvent, client: NativeMessagingClient) => Promise<void>;
 
-export interface SessionDependencies {
+interface SessionDependencies {
   sendToFrame<T = unknown>(tabId: number, frameId: number, message: unknown): Promise<T>;
   requestOriginConsent(tabId: number, origin: string): Promise<boolean>;
   isExtensionEnabled(): Promise<boolean>;
@@ -95,7 +92,6 @@ export class NativeSession {
   private readonly onNativeEvent: NativeEventHandler = (event, client) => this.routeNativeEvent(event, client).catch(error => {
     console.warn('[NativeSession] host event handling failed:', error);
   });
-  private latestStatus: NativeStatusSnapshot = { active: false };
   private fullscreenExitSessionId: string | null = null;
   private readonly playbackRequestIds = new Set<string>();
   private deps: SessionDependencies;
@@ -104,14 +100,6 @@ export class NativeSession {
     this.store = new NativeSessionStore();
     this.bridge = deps.bridge ?? new NativeBridge();
     this.deps = deps;
-  }
-
-  get status(): NativeStatusSnapshot {
-    return this.latestStatus;
-  }
-
-  get activeSession(): NativeSessionRecord | null {
-    return this.store.activeSession;
   }
 
   hasActiveSession(): boolean {
@@ -124,14 +112,6 @@ export class NativeSession {
   ): boolean {
     const session = this.store.activeSession;
     return session !== null && isNativeSessionControlAuthorized(session, message, {
-      tabId: sender.tab?.id,
-      frameId: sender.frameId,
-    });
-  }
-
-  isSenderAuthorized(sender: chrome.runtime.MessageSender): boolean {
-    const session = this.store.activeSession;
-    return session !== null && isNativeSessionSenderAuthorized(session, {
       tabId: sender.tab?.id,
       frameId: sender.frameId,
     });
@@ -214,7 +194,7 @@ export class NativeSession {
   ): Promise<NativeFallbackStartResult> {
     const resolved = await this.resolveTrustedSender(request, sender);
     if (!resolved.ok) return resolved.result;
-    const { tabId, frameId, consentOrigin } = resolved;
+    const { tabId, frameId } = resolved;
 
     if (this.store.activeSession
         && this.store.activeSession.tabId === tabId
@@ -240,9 +220,6 @@ export class NativeSession {
       tabId,
       frameId,
       videoId: request.videoId,
-      consentOrigin,
-      sourceUrl: sender.url ?? tab.url ?? consentOrigin,
-      topLevelUrl: tab.url ?? consentOrigin,
       windowId: tab.windowId,
       configuration: request.configuration,
     });
@@ -254,12 +231,6 @@ export class NativeSession {
 
       const captureRegion = await this.measureDirectFullscreenCapture(request, session);
 
-      session.intrinsicWidth = prepared.intrinsicWidth;
-      session.intrinsicHeight = prepared.intrinsicHeight;
-      session.captureWidth = captureRegion?.width ?? prepared.intrinsicWidth;
-      session.captureHeight = captureRegion?.height ?? prepared.intrinsicHeight;
-      session.targetWidth = prepared.targetWidth;
-      session.targetHeight = prepared.targetHeight;
       await this.store.persistSession(session);
 
       const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
@@ -274,17 +245,6 @@ export class NativeSession {
       }
 
       session.phase = 'active';
-      const scalingSummary = session.captureWidth && session.captureHeight
-        && session.targetWidth && session.targetHeight
-        ? `${session.captureWidth}×${session.captureHeight} → ${session.targetWidth}×${session.targetHeight}`
-        : undefined;
-      this.latestStatus = {
-        active: true,
-        sessionId: session.sessionId,
-        state: started.state,
-        message: [started.message, scalingSummary].filter(Boolean).join(' · '),
-        configuration: session.configuration,
-      };
       await this.store.persistSession(session);
       await this.sendSessionEvent(session, started);
       return { ok: true, status: 'started', sessionId: session.sessionId };
@@ -307,7 +267,7 @@ export class NativeSession {
     request: NativeFallbackRequest,
     sender: chrome.runtime.MessageSender,
   ): Promise<
-    | { ok: true; tabId: number; frameId: number; consentOrigin: string }
+    | { ok: true; tabId: number; frameId: number }
     | { ok: false; result: NativeFallbackStartResult }
   > {
     const tabId = sender.tab?.id;
@@ -330,7 +290,7 @@ export class NativeSession {
       return { ok: false, result: { ok: false, status: 'denied', message: 'Native capture was not allowed for this website.' } };
     }
 
-    return { ok: true, tabId, frameId, consentOrigin };
+    return { ok: true, tabId, frameId };
   }
 
   private async measureDirectFullscreenCapture(
@@ -356,28 +316,19 @@ export class NativeSession {
     tabId: number;
     frameId: number;
     videoId: string;
-    consentOrigin: string;
-    sourceUrl: string;
-    topLevelUrl: string;
     windowId: number;
     configuration: NativeConfiguration;
   }): NativeSessionRecord {
     return {
       version: NATIVE_SESSION_VERSION,
-      captureKind: 'direct-fullscreen',
       phase: 'preparing',
       sessionId: crypto.randomUUID(),
       nonce: generateNonce(),
       tabId: args.tabId,
       frameId: args.frameId,
       videoId: args.videoId,
-      origin: args.consentOrigin,
-      sourceUrl: args.sourceUrl,
-      topLevelUrl: args.topLevelUrl,
       sourceWindowId: args.windowId,
       configuration: args.configuration,
-      output: 'auto',
-      createdAt: Date.now(),
     };
   }
 
@@ -420,7 +371,6 @@ export class NativeSession {
       ...nativeConfigurationBody(configuration),
     });
     session.configuration = configuration;
-    this.latestStatus = { ...this.latestStatus, configuration };
     await this.store.persistSession(session);
     await this.sendSessionEvent(session, status);
   }
@@ -447,26 +397,11 @@ export class NativeSession {
     }
 
     if (event.type === 'metrics' && session && event.sessionId === session.sessionId) {
-      this.latestStatus = {
-        ...this.latestStatus,
-        active: true,
-        metrics: {
-          fps: event.fps,
-          frameTimeMs: event.frameTimeMs,
-          droppedFrames: event.droppedFrames,
-        },
-      };
       await this.sendSessionEvent(session, event);
       return;
     }
 
     if (event.type === 'status' && session && event.sessionId === session.sessionId) {
-      this.latestStatus = {
-        ...this.latestStatus,
-        active: event.state !== 'stopped' && event.state !== 'failed',
-        state: event.state,
-        message: event.message,
-      };
       const requestId = event.requestId;
       if (!(typeof requestId === 'string' && this.playbackRequestIds.delete(requestId))) {
         await this.sendSessionEvent(session, event);
@@ -479,7 +414,6 @@ export class NativeSession {
 
     if (event.type === 'error') {
       if (session && (!event.sessionId || event.sessionId === session.sessionId)) {
-        this.latestStatus = { ...this.latestStatus, state: 'failed', message: event.message };
         await this.sendSessionEvent(session, event);
         this.runStopTask(this.runSerialized(() => this.stopNativeSession(event.message, false, true, session.sessionId)), 'stopping the session on host error');
       }
@@ -537,80 +471,24 @@ export class NativeSession {
       return prepared;
     }
     const title = asObjectReply<TitleNonceReply>(await this.deps.sendToFrame(session.tabId, 0,
-      nativeSetTitleNonceMessage({ sessionId: session.sessionId, nonce: session.nonce, captureKind: 'direct-fullscreen' })));
+      nativeSetTitleNonceMessage({ sessionId: session.sessionId, nonce: session.nonce })));
     if (!title?.ok) throw new Error('The fullscreen browser window could not be marked for capture.');
     session.originalTitle = title.originalTitle;
     return prepared;
   }
 
   private async restoreContent(session: NativeSessionRecord): Promise<void> {
-    if (session.captureKind === 'direct-fullscreen') {
-      const restoreSession = nativeRestoreSessionMessage({
-        sessionId: session.sessionId,
-        nonce: session.nonce,
-        originalTitle: session.originalTitle,
-      });
-      await this.deps.sendToFrame(session.tabId, session.frameId, restoreSession).catch(() => undefined);
-      await this.deps.sendToFrame(session.tabId, 0, nativeRestoreTitleMessage({
-        sessionId: session.sessionId,
-        nonce: session.nonce,
-        originalTitle: session.originalTitle,
-      })).catch(() => undefined);
-      return;
-    }
-    const message = nativeRestoreSessionMessage({
+    const restoreSession = nativeRestoreSessionMessage({
       sessionId: session.sessionId,
       nonce: session.nonce,
       originalTitle: session.originalTitle,
     });
-    await this.deps.sendToFrame(session.tabId, session.frameId, message).catch(() => undefined);
-    if (session.frameId !== 0) {
-      await this.deps.sendToFrame(session.tabId, 0, message).catch(() => undefined);
-    }
-  }
-
-  private async restoreTab(session: NativeSessionRecord): Promise<void> {
-    if (session.captureKind !== 'legacy-popup' || session.originalWindowId === undefined
-        || session.originalIndex === undefined) return;
-    let tab: chrome.tabs.Tab;
-    try {
-      tab = await chrome.tabs.get(session.tabId);
-    } catch {
-      return;
-    }
-
-    try {
-      await chrome.windows.get(session.originalWindowId);
-      const destinationTabs = await chrome.tabs.query({ windowId: session.originalWindowId });
-      await chrome.tabs.move(session.tabId, {
-        windowId: session.originalWindowId,
-        index: Math.min(session.originalIndex, destinationTabs.length),
-      });
-      await chrome.tabs.update(session.tabId, { active: true });
-      const state = session.originalWindowState;
-      if (!state || state === 'normal') {
-        await chrome.windows.update(session.originalWindowId, {
-          ...session.originalWindowBounds,
-          state: 'normal',
-          focused: true,
-        });
-      } else {
-        await chrome.windows.update(session.originalWindowId, { state, focused: state !== 'minimized' });
-      }
-    } catch {
-      if (tab.windowId !== session.originalWindowId) {
-        const state = session.originalWindowState;
-        const restored = await chrome.windows.create({
-          tabId: session.tabId,
-          type: 'normal',
-          focused: state !== 'minimized',
-          ...(!state || state === 'normal' ? session.originalWindowBounds : {}),
-        });
-        if (restored?.id !== undefined && state && state !== 'normal') {
-          await chrome.windows.update(restored.id, { state });
-        }
-      }
-    }
+    await this.deps.sendToFrame(session.tabId, session.frameId, restoreSession).catch(() => undefined);
+    await this.deps.sendToFrame(session.tabId, 0, nativeRestoreTitleMessage({
+      sessionId: session.sessionId,
+      nonce: session.nonce,
+      originalTitle: session.originalTitle,
+    })).catch(() => undefined);
   }
 
   private async findRecoveredSessionTab(session: NativeSessionRecord): Promise<chrome.tabs.Tab | null> {
@@ -657,19 +535,9 @@ export class NativeSession {
       await this.stopNativeSession('Could not recover the saved native capture window.', true, false);
       return;
     }
-    if (persisted.captureKind === 'legacy-popup' && recoveredTab.id !== persisted.tabId) {
-      persisted.tabId = recoveredTab.id;
-      persisted.frameId = 0;
-      persisted.popupWindowId = recoveredTab.windowId;
-      const windows = await chrome.windows.getAll();
-      const normalWindow = windows.find(window => window.type === 'normal' && window.id !== recoveredTab.windowId);
-      if (normalWindow?.id !== undefined) persisted.originalWindowId = normalWindow.id;
-      await this.store.persistSession(persisted);
-    } else if (persisted.captureKind === 'direct-fullscreen') {
-      persisted.tabId = recoveredTab.id;
-      persisted.sourceWindowId = recoveredTab.windowId;
-      await this.store.persistSession(persisted);
-    }
+    persisted.tabId = recoveredTab.id;
+    persisted.sourceWindowId = recoveredTab.windowId;
+    await this.store.persistSession(persisted);
 
     if (persisted.phase !== 'active') {
       try {
@@ -687,13 +555,6 @@ export class NativeSession {
         sessionId: persisted.sessionId,
       }, 5_000);
       if (status.type === 'status' && (status.state === 'starting' || status.state === 'capturing')) {
-        this.latestStatus = {
-          active: true,
-          sessionId: persisted.sessionId,
-          state: status.state,
-          message: status.message,
-          configuration: persisted.configuration,
-        };
         return;
       }
     } catch (error) {
@@ -703,7 +564,7 @@ export class NativeSession {
   }
 
   async stopNativeSession(
-    reason: string,
+    _reason: string,
     notifyHost: boolean,
     restoreBrowser = true,
     expectedSessionId?: string,
@@ -711,7 +572,6 @@ export class NativeSession {
     const session = this.store.activeSession ?? await this.store.loadPersistedSession();
     if (!matchesExpectedNativeSession(session, expectedSessionId)) return;
     if (!session) {
-      this.latestStatus = { active: false };
       this.bridge.disconnect();
       return;
     }
@@ -731,7 +591,6 @@ export class NativeSession {
 
     if (restoreBrowser) {
       await this.restoreContent(session);
-      if (requiresLegacyPopupRestore(session)) await this.restoreTab(session);
     }
     this.bridge.disconnect();
     this.playbackRequestIds.clear();
@@ -742,7 +601,6 @@ export class NativeSession {
         && currentEnhancement.videoId === session.videoId) {
       await this.store.persistActiveEnhancement(null);
     }
-    this.latestStatus = { active: false, state: 'stopped', message: reason };
   }
 
   async sendPlaybackState(
@@ -854,9 +712,7 @@ export class NativeSession {
   async handleWindowRemoved(windowId: number): Promise<void> {
     await this.runSerialized(async () => {
       const session = this.store.activeSession;
-      const captureWindowId = session?.captureKind === 'direct-fullscreen'
-        ? session.sourceWindowId
-        : session?.popupWindowId;
+      const captureWindowId = session?.sourceWindowId;
       if (session && captureWindowId === windowId && session.phase !== 'stopping') {
         await this.stopNativeSession('The capture browser window was closed.', true, true, session.sessionId);
       }

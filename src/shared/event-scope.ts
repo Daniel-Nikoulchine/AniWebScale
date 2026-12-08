@@ -35,10 +35,6 @@ export class EventScope {
     this.disposers.push(() => target.removeEventListener(type, listener, options));
   }
 
-  add(disposer: () => void): void {
-    this.disposers.push(disposer);
-  }
-
   dispose(): void {
     const disposers = this.disposers.splice(0);
     let firstError: unknown;

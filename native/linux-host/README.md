@@ -51,10 +51,8 @@ framed JSON protocol on stdin/stdout plus the HTTP transport. Set
   inference scale per frame (fractional CPU box downsample) to fit a net-time
   budget and lets the fp32 postproc bilinear-upscale to the presentation
   target, so the frame stays inside the 15 fps wall-probe budget. The quality
-  cost is a lower effective inference resolution; see the evidence script
-  below.
-- **INT8** is a separate quantized model (`--int8 --int8-param …`), generated
-  by `native/spike/calibrate-ncnn-int8.sh`.
+  cost is a lower effective inference resolution.
+- **INT8** is a separate quantized model (`--int8 --int8-param …`).
 
 The hand-written SRVGG backend (`ANIWEBSCALE_SRVGG_ENGINE=1`) is fp16-only and
 is disabled in fp32-storage mode.
@@ -91,13 +89,8 @@ python3 tests/host-target-downscale.py                       # fp16: identity + 
 ANIWEBSCALE_NO_FP16=1 ANIWEBSCALE_FP32_BUDGET_MS=0 \
   python3 tests/host-target-downscale.py                     # fp32 shaders, bit-exact
 python3 tests/host-http-transport.py                         # HTTP vs stdin byte-identical
-python3 bench/host-latency-bench.py --cases 853x480,960x540  # round-trip latency
 ANIWEBSCALE_NO_FP16=1 python3 bench/wall-probe-e2e-sizes.py  # 15 fps budget, all capped geometries
 ```
-
-`bench/native-fp32-governor-evidence.py` measures all three modes (fp16,
-full-fp32, fp32-governor) plus PSNR/SSIM of the governed output against the
-full-fp32 reference and writes `artifacts/ncnn-fp32-governor-evidence.json`.
 
 For the isolated GPU benchmark (no browser, no HTTP) use
 `native/linux-host/run-benchmark.sh` or `npm run bench:ncnn`; the result is

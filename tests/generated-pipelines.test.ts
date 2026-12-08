@@ -122,21 +122,21 @@ describe('generated network topologies', () => {
     return { ...fake, counts, pipeline, fake };
   }
 
-  it('assembles the soft UL network as eight fused conv groups plus a soft overlay', () => {
+  it('assembles the soft UL network as eight fused conv groups plus a folded soft output', () => {
     const { counts, fake, pipeline } = build('CNNSoftUL', kernelSet(8, 3, 1));
 
-    expect(counts).toEqual({ dispatches: 9, renders: 1 });
-    expect(fake.shaderCodes).toHaveLength(11);
+    expect(counts).toEqual({ dispatches: 9, renders: 0 });
+    expect(fake.shaderCodes).toHaveLength(9);
     expect(fake.labels).toContain('soft_ul_conv_0_0');
     expect(fake.labels).toContain('soft_ul_conv_7_2');
     expect(pipeline.getOutputTexture()).toEqual(expect.objectContaining({ width: 64, height: 36 }));
   });
 
-  it('assembles the denoise M network as single convs plus a depth overlay', () => {
+  it('assembles the denoise M network as single convs plus a folded depth tail', () => {
     const { counts, fake } = build('DenoiseCNNx2M', kernelSet(7, 1, 1));
 
-    expect(counts).toEqual({ dispatches: 9, renders: 0 });
-    expect(fake.shaderCodes).toHaveLength(9);
+    expect(counts).toEqual({ dispatches: 8, renders: 0 });
+    expect(fake.shaderCodes).toHaveLength(8);
     expect(fake.labels).toContain('denoise_m_conv_0: conv2d_texture');
   });
 
@@ -153,7 +153,7 @@ describe('generated network topologies', () => {
     const denoise = build('DenoiseCNNx2M', kernelSet(7, 1, 1));
 
     expect(soft.fake.labels).not.toEqual(denoise.fake.labels);
-    expect(soft.counts.renders).toBe(1);
+    expect(soft.counts.renders).toBe(0);
     expect(denoise.counts.renders).toBe(0);
   });
 });

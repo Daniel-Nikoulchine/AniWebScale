@@ -4,15 +4,11 @@ export const REALESRGAN_CLASS_TO_MODEL_FILE: Record<string, string> = {
   ...assetRegistry.classToModelFile,
 };
 
-export const REALESRGAN_CLASS_TO_FP16_MODEL_FILE: Record<string, string> = {
-  ...assetRegistry.classToFp16ModelFile,
-};
-
-export const REALESRGAN_CLASS_TO_INT8_MODEL_FILE: Record<string, string> = {
+const REALESRGAN_CLASS_TO_INT8_MODEL_FILE: Record<string, string> = {
   ...assetRegistry.classToInt8ModelFile,
 };
 
-export interface RealEsrganStaticShape {
+interface RealEsrganStaticShape {
   width: number;
   height: number;
   file: string;
@@ -40,12 +36,6 @@ export const REALESRGAN_PIXELS_WASM_CHUNK = 'chunks/pixels.wasm';
 export function realEsrganInt8ModelFileForClass(className: string): string {
   const file = REALESRGAN_CLASS_TO_INT8_MODEL_FILE[className];
   if (!file) throw new Error(`Unknown RealESRGAN INT8 pipeline class: ${className}`);
-  return file;
-}
-
-export function realEsrganFp16ModelFileForClass(className: string): string {
-  const file = REALESRGAN_CLASS_TO_FP16_MODEL_FILE[className];
-  if (!file) throw new Error(`Unknown RealESRGAN FP16 pipeline class: ${className}`);
   return file;
 }
 

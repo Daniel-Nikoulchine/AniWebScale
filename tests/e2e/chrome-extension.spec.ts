@@ -103,7 +103,6 @@ test('popup, settings and onboarding have no serious accessibility violations', 
 
 async function setExtensionSettings(
   context: BrowserContext,
-  autoFullscreenEnabled = true,
   overrides: Record<string, unknown> = {},
 ): Promise<void> {
   let worker = context.serviceWorkers().find(item => item.url().startsWith(`chrome-extension://${EXTENSION_ID}/`));
@@ -114,12 +113,12 @@ async function setExtensionSettings(
     await extensionPage.close();
   }
   if (!worker) throw new Error(`The expected extension service worker ${EXTENSION_ID} is not running.`);
-  await worker.evaluate(async ({ enabled, settingsOverrides }) => {
+  await worker.evaluate(async ({ settingsOverrides }) => {
     await chrome.storage.local.set({
       extensionEnabled: true, mode: 'A', quality: 'M', output: 'auto', backend: 'webgpu', statsEnabled: true,
-      autoFullscreenEnabled: enabled, frameGenerationEnabled: false, ...settingsOverrides,
+      frameGenerationEnabled: false, ...settingsOverrides,
     });
-  }, { enabled: autoFullscreenEnabled, settingsOverrides: overrides });
+  }, { settingsOverrides: overrides });
 }
 
 test.beforeEach(async ({ extensionContext, extensionPage }) => {
@@ -182,7 +181,7 @@ test('validates native fallback from an inherited about:blank player by its effe
   extensionContext,
   extensionPage: page,
 }) => {
-  await setExtensionSettings(extensionContext, true, { backend: 'native' });
+  await setExtensionSettings(extensionContext, { backend: 'native' });
   await page.goto('/about-blank-frame-host.html');
   const frame = page.frames().find(item => item.url() === 'about:blank');
   expect(frame, 'inherited about:blank player frame').toBeTruthy();
@@ -206,7 +205,7 @@ test('validates native fallback from an inherited about:blank player by its effe
 });
 
 test('presents enhancement modes with readable names and relevant controls', async ({ extensionContext }) => {
-  await setExtensionSettings(extensionContext, true, {
+  await setExtensionSettings(extensionContext, {
     mode: 'A',
     quality: 'M',
     backend: 'auto',
@@ -335,7 +334,7 @@ test('global popup toggle immediately disables and re-enables video management',
   extensionContext,
   extensionPage: page,
 }) => {
-  await setExtensionSettings(extensionContext, true, { extensionEnabled: true });
+  await setExtensionSettings(extensionContext, { extensionEnabled: true });
   await page.goto('/media.html');
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(3);
 
@@ -455,7 +454,7 @@ for (const mode of ['A', 'B', 'C', 'AA', 'BB', 'CA'] as const) {
     const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
     requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
     requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
-    await setExtensionSettings(extensionContext, true, {
+    await setExtensionSettings(extensionContext, {
       mode,
       quality: 'M',
       frameGenerationEnabled: true,
@@ -607,20 +606,9 @@ test('releases WebGPU and overlay state across twenty real start-stop cycles', a
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(1);
 });
 
-test('does nothing in fullscreen when automatic enhancement is disabled', async ({ extensionContext, extensionPage: page }) => {
-  await setExtensionSettings(extensionContext, false);
-  await page.goto('/layers.html');
-  await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-auto-fullscreen', 'true');
-  await page.locator('#enter-fullscreen').click();
-  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe('player');
-  await page.waitForTimeout(500);
-  await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-applied', 'true');
-  await page.evaluate(() => document.exitFullscreen());
-});
-
 test('runs frame generation without enhancement effects when mode is Off', async ({ extensionContext, extensionPage: page }) => {
   test.setTimeout(90_000);
-  await setExtensionSettings(extensionContext, true, {
+  await setExtensionSettings(extensionContext, {
     mode: 'OFF',
     frameGenerationEnabled: true,
   });
@@ -634,7 +622,7 @@ test('runs frame generation without enhancement effects when mode is Off', async
   await expect(page.locator('#player > canvas')).toHaveCSS('visibility', 'visible');
   await expect(page.locator('#layer-video').evaluate((video: HTMLVideoElement) => video.style.opacity)).resolves.toBe('0');
 
-  await setExtensionSettings(extensionContext, true, {
+  await setExtensionSettings(extensionContext, {
     mode: 'OFF',
     frameGenerationEnabled: false,
   });

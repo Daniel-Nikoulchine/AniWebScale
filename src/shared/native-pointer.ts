@@ -1,7 +1,7 @@
 
 export const NATIVE_POINTER_EVENT_TYPES = ['move', 'down', 'up', 'wheel'] as const;
 
-export type NativePointerEventType = (typeof NATIVE_POINTER_EVENT_TYPES)[number];
+type NativePointerEventType = (typeof NATIVE_POINTER_EVENT_TYPES)[number];
 
 export function isNativePointerEventType(value: unknown): value is NativePointerEventType {
   return typeof value === 'string' && (NATIVE_POINTER_EVENT_TYPES as readonly string[]).includes(value);

@@ -1,5 +1,3 @@
-@import '../common-vars.css';
-
 * { box-sizing: border-box; }
 body {
   min-height: 100vh;
@@ -16,9 +14,7 @@ main { position: relative; width: min(590px, 100%); overflow: hidden; border: 1p
 
 .setup-panel { padding: 34px 38px 28px; }
 .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--ink); font: 800 16px var(--font-family); }
-.mini-mark { position: relative; width: 23px; height: 23px; border: 1px solid var(--pink); border-radius: 50%; background: var(--pink-soft); }
-
-.mini-mark { width: 38px; height: 38px; border: 0; border-radius: 0; background: transparent; object-fit: contain; }
+.mini-mark { position: relative; width: 38px; height: 38px; border: 0; border-radius: 0; background: transparent; object-fit: contain; }
 h1 { margin: 0 0 18px; color: var(--ink); font: 800 34px/1.15 var(--font-family); letter-spacing: -.025em; }
 h1 em { color: var(--primary); font-style: normal; }
 section { padding: 17px; border: 1px solid var(--outline-variant); border-radius: 18px 21px 17px 23px; background: var(--surface-container-low); }

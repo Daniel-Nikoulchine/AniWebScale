@@ -62,11 +62,4 @@ describe('StillframeTracker', () => {
     expect(tracker.observe(12, 'g') >= STILLFRAME_HOLD_AFTER).toBe(true);
   });
 
-  it('reset() clears the run', () => {
-    const tracker = new StillframeTracker();
-    tracker.observe(11, 'g');
-    tracker.observe(11, 'g');
-    tracker.reset();
-    expect(tracker.observe(11, 'g')).toBe(1);
-  });
 });

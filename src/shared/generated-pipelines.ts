@@ -1,7 +1,13 @@
 import { Conv2d, Overlay } from 'anime4k-webgpu/core';
 import { CNN_SOFT_UL_OUTPUT } from './generated-soft-output';
 import { FusedConv2d, FusedDepthOverlay, FusedFinalDepthConv2d } from '../core/fused-conv';
-import { fuseConvShaders, stripOutOfBoundsGuard } from './wgsl-rewrite';
+import {
+  expandSingleDepthConvShader,
+  foldShaderIntoOrigin,
+  fuseConvShaders,
+  optimizeConvShader,
+  stripOutOfBoundsGuard,
+} from './wgsl-rewrite';
 import type {
   Anime4KPipeline,
   GeneratedKernelSet,
@@ -69,6 +75,10 @@ function finalKeys(topology: NetworkTopology): string[] {
 abstract class GeneratedPipeline implements Anime4KPipeline {
   protected pipelines: Anime4KPipeline[] = [];
 
+  public async prepare(): Promise<void> {
+    await Promise.all(this.pipelines.map(pipeline => pipeline.prepare?.()));
+  }
+
   public pass(encoder: GPUCommandEncoder): void {
     this.pipelines.forEach(pipeline => pipeline.pass(encoder));
   }
@@ -128,7 +138,13 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
       ? [inputTexture, ...layers.slice(topology.concatFromLayer).flat()]
       : layers.slice(topology.concatFromLayer).flat();
     if (topology.overlay === 'soft') {
-      const outputs = this.convGroup(device, features, [CNN_SOFT_UL_OUTPUT], `${topology.prefix}_output`);
+      const optimized = optimizeConvShader(CNN_SOFT_UL_OUTPUT) ?? CNN_SOFT_UL_OUTPUT;
+      const folded = foldShaderIntoOrigin(optimized, 'MAIN_tex');
+      if (folded) {
+        this.conv(device, features, folded, `${topology.prefix}_output`);
+        return;
+      }
+      const outputs = this.convGroup(device, features, [optimized], `${topology.prefix}_output`);
       this.pipelines.push(new Overlay({
         device,
         inputTextures: [inputTexture, outputs[0]],
@@ -139,19 +155,20 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     }
 
     const finalShaders = finalKeys(topology).map(key => kernels[key]);
-    if (finalShaders.length === 3) {
-      const expanded = fuseConvShaders(finalShaders, { expandDepth: true });
-      if (expanded) {
-        this.pipelines.push(new FusedFinalDepthConv2d({
-          device,
-          inputTextures: features,
-          shaders: finalShaders,
-          originTexture: inputTexture,
-          shaderWGSL: expanded,
-          name: `${topology.prefix}_output`,
-        }));
-        return;
-      }
+    const expanded = finalShaders.length === 3
+      ? fuseConvShaders(finalShaders, { expandDepth: true })
+      : finalShaders.length === 1
+        ? expandSingleDepthConvShader(finalShaders[0])
+        : null;
+    if (expanded) {
+      this.pipelines.push(new FusedFinalDepthConv2d({
+        device,
+        inputTextures: features,
+        originTexture: inputTexture,
+        shaderWGSL: expanded,
+        name: `${topology.prefix}_output`,
+      }));
+      return;
     }
     const outputs = this.convGroup(device, features, finalShaders, `${topology.prefix}_output`);
     this.pipelines.push(new FusedDepthOverlay({

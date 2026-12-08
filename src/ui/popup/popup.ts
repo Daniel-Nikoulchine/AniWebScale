@@ -11,14 +11,13 @@ import {
 } from '../../site-access';
 import { renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
-import { themeManager } from '../theme-manager';
+import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
 import { collectRenderSettings, createSettingsController, syncRenderSettings } from '../settings-controller';
 
 async function initPopup(): Promise<void> {
   await initI18n();
   localizeDocument();
-  themeManager.getTheme();
 
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
@@ -142,11 +141,6 @@ async function initPopup(): Promise<void> {
     });
   };
 
-  mode.addEventListener('change', updateModeUi);
-  quality.addEventListener('change', updateModeUi);
-  frameGeneration.addEventListener('change', updateModeUi);
-  backend.addEventListener('change', updateModeUi);
-
   let refreshRevision = 0;
   async function refreshPopupSettings(): Promise<void> {
     const revision = ++refreshRevision;
@@ -184,6 +178,7 @@ async function initPopup(): Promise<void> {
       extensionEnabled: extensionEnabled.checked,
     }),
     showStatus,
+    onChange: updateModeUi,
     appliedFor: () => {
       const text = pendingToggleStatus;
       pendingToggleStatus = undefined;

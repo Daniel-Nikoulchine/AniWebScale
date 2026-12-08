@@ -5,7 +5,6 @@ import {
   ENHANCEMENT_MODES,
   QUALITY_TIERS,
   calculateAutoTargetSize,
-  legacyTierToQuality,
   isProcessingEnabled,
   modeUsesQuality,
 } from '../src/shared/presets';
@@ -20,14 +19,6 @@ import {
 } from '../src/utils/effect-chain-templates';
 
 describe('official Anime4K presets', () => {
-  it('migrates legacy performance tiers deterministically', () => {
-    expect(legacyTierToQuality('performance')).toBe('M');
-    expect(legacyTierToQuality('balanced')).toBe('VL');
-    expect(legacyTierToQuality('quality')).toBe('UL');
-    expect(legacyTierToQuality('ultra')).toBe('UL');
-    expect(legacyTierToQuality(undefined)).toBe('VL');
-  });
-
   it('uses the official six processing graphs', () => {
     expect(OFFICIAL_PRESET_GRAPHS).toEqual({
       A: ['ClampHighlights', 'Restore', 'Upscale'],

@@ -69,7 +69,7 @@ export function injectE2EOverloadStats(enhancer: VideoEnhancer): number | null {
   return target.effectiveAutoCap;
 }
 
-export function e2eLastRealesrganStats(enhancer: VideoEnhancer): RenderStats['realesrgan'] | undefined {
+function e2eLastRealesrganStats(enhancer: VideoEnhancer): RenderStats['realesrgan'] | undefined {
   if (typeof __ANIME4K_E2E__ === 'undefined' || !__ANIME4K_E2E__) return undefined;
   return (enhancer as unknown as { lastStats: RenderStats | null }).lastStats?.realesrgan;
 }
@@ -106,14 +106,14 @@ export function installLocalE2ETestBridge(): void {
         }
         await chrome.storage.local.set({
           mode: 'A', quality: 'M', output: 'auto', backend: 'webgpu', statsEnabled: true,
-          autoFullscreenEnabled: true, frameGenerationEnabled: false,
+          frameGenerationEnabled: false,
         });
         return;
       }
       if (data.action === E2E_BRIDGE_ACTIONS.CONFIGURE_REALESRGAN) {
         const storagePatch = {
           extensionEnabled: true, mode: 'REALESRGAN', quality: 'M', output: 'auto',
-          backend: 'webgpu', statsEnabled: true, autoFullscreenEnabled: true,
+          backend: 'webgpu', statsEnabled: true,
           frameGenerationEnabled: false,
         };
         for (const knob of E2E_KNOBS) {

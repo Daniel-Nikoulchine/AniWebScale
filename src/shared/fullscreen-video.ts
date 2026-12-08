@@ -51,19 +51,19 @@ type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
 };
 
-export interface ViewportMetrics {
+interface ViewportMetrics {
   width: number;
   height: number;
 }
 
-export interface ScreenMetrics {
+interface ScreenMetrics {
   width: number;
   height: number;
   availWidth: number;
   availHeight: number;
 }
 
-export interface ElementRect {
+interface ElementRect {
   left: number;
   top: number;
   right: number;

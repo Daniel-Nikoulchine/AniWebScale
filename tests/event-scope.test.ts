@@ -15,25 +15,28 @@ describe('EventScope', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it('runs custom disposers once', () => {
-    const disposer = vi.fn();
+  it('removes listeners once even when disposed twice', () => {
+    const target = new EventTarget();
+    const removeSpy = vi.spyOn(target, 'removeEventListener');
     const scope = new EventScope();
-    scope.add(disposer);
+    scope.on(target, 'change', vi.fn());
 
     scope.dispose();
     scope.dispose();
 
-    expect(disposer).toHaveBeenCalledOnce();
+    expect(removeSpy).toHaveBeenCalledOnce();
   });
 
-  it('disposes the remaining listeners when a disposer throws', () => {
+  it('disposes the remaining listeners when a remover throws', () => {
+    const failing = new EventTarget();
+    vi.spyOn(failing, 'removeEventListener').mockImplementation(() => { throw new Error('remove boom'); });
     const target = new EventTarget();
     const handler = vi.fn();
     const scope = new EventScope();
-    scope.add(() => { throw new Error('custom boom'); });
+    scope.on(failing, 'change', vi.fn());
     scope.on(target, 'change', handler);
 
-    expect(() => scope.dispose()).toThrow('custom boom');
+    expect(() => scope.dispose()).toThrow('remove boom');
     target.dispatchEvent(new Event('change'));
     expect(handler).not.toHaveBeenCalled();
   });

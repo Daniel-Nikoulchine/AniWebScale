@@ -9,7 +9,7 @@ describe('buildDiagnosticsText', () => {
       platform: 'Win32',
       userAgent: 'Mozilla/5.0 (test)',
       webgpu: 'available',
-      native: 'windows-only',
+      native: 'unavailable',
       theme: 'dark',
     });
     expect(text).toBe(
@@ -17,7 +17,7 @@ describe('buildDiagnosticsText', () => {
       + 'Platform: Win32\n'
       + 'User agent: Mozilla/5.0 (test)\n'
       + 'WebGPU: available\n'
-      + 'Native renderer: windows-only\n'
+      + 'Native renderer: unavailable\n'
       + 'Theme: dark',
     );
   });

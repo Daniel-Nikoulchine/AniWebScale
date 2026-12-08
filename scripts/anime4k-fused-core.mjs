@@ -1,6 +1,22 @@
+const ENCODE_COMPUTE = `
+function encodeCompute(encoder,pipeline,group,width,height){
+  const dispatch=coreState().shaderPolicy?.dispatchCompute;
+  if(dispatch){
+    dispatch(encoder,pipeline,group,width,height);
+    return;
+  }
+  const pass=encoder.beginComputePass();
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0,group);
+  pass.dispatchWorkgroups(Math.ceil(width/8),Math.ceil(height/8));
+  pass.end();
+}
+`;
+
 export const CONV2D_MODULE = String.raw`(r,e)=>{
 Object.defineProperty(e,"__esModule",{value:!0});
 function coreState(){const key=Symbol.for("aniwebscale.core.v1");let s=globalThis[key];if(!s){s={byDevice:new WeakMap(),producerByTexture:new WeakMap()};globalThis[key]=s;}return s;}
+${ENCODE_COMPUTE}
 function shaderPolicy(){const s=coreState();return s.shaderPolicy||null;}
 function sameTextures(a,b){return a.length===b.length&&a.every((t,i)=>t===b[i]);}
 class Conv2d{
@@ -17,7 +33,7 @@ class Conv2d{
     this._bindGroup=null;
     this._lastEncoder=null;
     this._fold=null;
-    this._foldApplied=false;
+    this._depthFold=null;
     this._group=null;
     this._groupChecked=false;
     const state=coreState();
@@ -41,7 +57,7 @@ class Conv2d{
     const members=[this];
     for(let i=start+1;i<queue.length;i++){
       const candidate=queue[i];
-      if(candidate._lastEncoder===encoder)break;
+      if(encoder&&candidate._lastEncoder===encoder)break;
       if(!sameTextures(candidate.inputTextures,this.inputTextures))break;
       const candidateBase=candidate._groupBase();
       if(!candidateBase||candidateBase.base!==base.base||candidateBase.index!==members.length)break;
@@ -54,26 +70,48 @@ class Conv2d{
     members.forEach(member=>{member._group=group;member._groupChecked=true;});
     return group;
   }
-  _buildPipeline(encoder){
+  _buildPipeline(encoder,prepare=false){
     if(this._pipeline)return;
     const policy=shaderPolicy();
     let shader=this.shaderWGSL;
     let sampledTextures=this.inputTextures;
     let storageTextures=[this.outputTexture];
+    let depthOriginTexture=null;
     const group=this._fusionGroup(encoder);
     if(group){
       shader=group.fusedShader;
       sampledTextures=group.inputs;
       storageTextures=group.members.map(member=>member.outputTexture);
-      if(this._fold&&this._fold.overlay)this._fold.overlay._folded=false;
-    }else if(this._fold){
-      const folded=policy?policy.foldShaderIntoOrigin(shader):null;
+    }
+
+    const depth=this._depthFold;
+    if(depth&&depth._fold&&!depth._pipeline&&sampledTextures.length<16){
+      let expanded=null;
+      if(group&&group.members.length===3&&sameTextures(depth.inputTextures,storageTextures)){
+        expanded=policy.fuseConvShaders(group.members.map(member=>member.shaderWGSL),{expandDepth:true});
+      }else if(!group&&depth.inputTextures.every(texture=>texture===this.outputTexture)){
+        expanded=policy?.expandSingleDepthConvShader(shader);
+      }
+      if(expanded){
+        shader=expanded;
+        storageTextures=[depth._fold.targetTexture];
+        depthOriginTexture=depth._fold.originTexture;
+        depth._foldedIntoConv=this;
+      }
+    }
+
+    if(!group&&!depthOriginTexture&&policy)shader=policy.optimizeConvShader(shader)||shader;
+    if(this._fold){
+      const existingIndex=sampledTextures.indexOf(this._fold.originTexture);
+      const origin=existingIndex>=0?shader.match(new RegExp("@group\\(0\\)\\s+@binding\\("+existingIndex+"\\)\\s+var\\s+(\\w+):\\s*texture_2d<f32>;"))?.[1]:undefined;
+      const folded=!group&&!depthOriginTexture&&policy&&(existingIndex<0||origin)
+        ?policy.foldShaderIntoOrigin(shader,origin)
+        :null;
       if(folded){
         shader=folded;
-        sampledTextures=[].concat(sampledTextures,[this._fold.originTexture]);
+        if(!origin)sampledTextures=[...sampledTextures,this._fold.originTexture];
         storageTextures=[this._fold.targetTexture];
-        this._foldApplied=true;
-      }else if(this._fold.overlay){
+      }else{
         this._fold.overlay._folded=false;
       }
     }
@@ -81,12 +119,30 @@ class Conv2d{
     const module=this.device.createShaderModule({label:this.name+": conv2dModule",code:shader});
     const entries=[];
     sampledTextures.forEach((texture,i)=>{entries.push({binding:i,visibility:GPUShaderStage.COMPUTE,texture:{}});});
-    storageTextures.forEach((texture,i)=>{entries.push({binding:sampledTextures.length+i,visibility:GPUShaderStage.COMPUTE,storageTexture:{access:"write-only",format:"rgba16float"}});});
-    const layout=this.device.createBindGroupLayout({label:this.name+": conv2d bind group layout",entries:entries});
+    let nextBinding=sampledTextures.length;
     const bindEntries=sampledTextures.map((texture,i)=>({binding:i,resource:texture.createView()}));
-    storageTextures.forEach((texture,i)=>{bindEntries.push({binding:sampledTextures.length+i,resource:texture.createView()});});
+    if(depthOriginTexture){
+      const sampler=this.device.createSampler({magFilter:"linear",minFilter:"linear"});
+      entries.push({binding:nextBinding,visibility:GPUShaderStage.COMPUTE,sampler:{}});
+      bindEntries.push({binding:nextBinding,resource:sampler});
+      nextBinding+=1;
+      entries.push({binding:nextBinding,visibility:GPUShaderStage.COMPUTE,texture:{}});
+      bindEntries.push({binding:nextBinding,resource:depthOriginTexture.createView()});
+      nextBinding+=1;
+    }
+    storageTextures.forEach((texture,i)=>{
+      entries.push({binding:nextBinding+i,visibility:GPUShaderStage.COMPUTE,storageTexture:{access:"write-only",format:"rgba16float"}});
+      bindEntries.push({binding:nextBinding+i,resource:texture.createView()});
+    });
+    const layout=this.device.createBindGroupLayout({label:this.name+": conv2d bind group layout",entries:entries});
     this._bindGroup=this.device.createBindGroup({label:this.name+": bind group",layout:layout,entries:bindEntries});
-    this._pipeline=this.device.createComputePipeline({label:this.name+": pipeline",layout:this.device.createPipelineLayout({bindGroupLayouts:[layout]}),compute:{module:module,entryPoint:"computeMain"}});
+    const descriptor={label:this.name+": pipeline",layout:this.device.createPipelineLayout({bindGroupLayouts:[layout]}),compute:{module:module,entryPoint:"computeMain"}};
+    if(prepare)return this.device.createComputePipelineAsync(descriptor).then(pipeline=>{this._pipeline=pipeline;});
+    this._pipeline=this.device.createComputePipeline(descriptor);
+  }
+  async prepare(){
+    if(this._group&&this._group.members[0]!==this)return;
+    return this._buildPipeline(undefined,true);
   }
   updateParam(){throw new Error("Method not implemented.");}
   pass(encoder){
@@ -96,13 +152,7 @@ class Conv2d{
     if(this._group)this._group.members.forEach(member=>{member._lastEncoder=encoder;});
     const queue=coreState().byDevice.get(this.device);
     if(queue){const index=queue.indexOf(this);if(index>0)queue.splice(0,index);}
-    const dispatchWidth=this._foldApplied?this._fold.targetTexture.width:this.outputTexture.width;
-    const dispatchHeight=this._foldApplied?this._fold.targetTexture.height:this.outputTexture.height;
-    const pass=encoder.beginComputePass();
-    pass.setPipeline(this._pipeline);
-    pass.setBindGroup(0,this._bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(dispatchWidth/8),Math.ceil(dispatchHeight/8));
-    pass.end();
+    encodeCompute(encoder,this._pipeline,this._bindGroup,this.outputTexture.width,this.outputTexture.height);
   }
   getOutputTexture(){return this.outputTexture;}
   destroy(){try{this.outputTexture.destroy();}catch(error){void 0;}}
@@ -155,6 +205,7 @@ const DEPTH_OVERLAY_WGSL_LINES = [
 
 export const DEPTH_TO_SPACE_MODULE = String.raw`(r,e)=>{Object.defineProperty(e,"__esModule",{value:!0});
 function coreState(){const key=Symbol.for("aniwebscale.core.v1");let s=globalThis[key];if(!s){s={byDevice:new WeakMap(),producerByTexture:new WeakMap()};globalThis[key]=s;}return s;}
+${ENCODE_COMPUTE}
 const DEPTH_WGSL = __DEPTH_WGSL__;
 const DEPTH_OVERLAY_WGSL = __DEPTH_OVERLAY_WGSL__;
 class DepthToSpace{
@@ -163,8 +214,13 @@ class DepthToSpace{
     if(!inputTextures||inputTextures.length!==3)throw new Error("expect 3 textures for depth2Space, got "+(inputTextures?inputTextures.length:0));
     this.device=device;this.inputTextures=[...inputTextures];this.name=name;
     this.outputTexture=device.createTexture({label:name+": depth_to_space_texture",size:[2*inputTextures[0].width,2*inputTextures[0].height,1],format:"rgba16float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING});
-    this._fold=null;this._lastEncoder=null;this._pipeline=null;this._bindGroup=null;
-    coreState().producerByTexture.set(this.outputTexture,{kind:"depth",instance:this});
+    this._fold=null;this._lastEncoder=null;this._pipeline=null;this._bindGroup=null;this._foldedIntoConv=null;
+    const state=coreState();
+    state.producerByTexture.set(this.outputTexture,{kind:"depth",instance:this});
+    const producers=this.inputTextures.map(tex=>state.producerByTexture.get(tex));
+    if(producers.every(p=>p&&p.kind==="conv"&&!p.instance._pipeline)){
+      producers[0].instance._depthFold=this;
+    }
   }
   _build(){
     if(this._pipeline)return;
@@ -200,14 +256,14 @@ class DepthToSpace{
   }
   updateParam(){throw new Error("Method not implemented.");}
   pass(encoder){
+    if(this._foldedIntoConv){
+      if(this._foldedIntoConv._lastEncoder!==encoder)this._foldedIntoConv.pass(encoder);
+      return;
+    }
     if(this._lastEncoder===encoder)return;
     this._lastEncoder=encoder;
     this._build();
-    const pass=encoder.beginComputePass();
-    pass.setPipeline(this._pipeline);
-    pass.setBindGroup(0,this._bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(this.outputTexture.width/8),Math.ceil(this.outputTexture.height/8));
-    pass.end();
+    encodeCompute(encoder,this._pipeline,this._bindGroup,this.outputTexture.width,this.outputTexture.height);
   }
   getOutputTexture(){return this.outputTexture;}
   destroy(){try{this.outputTexture.destroy();}catch(e){void 0;}}
@@ -270,13 +326,23 @@ class Overlay{
     this._device=device;this._inputTextures=[...inputTextures];this._name=name;this._fragmentWGSL=fragmentWGSL;
     this._folded=false;this._producer=null;this._pipeline=null;this._bindGroup=null;
     this.outputTexture=device.createTexture({label:name+": output texture",size:[outputTextureSize[0],outputTextureSize[1],1],format:"rgba16float",usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.STORAGE_BINDING});
-    if(options.fragmentWGSL===undefined){
+    if(options.fragmentWGSL===undefined&&inputTextures.length===2){
       const state=coreState();
       for(const texture of inputTextures){
         const entry=state.producerByTexture.get(texture);
-        if(entry&&entry.kind==="depth"&&!entry.instance._pipeline){
+        if(!entry||entry.instance._pipeline)continue;
+        if(entry.kind==="depth"){
           const origin=inputTextures.find(candidate=>candidate!==texture);
-          if(origin){
+          if(origin&&texture.width===outputTextureSize[0]&&texture.height===outputTextureSize[1]&&origin.width*2===texture.width&&origin.height*2===texture.height){
+            entry.instance._fold={originTexture:origin,targetTexture:this.outputTexture,overlay:this};
+            this._folded=true;
+            this._producer=entry.instance;
+          }
+          break;
+        }
+        if(entry.kind==="conv"&&entry.instance.outputTexture.width===outputTextureSize[0]&&entry.instance.outputTexture.height===outputTextureSize[1]){
+          const origin=inputTextures.find(candidate=>candidate!==texture);
+          if(origin&&origin.width===outputTextureSize[0]&&origin.height===outputTextureSize[1]&&(entry.instance.inputTextures.length<16||entry.instance.inputTextures.includes(origin))){
             entry.instance._fold={originTexture:origin,targetTexture:this.outputTexture,overlay:this};
             this._folded=true;
             this._producer=entry.instance;
@@ -303,9 +369,10 @@ class Overlay{
   pass(encoder){
     if(this._folded){
       if(this._producer&&this._producer._lastEncoder!==encoder)this._producer.pass(encoder);
-      return;
+      if(this._folded)return;
     }
     this._build();
+    coreState().shaderPolicy?.flushCompute(encoder);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:this.outputTexture.createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"}]});
     pass.setPipeline(this._pipeline);
     pass.setBindGroup(0,this._bindGroup);

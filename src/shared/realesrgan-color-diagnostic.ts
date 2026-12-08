@@ -1,5 +1,5 @@
 
-export interface ColorChannelStats {
+interface ColorChannelStats {
   meanR: number;
   meanG: number;
   meanB: number;

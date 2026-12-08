@@ -21,7 +21,7 @@ describe('createRealEsrganBrowserSession', () => {
       modelAssetExists: async () => false,
       cores: 32,
     });
-    expect(factory.execution).toEqual({ preferFloat16: false, preferInt8: true });
+    expect(factory.execution).toEqual({ preferInt8: true });
   });
 
   it('creates a shape-pinned session without chrome or navigator', async () => {

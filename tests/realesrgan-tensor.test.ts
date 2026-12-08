@@ -6,7 +6,7 @@ import {
   featherRamp,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { planUpload } from '../src/shared/realesrgan-readback';
+import { planReadback } from '../src/shared/realesrgan-readback';
 
 function refRgbToRgba(planar: Float32Array, width: number, height: number): Uint8Array {
   const pixels = width * height;
@@ -43,7 +43,7 @@ describe('realesrgan tensor converters', () => {
       const tight = new Uint8Array(4 * pixels);
       expect(Array.from(rgbPlanarToPaddedRgba(planar, width, height, width * 4, tight))).toEqual(Array.from(refRgbToRgba(planar, width, height)));
 
-      const { bytesPerRow } = planUpload(width, height);
+      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
       const padded = rgbPlanarToPaddedRgba(planar, width, height, bytesPerRow);
       const refTight = refRgbToRgba(planar, width, height);
       for (let row = 0; row < height; row += 1) {

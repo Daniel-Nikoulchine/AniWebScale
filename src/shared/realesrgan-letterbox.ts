@@ -7,11 +7,11 @@ export interface ContentRect {
 }
 
 export const LETTERBOX_BYTE_THRESHOLD = 4;
-export const LETTERBOX_FLOAT_THRESHOLD = 4 / 255;
+const LETTERBOX_FLOAT_THRESHOLD = 4 / 255;
 export const LETTERBOX_REDETECT_INTERVAL = 30;
-export const LETTERBOX_SHRINK_CONFIRMATIONS = 2;
-export const LETTERBOX_MIN_SAVED_FRAC = 0.01;
-export const LETTERBOX_MIN_CONTENT_DIM = 64;
+const LETTERBOX_SHRINK_CONFIRMATIONS = 2;
+const LETTERBOX_MIN_SAVED_FRAC = 0.01;
+const LETTERBOX_MIN_CONTENT_DIM = 64;
 
 export function fullContentRect(width: number, height: number): ContentRect {
   return { x: 0, y: 0, width, height };

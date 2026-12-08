@@ -22,25 +22,30 @@ describe('RealEsrganBufferPool', () => {
     pool.release(a);
     const b = pool.acquire(1024);
     expect(b).toBe(a);
-    expect(pool.pooledCount).toBe(0);
   });
 
   it('caps pooled buffers per size', () => {
     const pool = new RealEsrganBufferPool(2);
     const bufs = [new ArrayBuffer(64), new ArrayBuffer(64), new ArrayBuffer(64)];
     for (const b of bufs) pool.release(b);
-    expect(pool.pooledCount).toBe(2);
-    pool.release(new ArrayBuffer(128));
-    expect(pool.pooledCount).toBe(3);
+    expect(pool.acquire(64)).toBe(bufs[1]);
+    expect(pool.acquire(64)).toBe(bufs[0]);
+    expect(pool.acquire(64)).not.toBe(bufs[2]);
+    const big = new ArrayBuffer(128);
+    pool.release(big);
+    expect(pool.acquire(128)).toBe(big);
   });
 
   it('clear() drops all pooled buffers', () => {
     const pool = new RealEsrganBufferPool();
-    pool.release(new ArrayBuffer(32));
-    pool.release(new ArrayBuffer(32));
-    expect(pool.pooledCount).toBeGreaterThan(0);
+    const a = new ArrayBuffer(32);
+    const b = new ArrayBuffer(32);
+    pool.release(a);
+    pool.release(b);
     pool.clear();
-    expect(pool.pooledCount).toBe(0);
+    const again = pool.acquire(32);
+    expect(again).not.toBe(a);
+    expect(again).not.toBe(b);
   });
 
   it('acquires fresh buffer when pool misses', () => {
@@ -404,13 +409,13 @@ describe('RealEsrganSessionFactory precision selection', () => {
       resolveModelUrl: (file: string) => `url:${file}`,
       modelAssetExists: async () => true,
       threading: { numThreads: 1 },
-      execution: { preferFloat16: false, preferInt8: true },
+      execution: { preferInt8: true },
     });
   }
 
   it('exposes the construction-time execution config as instance state', () => {
     const factory = makeFactory();
-    expect(factory.execution).toEqual({ preferFloat16: false, preferInt8: true });
+    expect(factory.execution).toEqual({ preferInt8: true });
   });
 
   it('resolves the int8 model for int8 and the fp32 model for fp32', async () => {
@@ -431,10 +436,10 @@ describe('RealEsrganSessionFactory precision selection', () => {
     await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
     await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
     expect(create).toHaveBeenCalledTimes(1);
-    await factory.createSession('RealEsrganX4', 64, 64, 'fp16');
+    await factory.createSession('RealEsrganX4', 64, 64, 'int8');
     expect(create).toHaveBeenCalledTimes(2);
     const urls = create.mock.calls.map(call => call[0] as string);
-    expect(urls[1]).toContain('.fp16.onnx');
+    expect(urls[1]).toContain('.int8.');
   });
 
   it('falls back to the factory execution config without an explicit precision', async () => {

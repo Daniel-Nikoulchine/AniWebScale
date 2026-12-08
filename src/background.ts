@@ -1,4 +1,3 @@
-import { ensureLatestConfig } from './utils/migration';
 import { createAsyncSerializer, fireAndForget } from './shared/async-serializer';
 import { parseRuntimeRequest } from './shared/runtime-messages';
 import {
@@ -187,7 +186,6 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.runtime.onInstalled.addListener(details => {
   runBackgroundTask(serialized(async () => {
-    await ensureLatestConfig();
     await nativeSession.recoverPersistedSession();
     if (details.reason === 'install' || details.reason === 'update') await checkOnboarding();
   }), 'recovering the persisted session on install');

@@ -83,15 +83,15 @@ describe('RealEsrganWorkerClient', () => {
     client!.dispose();
   });
 
-  it('maps the worker fp16 report onto the frame result', async () => {
+  it('reports fp32 precision for worker frames', async () => {
     const handle = fakeWorker({
       respond: message => (message.type === 'init'
         ? { type: 'init', ok: true }
         : { ...okFrameReply(message), fp16: true }),
     });
     const client = await readyClient(handle);
-    const fp16 = await client!.runFrame('m.onnx', 'f.onnx', 2, 2, new Float32Array(12));
-    expect(fp16.precision).toBe('fp16');
+    const frame = await client!.runFrame('m.onnx', 'f.onnx', 2, 2, new Float32Array(12));
+    expect(frame.precision).toBe('fp32');
     client!.dispose();
 
     const handle2 = fakeWorker({

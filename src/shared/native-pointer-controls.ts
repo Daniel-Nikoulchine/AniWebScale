@@ -1,6 +1,6 @@
 export const NATIVE_SEEK_ZONE_START = 0.88;
 
-export interface NativeSurfacePointerInput {
+interface NativeSurfacePointerInput {
   event: 'move' | 'down' | 'up' | 'wheel';
   button: number;
   buttons: number;
@@ -10,7 +10,7 @@ export interface NativeSurfacePointerInput {
   scrubbing: boolean;
 }
 
-export interface NativeSurfacePointerAction {
+interface NativeSurfacePointerAction {
   consume: boolean;
   scrubbing: boolean;
   seekTime?: number;

@@ -9,7 +9,6 @@ import {
   isNativePointerEventPayload,
   isNativePointerEventType,
   isNativeQuality,
-  isWindowNonce,
   NATIVE_MEDIA_COMMAND_NAMES,
   NATIVE_POINTER_EVENT_TYPES,
 } from '../src/native/protocol';
@@ -28,8 +27,6 @@ describe('native messaging protocol', () => {
     expect(isNativeConfiguration({ mode: 'REALESRGANX4', quality: 'UL', frameGenerationEnabled: false })).toBe(false);
     expect(isNativeConfiguration({ mode: 'BB', quality: 'M' })).toBe(false);
     expect(isNativeConfiguration({ mode: 'BB', quality: 'L', frameGenerationEnabled: false })).toBe(false);
-    expect(isWindowNonce('0123456789abcdef0123456789abcdef')).toBe(true);
-    expect(isWindowNonce('not-a-nonce')).toBe(false);
   });
 
   it('accepts a complete capabilities event', () => {

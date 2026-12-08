@@ -1,6 +1,6 @@
 import './grant.css';
 import '../common-vars.css';
-import { themeManager } from '../theme-manager';
+import '../theme-manager';
 import { sitePatternForUrl, injectSiteScripts } from '../../site-access';
 import { parseStatusResponse, siteAccessSyncMessage } from '../../shared/runtime-messages';
 import { initI18n, localizeDocument, message } from '../i18n';
@@ -14,7 +14,6 @@ const tabId = tabIdRaw !== null && /^\d+$/.test(tabIdRaw) ? Number(tabIdRaw) : u
 document.addEventListener('DOMContentLoaded', async () => {
   await initI18n();
   localizeDocument();
-  themeManager.getTheme();
 
   const grant = document.getElementById('grant') as HTMLButtonElement;
   const host = document.getElementById('host') as HTMLElement;
@@ -27,7 +26,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
   host.textContent = origin ? hostnameOf(origin) : origin;
-  void document.body.setAttribute('data-grant', 'ready');
 
   async function syncAndInject(): Promise<void> {
     try {

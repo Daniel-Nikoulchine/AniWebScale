@@ -4,7 +4,7 @@ import { parseVideoDiagnosticsReply, type VideoDiagnostics } from '../../shared/
 import type { Anime4KWebExtSettings } from '../../types';
 import { message } from '../i18n';
 
-export type CapabilityStatus = 'available' | 'unavailable' | 'windows-only';
+export type CapabilityStatus = 'available' | 'unavailable';
 
 export function setBadge(el: HTMLElement, text: string, ok: boolean | null): void {
   el.textContent = text;
@@ -16,7 +16,7 @@ export function setBadge(el: HTMLElement, text: string, ok: boolean | null): voi
 
 export type NativeHostKind = 'windows-capture' | 'linux-vulkan' | 'unavailable';
 
-export async function probeNativeHost(): Promise<NativeHostKind> {
+async function probeNativeHost(): Promise<NativeHostKind> {
   const client = new NativeMessagingClient();
   const requestBase = () => ({ requestId: createRequestId(), protocolVersion: NATIVE_PROTOCOL_VERSION });
   try {
@@ -35,8 +35,8 @@ export async function probeNativeHost(): Promise<NativeHostKind> {
   }
 }
 
-export interface SystemStatus {
-  webgpu: Exclude<CapabilityStatus, 'windows-only'>;
+interface SystemStatus {
+  webgpu: CapabilityStatus;
   native: CapabilityStatus;
   nativeKind: NativeHostKind;
 }
@@ -146,12 +146,12 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-export interface DiagnosticsSnapshot {
+interface DiagnosticsSnapshot {
   version: string;
   platform: string;
   userAgent: string;
   webgpu: 'available' | 'unavailable';
-  native: 'available' | 'unavailable' | 'windows-only';
+  native: CapabilityStatus;
   theme: string;
   settings?: Anime4KWebExtSettings;
   nativeKind?: NativeHostKind;

@@ -21,7 +21,6 @@ import {
   parseRuntimeRequest,
   parseSiteAccessIframeResponse,
   parseStatusResponse,
-  realEsrganHttpInfoMessage,
   settingsUpdatedMessage,
   siteAccessIframeRequestMessage,
   siteAccessResultMessage,
@@ -196,8 +195,8 @@ describe('frame message builders round-trip through parseFrameMessage', () => {
   });
 
   it('builds a NATIVE_SET_TITLE_NONCE message', () => {
-    const built = nativeSetTitleNonceMessage({ sessionId: 's1', nonce: 'n1', captureKind: 'direct-fullscreen' });
-    expect(built).toEqual({ type: 'NATIVE_SET_TITLE_NONCE', sessionId: 's1', nonce: 'n1', captureKind: 'direct-fullscreen' });
+    const built = nativeSetTitleNonceMessage({ sessionId: 's1', nonce: 'n1' });
+    expect(built).toEqual({ type: 'NATIVE_SET_TITLE_NONCE', sessionId: 's1', nonce: 'n1' });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
@@ -254,7 +253,7 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
       settingsUpdatedMessage(),
       siteAccessSyncMessage(),
       siteAccessIframeRequestMessage('https://voe.sx'),
-      realEsrganHttpInfoMessage(),
+      { type: 'REALESRGAN_HTTP_INFO' },
     ];
     const expectedMessages = [
       { type: 'ENHANCEMENT_CLAIM', videoId: 'v1' },

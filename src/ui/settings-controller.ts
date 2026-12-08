@@ -71,7 +71,7 @@ export function syncRenderSettings(
   return changed;
 }
 
-export interface SettingsControllerOptions {
+interface SettingsControllerOptions {
   controls: RenderControlElements;
   additionalControls?: HTMLElement[];
   collectSettings?: () => SettingsUpdate;
@@ -88,9 +88,7 @@ export interface SettingsControllerOptions {
 }
 
 export interface SettingsController {
-  collectSettings: () => SettingsUpdate;
   saveNow: () => Promise<SettingsApplyResult>;
-  scheduleSave: () => void;
 }
 
 const defaultMessages = {
@@ -159,8 +157,6 @@ export function createSettingsController(options: SettingsControllerOptions): Se
   }
 
   return {
-    collectSettings: () => options.collectSettings?.() ?? collectRenderSettings(options.controls),
     saveNow,
-    scheduleSave,
   };
 }

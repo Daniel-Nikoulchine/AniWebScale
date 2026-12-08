@@ -1,4 +1,4 @@
-export interface VideoContentRectInput {
+interface VideoContentRectInput {
   left: number;
   top: number;
   width: number;
@@ -9,7 +9,7 @@ export interface VideoContentRectInput {
   objectPosition?: string;
 }
 
-export interface VideoContentRect {
+interface VideoContentRect {
   left: number;
   top: number;
   width: number;

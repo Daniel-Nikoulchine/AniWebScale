@@ -39,22 +39,21 @@ import { matchesExpectedNativeEvent } from '../background/session-recovery';
 import { RealEsrganAutoCap, type RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 import { OverloadTracker } from './render-stats';
+import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import type { VideoDiagnostics } from '../shared/video-diagnostics';
 
-export const FULLSCREEN_RECONCILE_DELAY_MS = 90;
-export const FULLSCREEN_RECONCILE_IMMEDIATE_MS = 0;
-export const FULLSCREEN_RECONCILE_RETRY_MS = 250;
+const FULLSCREEN_RECONCILE_DELAY_MS = 90;
+const FULLSCREEN_RECONCILE_IMMEDIATE_MS = 0;
+const FULLSCREEN_RECONCILE_RETRY_MS = 250;
 
 const AUTO_TARGET_REFRESH_DELAY_MS = 150;
 
-export interface NativeSessionEnded {
+interface NativeSessionEnded {
   message: string | null;
-  retryCaptureAfterFailedExit: boolean;
 }
 
 export function shouldMarkAutoFullscreen(settings: Anime4KWebExtSettings | null): boolean {
   return settings !== null
-    && settings.autoFullscreenEnabled
     && isProcessingEnabled(settings.mode, settings.frameGenerationEnabled);
 }
 
@@ -280,21 +279,7 @@ export class VideoEnhancer {
 
   private async initRenderer(settings: Anime4KWebExtSettings, revision: number): Promise<boolean> {
     if (!navigator.gpu) throw new Error('WebGPU is not available in this browser context.');
-    if (this.video.readyState < this.video.HAVE_METADATA) {
-      const video = this.video;
-      await new Promise<void>((resolve, reject) => {
-        const loaded = () => { cleanup(); resolve(); };
-        const failed = () => { cleanup(); reject(new Error('The video metadata could not be loaded.')); };
-        const stalled = window.setTimeout(failed, 10_000);
-        const cleanup = () => {
-          window.clearTimeout(stalled);
-          video.removeEventListener('loadedmetadata', loaded);
-          video.removeEventListener('error', failed);
-        };
-        video.addEventListener('loadedmetadata', loaded, { once: true });
-        video.addEventListener('error', failed, { once: true });
-      });
-    }
+    await waitForVideoMetadata(this.video);
     if (!this.isTransitionCurrent(revision)) return false;
 
     let rendererVideo = this.video;
@@ -322,7 +307,6 @@ export class VideoEnhancer {
         onFirstFrameRendered: source => {
           if (ownsRenderer(source)) this.overlay.showCanvas();
         },
-        onProgress: () => undefined,
         onStats: stats => {
           if (ownsRenderer()) this.handleStats(stats);
         },
@@ -513,8 +497,7 @@ export class VideoEnhancer {
     this.applyAutoFullscreenMarker(newSettings);
 
     if (previousSettings && !pipelineSettingsChanged(previousSettings, newSettings)
-        && previousSettings.extensionEnabled === newSettings.extensionEnabled
-        && previousSettings.autoFullscreenEnabled === newSettings.autoFullscreenEnabled) return;
+        && previousSettings.extensionEnabled === newSettings.extensionEnabled) return;
 
     if (!processingEnabled) {
       await this.applyDisabledSettings();
@@ -882,8 +865,7 @@ export class VideoEnhancer {
 
     if (shouldRun) {
       if (this.renderer || this.transitions.isNativeActive) this.fullscreenLayout.enter();
-      if (settings.autoFullscreenEnabled
-          && this.renderer === null && !this.transitions.isNativeActive && !this.transitions.isStarting
+      if (this.renderer === null && !this.transitions.isNativeActive && !this.transitions.isStarting
           && !this.native.hasActiveFallback(this.videoId)) {
         this.fullscreenLayout.enter();
         this.automaticSession = true;
@@ -947,7 +929,6 @@ export class VideoEnhancer {
       message: (detail.type === 'error' || state === 'failed') && typeof detail.message === 'string'
         ? detail.message
         : null,
-      retryCaptureAfterFailedExit,
     });
     if (retryCaptureAfterFailedExit) this.scheduleReconcile(FULLSCREEN_RECONCILE_RETRY_MS);
   }

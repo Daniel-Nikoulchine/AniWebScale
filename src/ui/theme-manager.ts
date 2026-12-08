@@ -25,10 +25,6 @@ class ThemeManager {
     void this.saveTheme();
   }
 
-  public getTheme(): ThemeMode {
-    return this.currentTheme;
-  }
-
   private applyTheme(): void {
     const root = document.documentElement;
     const effective: 'light' | 'dark' = this.currentTheme === 'auto'

@@ -1,5 +1,5 @@
 
-export type InferenceInputPlan = 'tight-rgba' | 'worker-rgba' | 'planar';
+type InferenceInputPlan = 'tight-rgba' | 'worker-rgba' | 'planar';
 
 export interface InferenceInputCaps {
   hasRunner: boolean;
@@ -18,14 +18,14 @@ export function planInferenceInput(caps: InferenceInputCaps): InferenceInputPlan
     : 'planar';
 }
 
-export type RunnerPath =
+type RunnerPath =
   | { kind: 'runner-rgba'; modelUrl: string; rgba: Uint8Array }
   | { kind: 'worker-rgba'; modelUrl: string; rgba: Uint8Array }
   | { kind: 'runner-planar'; modelUrl: string; planar: Float32Array }
   | { kind: 'session'; planar: Float32Array }
   | { kind: 'none'; hasRunnerBinding: boolean };
 
-export interface RunnerPathState {
+interface RunnerPathState {
   runner: unknown;
   modelUrl: string | null;
   rgba: Uint8Array | null;

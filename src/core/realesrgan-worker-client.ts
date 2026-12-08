@@ -23,7 +23,7 @@ import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesr
 
 export type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
 
-export interface RealEsrganWorkerClientOptions {
+interface RealEsrganWorkerClientOptions {
   resolveUrl?: (path: string) => string;
   loadScript?: (url: string) => Promise<string>;
   createBlobUrl?: (source: string) => string;
@@ -79,7 +79,7 @@ function buildTiledFrameResult(value: WorkerInferReply): RealEsrganFrameResult |
     data: new Uint8Array(0),
     width: outWidth,
     height: outHeight,
-    precision: value.fp16 === true ? 'fp16' : 'fp32',
+    precision: 'fp32',
     tiles: { tiles, featherWindow, outWidth, outHeight },
   };
 }
@@ -237,7 +237,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
         data: value.data,
         width: outputWidth,
         height: outputHeight,
-        precision: value.fp16 === true ? 'fp16' : 'fp32',
+        precision: 'fp32',
       });
     } else {
       const text = value.error ?? 'RealESRGAN worker inference failed';

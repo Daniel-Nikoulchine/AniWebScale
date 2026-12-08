@@ -1,6 +1,7 @@
 import type { Anime4KWebExtSettings, LocalSettings } from '../types';
 import { parseSettingsUpdatedResponse, settingsUpdatedMessage } from '../shared/runtime-messages';
 import { normalizeSettingChange, saveLocalSettings, saveSettings, SETTINGS_SCHEMA } from './settings';
+import { createAsyncSerializer } from '../shared/async-serializer';
 
 export function pipelineSettingsChanged(
   previous: Anime4KWebExtSettings | null,
@@ -49,8 +50,8 @@ export function subscribeRenderSettings(
 export type ThemeMode = 'light' | 'dark' | 'auto';
 export type UiLanguage = 'auto' | 'en' | 'de';
 
-export const THEME_MODES = ['light', 'dark', 'auto'] as const;
-export const UI_LANGUAGES = ['auto', 'en', 'de'] as const;
+const THEME_MODES = ['light', 'dark', 'auto'] as const;
+const UI_LANGUAGES = ['auto', 'en', 'de'] as const;
 
 export const DEFAULT_THEME: ThemeMode = 'auto';
 export const DEFAULT_UI_LANGUAGE: UiLanguage = 'auto';
@@ -79,17 +80,11 @@ export type SettingsApplyResult = 'applied' | 'saved-not-applied' | 'failed';
 
 export type SettingsUpdate = Partial<Anime4KWebExtSettings>;
 
-export interface SettingsApplyOptions {
+interface SettingsApplyOptions {
   local?: Partial<LocalSettings>;
 }
 
-let applyChain: Promise<unknown> = Promise.resolve();
-
-function runSerialized(work: () => Promise<SettingsApplyResult>): Promise<SettingsApplyResult> {
-  const result = applyChain.then(work, work);
-  applyChain = result.then(() => undefined, () => undefined);
-  return result;
-}
+const runSerialized = createAsyncSerializer();
 
 export function applySettings(
   update: SettingsUpdate,
@@ -113,7 +108,7 @@ async function applySettingsNow(
   return notifySettingsApplied();
 }
 
-export async function notifySettingsApplied(): Promise<SettingsApplyResult> {
+async function notifySettingsApplied(): Promise<SettingsApplyResult> {
   try {
     const response = await chrome.runtime.sendMessage(settingsUpdatedMessage());
     const status = parseSettingsUpdatedResponse(response);

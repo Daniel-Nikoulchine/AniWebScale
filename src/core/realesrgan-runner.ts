@@ -9,7 +9,7 @@ export interface RealEsrganFrameResult {
   tiles?: TiledInferenceResult;
 }
 
-export type RealEsrganRunnerKind = 'worker' | 'native';
+type RealEsrganRunnerKind = 'worker' | 'native';
 
 export interface RealEsrganInferenceRunner {
   runFrame(
@@ -39,7 +39,6 @@ export interface RealEsrganInferenceRunner {
     targetHeight?: number,
   ): Promise<RealEsrganFrameResult>;
   readonly maxInFlight?: number;
-  readonly supportsTargetDownscale?: boolean;
   readonly kind?: RealEsrganRunnerKind;
   readonly maxFrameDim?: number;
   onFramePath?: ((path: string) => void) | null;

@@ -3,7 +3,7 @@ export interface FullscreenExitFrameResponse {
   fullscreenActive?: boolean;
 }
 
-export type FullscreenExitState = 'exited' | 'active' | 'unknown';
+type FullscreenExitState = 'exited' | 'active' | 'unknown';
 
 export function resolveFullscreenExitState(
   topFrame: FullscreenExitFrameResponse | null,

@@ -49,11 +49,11 @@ function isFetchTimeoutError(error: unknown): boolean {
   }
 }
 
-export type NativeInferenceStage = 'upload' | 'tile' | 'submit';
+type NativeInferenceStage = 'upload' | 'tile' | 'submit';
 
 const NATIVE_INFERENCE_STAGES = ['upload', 'tile', 'submit'] as const;
 
-export function nativeInferenceStageFromDetail(detail: string): NativeInferenceStage | null {
+function nativeInferenceStageFromDetail(detail: string): NativeInferenceStage | null {
   const match = /upscale failed \(([^)]+)\)/.exec(detail);
   const stage = match?.[1];
   return stage !== undefined && (NATIVE_INFERENCE_STAGES as readonly string[]).includes(stage)
@@ -65,7 +65,7 @@ interface FetchLike {
   (input: string, init?: RequestInit): Promise<Response>;
 }
 
-export interface RealEsrganNativeVulkanClientOptions {
+interface RealEsrganNativeVulkanClientOptions {
   fetchImpl?: FetchLike;
   resolveEndpoint?: () => Promise<HttpEndpointInfo | null>;
   engine?: 'ncnn' | 'srvgg';
@@ -147,13 +147,11 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   private endpointPromise: Promise<HttpEndpointInfo | null> | null = null;
   public readonly kind = 'native' as const;
   public onFramePath: ((path: string) => void) | null = null;
-  private disposed = false;
   private loggedPath = false;
   private frameCount = 0;
   private inFlight = 0;
   public readonly maxInFlight = 8;
   private readonly waiters: Array<() => void> = [];
-  public readonly supportsTargetDownscale = true;
   public readonly maxFrameDim = REALESRGAN_NATIVE_MAX_FRAME_DIM;
 
   private readonly uploadBuffers: Array<Uint8Array<ArrayBuffer> | null> = [null, null, null, null, null, null, null, null];
@@ -196,10 +194,9 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   }
 
   private async withSlot<T>(task: () => Promise<T>): Promise<T> {
-    while (this.inFlight >= this.maxInFlight && !this.disposed) {
+    while (this.inFlight >= this.maxInFlight) {
       await new Promise<void>(resolve => this.waiters.push(resolve));
     }
-    if (this.disposed) throw new Error('native client disposed');
     this.inFlight += 1;
     try {
       return await task();
@@ -266,7 +263,6 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
     targetWidth: number,
     targetHeight: number,
   ): Promise<RealEsrganFrameResult> {
-    if (this.disposed) throw new Error('native client disposed');
     if (width > MAX_DIM || height > MAX_DIM) {
       throw new Error(`frame ${width}x${height} exceeds the host's ${MAX_DIM}px limit`);
     }
@@ -388,11 +384,5 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
           `native frame failed at run stage=${runStage} err=${shortError(error)}`));
         throw error;
       }
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.endpoint = null;
-    while (this.waiters.length) this.waiters.shift()!();
   }
 }

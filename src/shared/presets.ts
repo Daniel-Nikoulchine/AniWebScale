@@ -34,10 +34,6 @@ export const MODE_TO_ID: Record<EnhancementMode, string> = {
   REALESRGAN: 'ai-realesrgan-animevideo-v3-x4',
 };
 
-export const ID_TO_MODE: Record<string, EnhancementMode> = Object.fromEntries(
-  Object.entries(MODE_TO_ID).map(([mode, id]) => [id, mode]),
-) as Record<string, EnhancementMode>;
-
 export function isAnime4KMode(value: unknown): value is Anime4KMode {
   return typeof value === 'string' && ANIME4K_MODES.includes(value as Anime4KMode);
 }
@@ -58,14 +54,7 @@ export function isQualityTier(value: unknown): value is QualityTier {
   return typeof value === 'string' && QUALITY_TIERS.includes(value as QualityTier);
 }
 
-export function legacyTierToQuality(tier: unknown): QualityTier {
-  if (tier === 'performance') return 'M';
-  if (tier === 'balanced') return 'VL';
-  if (tier === 'quality' || tier === 'ultra') return 'UL';
-  return 'VL';
-}
-
-export interface AutoTargetInput {
+interface AutoTargetInput {
   playerWidth: number;
   playerHeight: number;
   devicePixelRatio: number;

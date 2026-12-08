@@ -40,7 +40,6 @@ describe('defaultForSettingKey', () => {
     expect(defaultForSettingKey('statsEnabled')).toBe(false);
     expect(defaultForSettingKey('frameGenerationEnabled')).toBe(false);
     expect(defaultForSettingKey('extensionEnabled')).toBe(true);
-    expect(defaultForSettingKey('autoFullscreenEnabled')).toBe(true);
     expect(defaultForSettingKey('verboseLogging')).toBe(false);
   });
 

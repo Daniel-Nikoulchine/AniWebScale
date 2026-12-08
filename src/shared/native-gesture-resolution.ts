@@ -4,7 +4,7 @@ import {
   type PointerFallbackCommand,
 } from './pointer-fallback';
 
-export interface NativeGestureInput {
+interface NativeGestureInput {
   event: 'move' | 'down' | 'up' | 'wheel';
   button: number;
   buttons: number;
@@ -22,7 +22,7 @@ export interface NativeGestureInput {
   scrubbing: boolean;
 }
 
-export type NativeGestureResolution =
+type NativeGestureResolution =
   | { kind: 'seek'; seekTime?: number; scrubbing: boolean }
   | { kind: 'suppress-fullscreen-control'; notify: boolean; scrubbing: boolean }
   | { kind: 'synthesize'; fallback: PointerFallbackCommand | null; scrubbing: boolean };

@@ -1,4 +1,4 @@
-export type ElementTreeVisitor = (element: Element) => void;
+type ElementTreeVisitor = (element: Element) => void;
 
 export function walkElementTree(element: Element, visitor: ElementTreeVisitor): void {
   visitor(element);

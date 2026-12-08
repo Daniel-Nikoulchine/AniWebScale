@@ -78,7 +78,6 @@ function makeFakeDevice() {
 function makeModelAssets(): RealEsrganModelAssets {
   return {
     dynamicUrl: 'models/dynamic.onnx',
-    fp16Url: null,
     urlForShape: () => 'models/static.onnx',
   };
 }
@@ -149,13 +148,13 @@ describe('pipeline inference paths', () => {
     const pipeline = buildPipeline({ runner: { runFrame } });
     const input = new Float32Array(3 * 8 * 8);
 
-    await expect(pipeline.runWorkerInference('u', 'f16', input, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrame).toHaveBeenCalledWith('u', 'f16', 8, 8, input, 0, 0);
+    await expect(pipeline.runWorkerInference('u', input, 8, 8, 0, 0)).resolves.toBe(RESULT);
+    expect(runFrame).toHaveBeenCalledWith('u', null, 8, 8, input, 0, 0);
   });
 
   it('runWorkerInference throws without a runner', async () => {
     const pipeline = buildPipeline();
-    await expect(pipeline.runWorkerInference('u', null, new Float32Array(3), 1, 1, 0, 0))
+    await expect(pipeline.runWorkerInference('u', new Float32Array(3), 1, 1, 0, 0))
       .rejects.toThrow('RealESRGAN runner binding is unavailable.');
   });
 
@@ -177,11 +176,11 @@ describe('pipeline inference paths', () => {
       runner: { kind: 'worker', runFrame: vi.fn(async () => RESULT), runFrameRgbaInput },
     });
     const rgba = new Uint8Array(4);
-    await expect(pipeline.runWorkerRgbaFrame('u', 'f16', rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrameRgbaInput).toHaveBeenCalledWith('u', 'f16', 8, 8, rgba, 0, 0);
+    await expect(pipeline.runWorkerRgbaFrame('u', rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
+    expect(runFrameRgbaInput).toHaveBeenCalledWith('u', null, 8, 8, rgba, 0, 0);
 
     const plain = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT) } });
-    await expect(plain.runWorkerRgbaFrame('u', null, rgba, 8, 8, 0, 0))
+    await expect(plain.runWorkerRgbaFrame('u', rgba, 8, 8, 0, 0))
       .rejects.toThrow('RealESRGAN worker RGBA runner binding is unavailable.');
   });
 
@@ -333,7 +332,7 @@ describe('pipeline inference paths', () => {
     const factory = new RealEsrganSessionFactory({
       resolveModelUrl: name => name,
       threading: { numThreads: 1 },
-      execution: { preferFloat16: false, preferInt8: false },
+      execution: { preferInt8: false },
     });
     const pipeline = buildPipeline({
       runner: { runFrame: vi.fn(async () => RESULT) },
@@ -385,7 +384,7 @@ describe('pipeline frame drain', () => {
       presentCroppedResult: vi.fn(),
       writeComposedResult: vi.fn(),
       writeCroppedComposedResult: vi.fn(),
-      writePrimeFrame: vi.fn(),
+      stretchNearestNeighbor: vi.fn(),
     };
     Object.assign(pipeline, outputWriter);
     return outputWriter;
@@ -420,8 +419,8 @@ describe('pipeline frame drain', () => {
     expect(outputWriter.writeRgbaResult).toHaveBeenCalledWith(result.data, RESULT_W, RESULT_H);
     expect(pipeline.firstResultLanded).toBe(true);
     expect(recordPhaseSample).toHaveBeenCalledTimes(1);
-    expect(recordPhaseSample.mock.calls[0][7]).toBe(false);
-    expect(recordPhaseSample.mock.calls[0][6]).toBe(true);
+    expect(recordPhaseSample.mock.calls[0][6]).toBe(false);
+    expect(recordPhaseSample.mock.calls[0][5]).toBe(true);
 
     await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 2);
     await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 3);

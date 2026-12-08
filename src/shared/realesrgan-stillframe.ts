@@ -1,5 +1,5 @@
 
-export const STILLFRAME_HASH_STRIDE = 16;
+const STILLFRAME_HASH_STRIDE = 16;
 export const STILLFRAME_HOLD_AFTER = 3;
 
 export function hashFrameBytes(bytes: Uint8Array): number {
@@ -29,11 +29,5 @@ export class StillframeTracker {
       this.runLength = 1;
     }
     return this.runLength;
-  }
-
-  reset(): void {
-    this.lastHash = null;
-    this.lastGeometry = null;
-    this.runLength = 0;
   }
 }

@@ -1,6 +1,6 @@
 import { RealEsrganSessionFactory, type RealEsrganSessionConfig } from './realesrgan-session';
 
-export interface RealEsrganBrowserSetupPrimitives {
+interface RealEsrganBrowserSetupPrimitives {
   resolveModelUrl: (fileName: string) => string;
   modelAssetExists: (fileName: string) => Promise<boolean>;
   cores?: number;
@@ -14,7 +14,7 @@ export function createRealEsrganBrowserSession(
       ? navigator.hardwareConcurrency
       : 4);
   const threading = { numThreads: Math.min(16, cores) };
-  const execution = { preferFloat16: false, preferInt8: true };
+  const execution = { preferInt8: true };
 
   const config: RealEsrganSessionConfig = {
     resolveModelUrl: primitives.resolveModelUrl,

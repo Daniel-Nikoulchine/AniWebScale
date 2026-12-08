@@ -15,8 +15,4 @@ export class OverloadTracker {
     }
     return this.overloadedSince !== null && now - this.overloadedSince >= OVERLOAD_WINDOW_MS;
   }
-
-  get isOverloaded(): boolean {
-    return this.overloadedSince !== null;
-  }
 }

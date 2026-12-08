@@ -5,7 +5,6 @@ import { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
 import {
   copyMappedRange,
   planReadback,
-  planUpload,
   unpackReadback,
   unpackReadbackToPlanarRgb,
   type ReadbackFormat,
@@ -53,7 +52,7 @@ import type { RealEsrganExecutionConfig } from './realesrgan-session';
 import { RealEsrganRunnerGuard } from './realesrgan-runner-guard';
 import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './pipeline-types';
 
-export interface RealEsrganTilingConfig {
+interface RealEsrganTilingConfig {
   maxTileSize: number;
   overlap: number;
   singleTileMaxHeight: number;
@@ -67,7 +66,7 @@ export const DEFAULT_REALESRGAN_TILING: RealEsrganTilingConfig = {
 
 const POOL_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 
-export const FATAL_INFERENCE_FAILURES = 4;
+const FATAL_INFERENCE_FAILURES = 4;
 
 function errorMessage(error: unknown): string {
   try {
@@ -192,12 +191,6 @@ export function createRealEsrganPipelineClass(
   execution: RealEsrganExecutionConfig | null = null,
 ): PipelineConstructor {
   return class RealEsrganPipeline implements Anime4KPipeline {
-    public readonly capabilities = {
-      afterSubmit: true,
-      outputDimensions: true,
-      phaseStats: true,
-      skippedFrames: true,
-    } as const;
     private readonly device: PipelineGpuDevice;
     private readonly inputTexture: GPUTexture;
     private readonly outputTexture: GPUTexture;
@@ -272,10 +265,9 @@ export function createRealEsrganPipelineClass(
     private phaseAccumulator: {
       n: number;
       c: number; r: number; k: number;
-      g: number; m: number; u: number;
+      g: number; m: number;
       runnerCount: number;
       nativeCount: number;
-      workerFp16Count: number;
       gpuComposeCount: number;
     } | null = null;
     private readonly onDeviceContextLost: (() => void) | null;
@@ -545,6 +537,28 @@ export function createRealEsrganPipelineClass(
       }
     }
 
+    private withCpuComposedTiles<T>(
+      tiled: TiledInferenceResult,
+      present: (composed: ReturnType<typeof composeTileResults>) => T,
+    ): T {
+      if (isSingleFullCoverTile(tiled)) {
+        return present(composeTileResults(tiled));
+      }
+      const outPixels = tiled.outWidth * tiled.outHeight;
+      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
+      const weightSumBuffer = this.pool.acquire(outPixels * 4);
+      try {
+        return present(composeTileResults(
+          tiled,
+          new Float32Array(accumulatorBuffer),
+          new Float32Array(weightSumBuffer),
+        ));
+      } finally {
+        this.pool.release(accumulatorBuffer);
+        this.pool.release(weightSumBuffer);
+      }
+    }
+
     private writeComposedResult(tiled: TiledInferenceResult): boolean {
       if (this.composer) {
         try {
@@ -565,26 +579,10 @@ export function createRealEsrganPipelineClass(
           }
         }
       }
-      const outPixels = tiled.outWidth * tiled.outHeight;
-      if (isSingleFullCoverTile(tiled)) {
-        const composed = composeTileResults(tiled);
+      return this.withCpuComposedTiles(tiled, composed => {
         this.writeResult(composed.rgb, composed.width, composed.height);
         return false;
-      }
-      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
-      const weightSumBuffer = this.pool.acquire(outPixels * 4);
-      try {
-        const composed = composeTileResults(
-          tiled,
-          new Float32Array(accumulatorBuffer),
-          new Float32Array(weightSumBuffer),
-        );
-        this.writeResult(composed.rgb, composed.width, composed.height);
-        return false;
-      } finally {
-        this.pool.release(accumulatorBuffer);
-        this.pool.release(weightSumBuffer);
-      }
+      });
     }
 
     private writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
@@ -594,7 +592,7 @@ export function createRealEsrganPipelineClass(
     }
 
     private writeRgbaSubview(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, ox: number, oy: number): void {
-      const { bytesPerRow } = planUpload(width, height);
+      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
       const tightRowBytes = width * 4;
       const origin = { x: ox, y: oy };
       if (bytesPerRow === tightRowBytes) {
@@ -677,7 +675,7 @@ export function createRealEsrganPipelineClass(
     }
 
     private writeBlackRect(x: number, y: number, width: number, height: number): void {
-      const { bytesPerRow } = planUpload(width, height);
+      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
       const black = new Uint8Array(bytesPerRow * height);
       for (let row = 0; row < height; row += 1) {
         const base = row * bytesPerRow;
@@ -692,8 +690,7 @@ export function createRealEsrganPipelineClass(
     }
 
     private writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
-      if (isSingleFullCoverTile(tiled)) {
-        const composed = composeTileResults(tiled);
+      return this.withCpuComposedTiles(tiled, composed => {
         const tightRowBytes = composed.width * 4;
         const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
         try {
@@ -705,40 +702,16 @@ export function createRealEsrganPipelineClass(
           this.pool.release(rgbaBuffer);
         }
         return false;
-      }
-      const outPixels = tiled.outWidth * tiled.outHeight;
-      const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
-      const weightSumBuffer = this.pool.acquire(outPixels * 4);
-      try {
-        const composed = composeTileResults(
-          tiled,
-          new Float32Array(accumulatorBuffer),
-          new Float32Array(weightSumBuffer),
-        );
-        const tightRowBytes = composed.width * 4;
-        const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
-        try {
-          const rgba = rgbPlanarToPaddedRgba(
-            composed.rgb, composed.width, composed.height, tightRowBytes, new Uint8Array(rgbaBuffer),
-          );
-          this.presentCroppedResult(rgba, composed.width, composed.height, crop, 0, 0);
-        } finally {
-          this.pool.release(rgbaBuffer);
-        }
-        return false;
-      } finally {
-        this.pool.release(accumulatorBuffer);
-        this.pool.release(weightSumBuffer);
-      }
+      });
     }
 
     private writeResult(planarRgb: Float32Array, width: number, height: number): void {
       this.cropBarsKey = null;
       if (width !== this.outputWidth || height !== this.outputHeight) {
-        this.writeStretchedFallback(planarRgb, width, height);
+        this.stretchNearestNeighbor(planarRgb, width, height);
         return;
       }
-      const { bytesPerRow } = planUpload(width, height);
+      const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
       const uploadBuffer = this.pool.acquire(bytesPerRow * height);
       try {
         const padded = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
@@ -753,18 +726,10 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private writePrimeFrame(planarRgb: Float32Array, width: number, height: number): void {
-      this.stretchNearestNeighbor(planarRgb, width, height);
-    }
-
-    private writeStretchedFallback(planarRgb: Float32Array, width: number, height: number): void {
-      this.stretchNearestNeighbor(planarRgb, width, height);
-    }
-
     private stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
       const outW = this.outputWidth;
       const outH = this.outputHeight;
-      const { bytesPerRow } = planUpload(outW, outH);
+      const { bytesPerRow } = planReadback(outW, outH, 'rgba8unorm');
       const uploadBuffer = this.pool.acquire(bytesPerRow * outH);
       try {
         const padded = new Uint8Array(uploadBuffer);
@@ -820,7 +785,6 @@ export function createRealEsrganPipelineClass(
 
     private async runWorkerInference(
       modelUrl: string,
-      modelUrlFp16: string | null,
       inputRgb: Float32Array,
       width: number,
       height: number,
@@ -832,14 +796,13 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN runner binding is unavailable.');
       }
       return this.runnerGuard.guard(() => runner.runFrame(
-        modelUrl, modelUrlFp16, width, height, inputRgb,
+        modelUrl, null, width, height, inputRgb,
         targetWidth, targetHeight,
       ));
     }
 
     private async runWorkerRgbaFrame(
       modelUrl: string,
-      modelUrlFp16: string | null,
       rgba: Uint8Array,
       width: number,
       height: number,
@@ -851,7 +814,7 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN worker RGBA runner binding is unavailable.');
       }
       return this.runnerGuard.guard(() => runner.runFrameRgbaInput!(
-        modelUrl, modelUrlFp16, width, height, rgba, targetWidth, targetHeight,
+        modelUrl, null, width, height, rgba, targetWidth, targetHeight,
       ));
     }
 
@@ -912,11 +875,10 @@ export function createRealEsrganPipelineClass(
       let tightRgbaBuffer: ArrayBuffer | null = null;
       let cropPlanarBuffer: ArrayBuffer | null = null;
       let cropRgbaBuffer: ArrayBuffer | null = null;
-      let tCopy = 0, tUnpack = 0, tKernel = 0, tCompose = 0, tUpload = 0;
+      let tCopy = 0, tUnpack = 0, tKernel = 0, tCompose = 0;
       let composeUsedGpu = false;
       let inferUsedRunner = false;
       let servedNative = false;
-      let servedWorkerFp16 = false;
       let heldPresented = false;
       let staleSkipped = false;
       let drainStage = 'enter';
@@ -1009,7 +971,7 @@ export function createRealEsrganPipelineClass(
         if (inputRgb) this.logInputColorDiag(inputRgb);
         if (inputRgb && !this.firstResultLanded && !this.destroyed) {
           try {
-            this.writePrimeFrame(inputRgb, this.inferenceWidth, this.inferenceHeight);
+            this.stretchNearestNeighbor(inputRgb, this.inferenceWidth, this.inferenceHeight);
           } catch (e) {
             console.warn('[RealESRGAN] CPU prime fallback failed', e);
           }
@@ -1041,11 +1003,9 @@ export function createRealEsrganPipelineClass(
           if (runnerPath.kind === 'runner-rgba') {
             result = await this.runNativeRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
           } else if (runnerPath.kind === 'worker-rgba') {
-            const fp16Url = this.execution?.preferFloat16 ? modelAssets.fp16Url : null;
-            result = await this.runWorkerRgbaFrame(frameModelUrl, fp16Url, runnerPath.rgba, inferW, inferH, targetW, targetH);
+            result = await this.runWorkerRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
           } else {
-            const fp16Url = this.execution?.preferFloat16 ? modelAssets.fp16Url : null;
-            result = await this.runWorkerInference(frameModelUrl, fp16Url, runnerPath.planar, inferW, inferH, targetW, targetH);
+            result = await this.runWorkerInference(frameModelUrl, runnerPath.planar, inferW, inferH, targetW, targetH);
           }
           const targeted = targetW > 0 && targetH > 0;
           const expW = targeted ? targetW : inferW * 4;
@@ -1079,7 +1039,6 @@ export function createRealEsrganPipelineClass(
               servedNative = runnerPath.kind === 'runner-rgba';
             }
             this.lastServedNative = servedNative;
-            servedWorkerFp16 = result.precision === 'fp16';
             this.firstResultLanded = true;
           } else {
             this.frameJobs.notePresentedDropped();
@@ -1125,7 +1084,7 @@ export function createRealEsrganPipelineClass(
         if (cropPlanarBuffer) this.pool.release(cropPlanarBuffer);
         if (cropRgbaBuffer) this.pool.release(cropRgbaBuffer);
         if (!heldPresented && !staleSkipped) {
-          this.recordPhaseSample(tCopy, tUnpack, tKernel, tCompose, tUpload, composeUsedGpu, inferUsedRunner, servedNative, servedWorkerFp16);
+          this.recordPhaseSample(tCopy, tUnpack, tKernel, tCompose, composeUsedGpu, inferUsedRunner, servedNative);
         }
       }
     }
@@ -1198,13 +1157,12 @@ export function createRealEsrganPipelineClass(
 
     private recordPhaseSample(
       tCopy: number, tUnpack: number, tKernel: number,
-      tCompose: number, tUpload: number,
+      tCompose: number,
       composeUsedGpu: boolean, inferUsedRunner: boolean, servedNative: boolean,
-      servedWorkerFp16: boolean,
     ): void {
       const a = this.phaseAccumulator ?? {
-        n: 0, c: 0, r: 0, k: 0, g: 0, m: 0, u: 0,
-        runnerCount: 0, nativeCount: 0, workerFp16Count: 0, gpuComposeCount: 0,
+        n: 0, c: 0, r: 0, k: 0, g: 0, m: 0,
+        runnerCount: 0, nativeCount: 0, gpuComposeCount: 0,
       };
       a.n += 1;
       a.c += tCopy;
@@ -1214,11 +1172,9 @@ export function createRealEsrganPipelineClass(
         a.g += tCompose;
       } else {
         a.m += tCompose;
-        a.u += tUpload;
       }
       if (inferUsedRunner) a.runnerCount += 1;
       if (servedNative) a.nativeCount += 1;
-      if (servedWorkerFp16) a.workerFp16Count += 1;
       if (composeUsedGpu) a.gpuComposeCount += 1;
       this.phaseAccumulator = a;
     }
@@ -1227,9 +1183,8 @@ export function createRealEsrganPipelineClass(
       const a = this.phaseAccumulator;
       if (!a || a.n === 0) return null;
       const runnerServed = a.runnerCount * 2 >= a.n;
-      const workerFp16Served = a.runnerCount > 0 && a.workerFp16Count * 2 >= a.runnerCount;
       const precision: RealEsrganPrecision = runnerServed
-        ? (workerFp16Served ? 'fp16' : 'fp32')
+        ? 'fp32'
         : (this.execution?.preferInt8 ? 'int8' : 'fp32');
       const snapshot: RealEsrganPhaseStats = {
         readbackMs: (a.c + a.r) / a.n,

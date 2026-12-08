@@ -22,7 +22,7 @@ export class NativeHostUnavailableError extends Error {
   }
 }
 
-export class NativeRequestTimeoutError extends Error {
+class NativeRequestTimeoutError extends Error {
   readonly code = 'native-request-timeout';
   readonly recoverable = true;
   constructor(message: string) {
@@ -31,7 +31,7 @@ export class NativeRequestTimeoutError extends Error {
   }
 }
 
-export class NativeRequestError extends Error {
+class NativeRequestError extends Error {
   constructor(
     readonly code: string,
     message: string,
@@ -67,9 +67,8 @@ export class NativeMessagingClient {
     this.port.onDisconnect.addListener(this.handleDisconnect);
   }
 
-  onEvent(listener: NativeEventListener): () => void {
+  onEvent(listener: NativeEventListener): void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
   }
 
   async request<TEvent extends NativeEvent = NativeEvent>(

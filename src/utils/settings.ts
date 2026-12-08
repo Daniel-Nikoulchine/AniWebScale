@@ -8,7 +8,6 @@ import type {
 } from '../types';
 import {
   DEFAULT_REALESRGAN_CAP_HEIGHT,
-  ID_TO_MODE,
   isEnhancementMode,
   isQualityTier,
 } from '../shared/presets';
@@ -36,7 +35,6 @@ export const SETTINGS_SCHEMA: {
   quality: { default: 'M' as QualityTier, is: isQualityTier },
   backend: { default: 'auto' as RenderBackend, is: isBackend },
   statsEnabled: { default: false, is: isBoolean },
-  autoFullscreenEnabled: { default: true, is: isBoolean },
   frameGenerationEnabled: { default: false, is: isBoolean },
   realesrganCapHeight: { default: DEFAULT_REALESRGAN_CAP_HEIGHT, is: isRealEsrganCapHeight },
 };
@@ -47,12 +45,11 @@ export const DEFAULT_SETTINGS: Anime4KWebExtSettings = {
   quality: SETTINGS_SCHEMA.quality.default,
   backend: SETTINGS_SCHEMA.backend.default,
   statsEnabled: SETTINGS_SCHEMA.statsEnabled.default,
-  autoFullscreenEnabled: SETTINGS_SCHEMA.autoFullscreenEnabled.default,
   frameGenerationEnabled: SETTINGS_SCHEMA.frameGenerationEnabled.default,
   realesrganCapHeight: SETTINGS_SCHEMA.realesrganCapHeight.default,
 };
 
-export function readSetting<K extends keyof Anime4KWebExtSettings>(
+function readSetting<K extends keyof Anime4KWebExtSettings>(
   data: Record<string, unknown>,
   key: K,
 ): Anime4KWebExtSettings[K] {
@@ -72,14 +69,13 @@ export function defaultForSettingKey(key: string): string | number | boolean | u
 export function normalizeSettings(data: Record<string, unknown>): Anime4KWebExtSettings {
   const mode: EnhancementMode = isEnhancementMode(data.mode)
     ? data.mode
-    : ID_TO_MODE[String(data.selectedModeId ?? '')] ?? SETTINGS_SCHEMA.mode.default;
+    : SETTINGS_SCHEMA.mode.default;
   return {
     extensionEnabled: readSetting(data, 'extensionEnabled'),
     mode,
     quality: readSetting(data, 'quality'),
     backend: readSetting(data, 'backend'),
     statsEnabled: readSetting(data, 'statsEnabled'),
-    autoFullscreenEnabled: readSetting(data, 'autoFullscreenEnabled'),
     frameGenerationEnabled: readSetting(data, 'frameGenerationEnabled'),
     realesrganCapHeight: readSetting(data, 'realesrganCapHeight'),
   };
@@ -95,13 +91,11 @@ export function normalizeSettingChange(
     return field.is(raw) ? (raw as string | number | boolean) : undefined;
   }
   if (key === 'verboseLogging') return typeof raw === 'boolean' ? raw : undefined;
-  return typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean'
-    ? raw
-    : undefined;
+  return undefined;
 }
 
 export async function getSettings(): Promise<Anime4KWebExtSettings> {
-  const data = await chrome.storage.local.get([...Object.keys(SETTINGS_SCHEMA), 'selectedModeId']);
+  const data = await chrome.storage.local.get([...Object.keys(SETTINGS_SCHEMA)]);
   return normalizeSettings(data);
 }
 

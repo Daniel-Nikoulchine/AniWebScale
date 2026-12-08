@@ -1,5 +1,5 @@
-export const NATIVE_RETRY_BLOCKING_ERROR_CODES = ['protected_capture_blocked'] as const;
-export const NATIVE_RETRY_BLOCKING_STOP_REASONS = ['protected_content'] as const;
+const NATIVE_RETRY_BLOCKING_ERROR_CODES = ['protected_capture_blocked'] as const;
+const NATIVE_RETRY_BLOCKING_STOP_REASONS = ['protected_content'] as const;
 
 const BLOCKING_ERROR_CODES: ReadonlySet<string> = new Set(NATIVE_RETRY_BLOCKING_ERROR_CODES);
 const BLOCKING_STOP_REASONS: ReadonlySet<string> = new Set(NATIVE_RETRY_BLOCKING_STOP_REASONS);

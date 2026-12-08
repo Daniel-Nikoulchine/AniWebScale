@@ -1,15 +1,12 @@
 import { isNativeConfiguration } from '../native/protocol';
 import type { NativeConfiguration } from '../native/protocol';
 
-export const FALLBACK_REASONS = [
-  'eme',
-  'security-error',
-  'webgpu-unavailable',
-  'video-frame-import-failed',
-  'native-selected',
-] as const;
-
-export type NativeFallbackReason = (typeof FALLBACK_REASONS)[number];
+export type NativeFallbackReason =
+  | 'eme'
+  | 'security-error'
+  | 'webgpu-unavailable'
+  | 'video-frame-import-failed'
+  | 'native-selected';
 
 export interface NativeFallbackRequest {
   type: 'NATIVE_FALLBACK_REQUEST';

@@ -8,7 +8,7 @@ export function rewriteF16Bitcast(code) {
   );
 }
 
-export function installF16RewriteHook(gpu = (typeof navigator === 'undefined' ? undefined : navigator.gpu)) {
+function installF16RewriteHook(gpu = (typeof navigator === 'undefined' ? undefined : navigator.gpu)) {
   if (!gpu) return;
   const origRequestAdapter = gpu.requestAdapter.bind(gpu);
   gpu.requestAdapter = async (...args) => {
@@ -317,7 +317,7 @@ export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
 }
 
 const featherRampCache = new Map();
-function cachedFeatherRamp(length, featherWindow) {
+export function cachedFeatherRamp(length, featherWindow) {
   const key = length * 4096 + featherWindow;
   const hit = featherRampCache.get(key);
   if (hit) return hit;
@@ -651,8 +651,6 @@ async function runShapePinned(session, inputName, tensor, outputName, rebuildSes
     return await runWithTimeout(fresh.session);
   }
 }
-
-export { runShapePinned };
 
 function isShaderCompileError(error) {
   return /Invalid ShaderModule|failed to create.*compute pipeline/i.test(String(error));

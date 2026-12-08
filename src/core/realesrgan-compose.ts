@@ -1,5 +1,5 @@
 
-export interface RealEsrganComposeTile {
+interface RealEsrganComposeTile {
   x: number;
   y: number;
   width: number;
@@ -7,7 +7,7 @@ export interface RealEsrganComposeTile {
   rgb: Float32Array;
 }
 
-export interface ComposeBuffers {
+interface ComposeBuffers {
   descs: Uint32Array<ArrayBuffer>;
   data: Float32Array<ArrayBuffer>;
 }
@@ -160,41 +160,16 @@ export class RealEsrganGpuComposer {
   ): boolean {
     if (this.destroyed || tiles.length === 0) return false;
     if (outWidth > this.outputTexture.width || outHeight > this.outputTexture.height) return false;
-    let totalFloats = 0;
-    for (const tile of tiles) {
-      const expected = 3 * (tile.width * 4) * (tile.height * 4);
-      if (tile.rgb.length !== expected) {
-        throw new Error(`RealEsrganGpuComposer: tile expected ${expected} floats, got ${tile.rgb.length}.`);
-      }
-      totalFloats += expected;
-    }
+    const { descs, data } = buildComposeBuffers(tiles, featherWindow);
     const bindingLimit = this.device.limits?.maxStorageBufferBindingSize ?? Number.POSITIVE_INFINITY;
-    if (totalFloats * 4 > bindingLimit) return false;
+    if (data.byteLength > bindingLimit) return false;
 
     this.ensureDescBuffer(tiles.length);
-    this.ensureDataBuffer(totalFloats);
+    this.ensureDataBuffer(data.length);
     const descBuffer = this.descBuffer!;
     const dataBuffer = this.dataBuffer!;
 
-    const descs = new Uint32Array(tiles.length * DESC_U32_PER_TILE);
-    let offset = 0;
-    tiles.forEach((tile, index) => {
-      const upW = tile.width * 4;
-      const upH = tile.height * 4;
-      const base = index * DESC_U32_PER_TILE;
-      descs[base] = tile.x * 4;
-      descs[base + 1] = tile.y * 4;
-      descs[base + 2] = upW;
-      descs[base + 3] = upH;
-      descs[base + 4] = offset;
-      descs[base + 5] = featherWindow;
-      this.device.queue.writeBuffer(
-        dataBuffer,
-        offset * 4,
-        new Uint8Array(tile.rgb.buffer as ArrayBuffer, tile.rgb.byteOffset, tile.rgb.byteLength),
-      );
-      offset += 3 * upW * upH;
-    });
+    this.device.queue.writeBuffer(dataBuffer, 0, data);
 
     this.device.queue.writeBuffer(this.paramsBuffer, 0, new Uint32Array([outWidth, outHeight, tiles.length, 0]));
     this.device.queue.writeBuffer(descBuffer, 0, descs);

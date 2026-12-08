@@ -1,11 +1,11 @@
-import { ClampHighlights } from 'anime4k-webgpu/common';
+import { ClampHighlights } from '../../src/core/clamp-highlights';
 import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
 import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
 import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
-import { createAnime4KShaderDevice } from '../../src/shared/wgsl-rewrite';
+import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
@@ -34,8 +34,8 @@ async function initialize(fixtureBase64: string): Promise<void> {
   if (!navigator.gpu) throw new Error('WebGPU is unavailable');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('No WebGPU adapter was found');
-  const information = (adapter as GPUAdapter & { info?: { description?: string } }).info;
-  adapterDescription = information?.description || 'WebGPU adapter';
+  const information = adapter.info;
+  adapterDescription = information?.description || `${information?.vendor ?? ''} ${information?.architecture ?? ''}`.trim() || 'WebGPU adapter';
   device = await adapter.requestDevice();
   anime4kDevice = createAnime4KShaderDevice(device);
   sourceTexture = device.createTexture({
@@ -75,14 +75,32 @@ async function runGolden(
   quality: QualityTier,
   fixtureBase64: string,
   targetScale: 2 | 4,
+) {
+  await initialize(fixtureBase64);
+  const gpu = device as GPUDevice;
+  gpu.pushErrorScope('validation');
+  let validationError: GPUError | null;
+  let result: Awaited<ReturnType<typeof readGolden>>;
+  try {
+    result = await readGolden(gpu, mode, quality, targetScale);
+  } finally {
+    validationError = await gpu.popErrorScope();
+  }
+  if (validationError) throw new Error(validationError.message);
+  return result;
+}
+
+async function readGolden(
+  gpu: GPUDevice,
+  mode: Anime4KMode,
+  quality: QualityTier,
+  targetScale: 2 | 4,
 ): Promise<{
   adapter: string;
   base64: string;
   width: number;
   height: number;
 }> {
-  await initialize(fixtureBase64);
-  const gpu = device as GPUDevice;
   const pipelineDevice = anime4kDevice as GPUDevice;
   const input = sourceTexture as GPUTexture;
   const targetWidth = SOURCE_WIDTH * targetScale;
@@ -131,6 +149,10 @@ async function runGolden(
   if (width !== targetWidth || height !== targetHeight) {
     throw new Error(`Unexpected WebGPU output size ${width}x${height}`);
   }
+  await Promise.all([
+    prepareAnime4KConvs(pipelineDevice),
+    ...pipelines.map(pipeline => pipeline.prepare?.()),
+  ]);
 
   const readable = gpu.createTexture({
     size: [width, height, 1],
@@ -143,7 +165,7 @@ async function runGolden(
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
   });
   const encoder = gpu.createCommandEncoder();
-  pipelines.forEach(pipeline => pipeline.pass(encoder));
+  pipelines.forEach(pipeline => encodeAnime4KPass(pipeline, encoder));
   const pass = encoder.beginComputePass();
   pass.setPipeline(copyPipeline as GPUComputePipeline);
   pass.setBindGroup(0, gpu.createBindGroup({

@@ -38,10 +38,6 @@ declare module 'anime4k-webgpu/core' {
   }
 }
 
-declare module 'anime4k-webgpu/common' {
-  export const ClampHighlights: unknown;
-}
-
 declare module 'anime4k-webgpu/quality-m' {
   export const CNNM: unknown;
   export const CNNSoftM: unknown;

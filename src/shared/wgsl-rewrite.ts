@@ -230,7 +230,50 @@ export function clampTextureLoadCoordinates(source: string): string {
 
   if (replacements === 0) return source;
   chunks.push(source.slice(copiedThrough));
-  return `${PATCH_MARKER}\n${chunks.join('')}`;
+  return hoistComputeTextureDimensions(`${PATCH_MARKER}\n${chunks.join('')}`);
+}
+
+function hoistComputeTextureDimensions(source: string): string {
+  const computeHeader = /(@compute[\s\S]*?fn\s+computeMain\s*\([^)]*\)\s*\{)/;
+  const match = computeHeader.exec(source);
+  if (!match || match.index === undefined) return source;
+
+  const bodyStart = match.index + match[0].length;
+  let depth = 1;
+  let cursor = bodyStart;
+  while (cursor < source.length && depth > 0) {
+    if (source.startsWith('//', cursor)) {
+      cursor = skipLineComment(source, cursor);
+      continue;
+    }
+    if (source.startsWith('/*', cursor)) {
+      cursor = skipBlockComment(source, cursor);
+      continue;
+    }
+    if (source[cursor] === '{') depth += 1;
+    else if (source[cursor] === '}') depth -= 1;
+    cursor += 1;
+  }
+  if (depth !== 0) return source;
+
+  const bodyEnd = cursor - 1;
+  let body = source.slice(bodyStart, bodyEnd);
+  const dimPattern = /vec2i\(textureDimensions\((\w+)\)\)\s*-\s*vec2i\(1\)/g;
+  const counts = new Map<string, number>();
+  for (const m of body.matchAll(dimPattern)) {
+    counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+  }
+  const hoistedDecls: string[] = [];
+  for (const [tex, count] of counts) {
+    if (count < 2) continue;
+    const varName = `_max_${tex}`;
+    if (new RegExp(`\\b${varName}\\b`).test(body)) continue;
+    hoistedDecls.push(`  let ${varName}: vec2i = vec2i(textureDimensions(${tex})) - vec2i(1);`);
+    const perTex = new RegExp(`vec2i\\(textureDimensions\\(${tex}\\)\\)\\s*-\\s*vec2i\\(1\\)`, 'g');
+    body = body.replace(perTex, varName);
+  }
+  if (hoistedDecls.length === 0) return source;
+  return `${source.slice(0, bodyStart)}\n${hoistedDecls.join('\n')}${body}${source.slice(bodyEnd)}`;
 }
 
 export function preserveAnime4KIntermediateRange(source: string): string {
@@ -324,12 +367,7 @@ export interface FuseConvOptions {
   readonly expandDepth?: boolean;
 }
 
-export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): string | null {
-  if (shaders.length < 2) return null;
-  if (options?.expandDepth && shaders.length !== 3) return null;
-  const parsedList = shaders.map(parseConvShader);
-  if (parsedList.some(p => p === null)) return null;
-  const parsed = parsedList as ParsedConvShader[];
+function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions): string | null {
   const first = parsed[0];
   for (const p of parsed) {
     if (p.sampledNames.length !== first.sampledNames.length) return null;
@@ -344,24 +382,39 @@ export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): s
       relByKey.set(key, helper.rel);
     }
   }
-  const loadVarByKey = new Map<string, string>();
-  let loadBody = '';
+  interface TapGroup {
+    readonly sampledIndex: number;
+    readonly ox: number;
+    readonly oy: number;
+    readonly varName: string;
+    readonly uses: Array<{ outputIndex: number; mat: string; expr: string }>;
+  }
+  const tapGroups = new Map<string, TapGroup>();
   let loadCounter = 0;
-  const varFor = (sampledIndex: number, ox: number, oy: number): string => {
-    const key = `${sampledIndex}|${ox}|${oy}`;
-    const existing = loadVarByKey.get(key);
+  const tapGroupFor = (sampledIndex: number, ox: number, oy: number): TapGroup => {
+    const key = `${ox}|${oy}|${sampledIndex}`;
+    const existing = tapGroups.get(key);
     if (existing) return existing;
-    const name = `v${loadCounter}`;
+    const group: TapGroup = {
+      sampledIndex,
+      ox,
+      oy,
+      varName: `v${loadCounter}`,
+      uses: [],
+    };
     loadCounter += 1;
-    loadVarByKey.set(key, name);
-    loadBody += `  let ${name}: vec4f = textureLoad(${first.sampledNames[sampledIndex]}, vec2i(i32(pixel.x) + (${ox}), i32(pixel.y) + (${oy})), 0);\n`;
-    return name;
+    tapGroups.set(key, group);
+    return group;
   };
-  const termsPerOutput = parsed.map(p => p.terms.map(t => {
-    const helper = p.helpers.get(t.helperName) as HelperInfo;
-    const valueName = varFor(helper.sampledIndex, t.ox, t.oy);
-    return { mat: t.mat, expr: helperExpr(helper, valueName) };
-  }));
+  parsed.forEach((p, outputIndex) => {
+    for (const t of p.terms) {
+      const helper = p.helpers.get(t.helperName) as HelperInfo;
+      const group = tapGroupFor(helper.sampledIndex, t.ox, t.oy);
+      group.uses.push({ outputIndex, mat: t.mat, expr: helperExpr(helper, group.varName) });
+    }
+  });
+  const orderedGroups = [...tapGroups.values()].sort((a, b) =>
+    (a.oy - b.oy) || (a.ox - b.ox) || (a.sampledIndex - b.sampledIndex));
   const inputCount = first.sampledNames.length;
   const declarations = first.sampledNames.map((name, i) => `@group(0) @binding(${i}) var ${name}: texture_2d<f32>;`);
   if (options?.expandDepth) {
@@ -369,18 +422,21 @@ export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): s
     declarations.push(`@group(0) @binding(${inputCount + 1}) var tex_origin_depth: texture_2d<f32>;`);
     declarations.push(`@group(0) @binding(${inputCount + 2}) var tex_out_depth: texture_storage_2d<rgba16float, write>;`);
   } else {
-    shaders.forEach((_, o) => {
+    parsed.forEach((_, o) => {
       declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
     });
   }
   const max4Decl = [...relByKey.values()].some(Boolean)
     ? `\nfn max4(vector: vec4f, value: f32) -> vec4f {\n  return max(vector, vec4f(value));\n}\n`
     : '';
-  let body = loadBody;
-  shaders.forEach((_, o) => { body += `  var r${o}: vec4f = vec4f(0.0);\n`; });
-  termsPerOutput.forEach((terms, o) => {
-    for (const t of terms) body += `  r${o} += mat4x4<f32>(${t.mat}) * ${t.expr};\n`;
-  });
+  let body = '';
+  parsed.forEach((_, o) => { body += `  var r${o}: vec4f = vec4f(0.0);\n`; });
+  for (const group of orderedGroups) {
+    body += `  let ${group.varName}: vec4f = textureLoad(${first.sampledNames[group.sampledIndex]}, vec2i(i32(pixel.x) + (${group.ox}), i32(pixel.y) + (${group.oy})), 0);\n`;
+    for (const use of group.uses) {
+      body += `  r${use.outputIndex} += mat4x4<f32>(${use.mat}) * ${use.expr};\n`;
+    }
+  }
   parsed.forEach((p, o) => {
     if (p.bias !== null) body += `  r${o} += vec4f(${p.bias});\n`;
   });
@@ -394,23 +450,56 @@ export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): s
     body += `  let dim_out_depth: vec2u = textureDimensions(tex_origin_depth) * 2u;\n`;
     subpixels.forEach((subpixel, index) => {
       body += `  let out_xy_${index}: vec2u = vec2u(2u * pixel.x + ${subpixel.dx}u, 2u * pixel.y + ${subpixel.dy}u);\n`;
-      body += `  textureStore(tex_out_depth, out_xy_${index}, textureSampleLevel(tex_origin_depth, depthSampler, (vec2f(out_xy_${index}) + vec2f(0.5)) / vec2f(dim_out_depth), 0.0) + vec4f(r0.${subpixel.component}, r1.${subpixel.component}, r2.${subpixel.component}, r2.${subpixel.component}));\n`;
+      const diffExpr = parsed.length === 1
+        ? `vec4f(r0.${subpixel.component})`
+        : `vec4f(r0.${subpixel.component}, r1.${subpixel.component}, r2.${subpixel.component}, r2.${subpixel.component})`;
+      body += `  textureStore(tex_out_depth, out_xy_${index}, textureSampleLevel(tex_origin_depth, depthSampler, (vec2f(out_xy_${index}) + vec2f(0.5)) / vec2f(dim_out_depth), 0.0) + ${diffExpr});\n`;
     });
   } else {
-    shaders.forEach((_, o) => { body += `  textureStore(out_${o}, pixel.xy, r${o});\n`; });
+    parsed.forEach((_, o) => { body += `  textureStore(out_${o}, pixel.xy, r${o});\n`; });
   }
   return `${declarations.join('\n')}\n${max4Decl}\n@compute\n@workgroup_size(8, 8)\nfn computeMain(@builtin(global_invocation_id) pixel: vec3u) {\n${body}}\n`;
 }
 
-export function foldShaderIntoOrigin(shader: string): string | null {
-  const storageMatch = shader.match(/@group\(0\) @binding\((\d+)\) var (\w+): texture_storage_2d<rgba16float, write>;/);
-  if (!storageMatch) return null;
-  let out = shader.replace(
-    storageMatch[0],
-    `@group(0) @binding(${storageMatch[1]}) var tex_origin_fold: texture_2d<f32>;\n@group(0) @binding(${Number(storageMatch[1]) + 1}) var ${storageMatch[2]}: texture_storage_2d<rgba16float, write>;`,
-  );
-  out = out.replace(/textureStore\((\w+),\s*pixel\.xy,\s*result\);/, 'textureStore($1, pixel.xy, result + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));');
-  return out === shader ? null : out;
+export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): string | null {
+  if (shaders.length < 2) return null;
+  if (options?.expandDepth && shaders.length !== 3) return null;
+  const parsedList = shaders.map(parseConvShader);
+  if (parsedList.some(p => p === null)) return null;
+  return emitConvShaders(parsedList as ParsedConvShader[], options);
+}
+
+export function optimizeConvShader(shader: string): string | null {
+  const parsed = parseConvShader(shader);
+  if (!parsed) return null;
+  return emitConvShaders([parsed]);
+}
+
+export function expandSingleDepthConvShader(shader: string): string | null {
+  const parsed = parseConvShader(shader);
+  if (!parsed) return null;
+  return emitConvShaders([parsed], { expandDepth: true });
+}
+
+export function foldShaderIntoOrigin(shader: string, existingOriginVar?: string): string | null {
+  const storage = /@group\(0\)\s+@binding\((\d+)\)\s+var\s+(\w+):\s*texture_storage_2d<rgba16float, write>;/;
+  const output = storage.exec(shader);
+  if (!output) return null;
+  const store = new RegExp(`textureStore\\(${output[2]},\\s*pixel\\.xy,\\s*(result|r0)\\);`);
+  if (!store.test(shader)) return null;
+
+  if (existingOriginVar) {
+    const origin = new RegExp(`@group\\(0\\)\\s+@binding\\(\\d+\\)\\s+var\\s+${existingOriginVar}:\\s*texture_2d<f32>;`);
+    if (!origin.test(shader)) return null;
+    return shader.replace(store, `textureStore(${output[2]}, pixel.xy, $1 + textureLoad(${existingOriginVar}, vec2i(pixel.xy), 0));`);
+  }
+
+  if (Number(output[1]) >= 16) return null;
+  return shader.replace(store, `textureStore(${output[2]}, pixel.xy, $1 + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));`)
+    .replace(storage, [
+      `@group(0) @binding(${output[1]}) var tex_origin_fold: texture_2d<f32>;`,
+      `@group(0) @binding(${Number(output[1]) + 1}) var ${output[2]}: texture_storage_2d<rgba16float, write>;`,
+    ].join('\n'));
 }
 
 export function convGroupBase(shader: string): { base: string; index: number } | null {
@@ -423,30 +512,108 @@ export function convGroupBase(shader: string): { base: string; index: number } |
 
 interface VendorShaderPolicy {
   fuseConvShaders: typeof fuseConvShaders;
+  optimizeConvShader: typeof optimizeConvShader;
+  expandSingleDepthConvShader: typeof expandSingleDepthConvShader;
   foldShaderIntoOrigin: typeof foldShaderIntoOrigin;
   convGroupBase: typeof convGroupBase;
   stripOutOfBoundsGuard: typeof stripOutOfBoundsGuard;
+  dispatchCompute: typeof dispatchAnime4KCompute;
+  flushCompute: typeof flushCompute;
+}
+
+const computeBatches = new WeakMap<GPUCommandEncoder, GPUComputePassEncoder | null>();
+
+function flushCompute(encoder: GPUCommandEncoder): void {
+  const pass = computeBatches.get(encoder);
+  if (!pass) return;
+  pass.end();
+  computeBatches.set(encoder, null);
+}
+
+export function encodeAnime4KPass(
+  pipeline: { pass(encoder: GPUCommandEncoder): void },
+  encoder: GPUCommandEncoder,
+): void {
+  computeBatches.set(encoder, null);
+  try {
+    pipeline.pass(encoder);
+  } finally {
+    flushCompute(encoder);
+    computeBatches.delete(encoder);
+  }
+}
+
+export function dispatchAnime4KCompute(
+  encoder: GPUCommandEncoder,
+  pipeline: GPUComputePipeline,
+  group: GPUBindGroup,
+  width: number,
+  height: number,
+): void {
+  const batch = computeBatches.get(encoder);
+  const pass = batch ?? encoder.beginComputePass();
+  if (batch !== undefined) computeBatches.set(encoder, pass);
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(0, group);
+  pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+  if (batch === undefined) pass.end();
 }
 
 interface VendorCoreState {
-  byDevice: WeakMap<object, unknown[]>;
+  byDevice: WeakMap<GPUDevice, Array<{ prepare(): Promise<void> }>>;
   producerByTexture: WeakMap<object, unknown>;
   shaderPolicy?: VendorShaderPolicy;
 }
 
+const vendorCoreKey = Symbol.for('aniwebscale.core.v1');
+const scope = globalThis as unknown as { [symbol: symbol]: VendorCoreState | undefined };
+
+export function discardPendingAnime4KConvs(device: GPUDevice): void {
+  scope[vendorCoreKey]?.byDevice.delete(device);
+}
+
+export async function prepareAnime4KConvs(device: GPUDevice): Promise<void> {
+  const queue = scope[vendorCoreKey]?.byDevice.get(device);
+  if (!queue?.length || typeof device.createComputePipelineAsync !== 'function') return;
+  const preparation = queue.map(conv => conv.prepare());
+  queue.length = 0;
+  await Promise.all(preparation);
+}
+
+export class Anime4KComputePipeline {
+  private pipeline?: GPUComputePipeline;
+
+  constructor(
+    private readonly device: GPUDevice,
+    private readonly descriptor: GPUComputePipelineDescriptor,
+  ) {}
+
+  get(): GPUComputePipeline {
+    return this.pipeline ??= this.device.createComputePipeline(this.descriptor);
+  }
+
+  async prepare(): Promise<void> {
+    if (!this.pipeline && typeof this.device.createComputePipelineAsync === 'function') {
+      this.pipeline = await this.device.createComputePipelineAsync(this.descriptor);
+    }
+  }
+}
+
 function installVendorShaderPolicy(): void {
-  const key = Symbol.for('aniwebscale.core.v1');
-  const scope = globalThis as unknown as { [symbol: symbol]: VendorCoreState | undefined };
-  const state = scope[key] ?? (scope[key] = {
+  const state = scope[vendorCoreKey] ?? (scope[vendorCoreKey] = {
     byDevice: new WeakMap(),
     producerByTexture: new WeakMap(),
   });
   state.shaderPolicy = {
     fuseConvShaders,
+    optimizeConvShader,
+    expandSingleDepthConvShader,
     foldShaderIntoOrigin,
     convGroupBase,
     stripOutOfBoundsGuard,
-  };
+    dispatchCompute: dispatchAnime4KCompute,
+    flushCompute,
+    };
 }
 
 export function createAnime4KShaderDevice(
@@ -455,14 +622,47 @@ export function createAnime4KShaderDevice(
 ): GPUDevice {
   const createShaderModule = device.createShaderModule.bind(device);
   const createTexture = device.createTexture.bind(device);
+  const shaderModules = new Map<string, GPUShaderModule>();
+  const bindGroupLayouts = new Map<string, GPUBindGroupLayout>();
+  const pipelineLayouts = new WeakMap<GPUBindGroupLayout, GPUPipelineLayout>();
   installVendorShaderPolicy();
   return new Proxy(device, {
     get(target, property) {
       if (property === 'createShaderModule') {
-        return (descriptor: GPUShaderModuleDescriptor): GPUShaderModule => createShaderModule({
-          ...descriptor,
-          code: stripOutOfBoundsGuard(preserveAnime4KIntermediateRange(clampTextureLoadCoordinates(descriptor.code))),
-        });
+        return (descriptor: GPUShaderModuleDescriptor): GPUShaderModule => {
+          const cached = shaderModules.get(descriptor.code);
+          if (cached && !descriptor.compilationHints) return cached;
+          const module = createShaderModule({
+            ...descriptor,
+            code: stripOutOfBoundsGuard(preserveAnime4KIntermediateRange(clampTextureLoadCoordinates(descriptor.code))),
+          });
+          if (!descriptor.compilationHints) shaderModules.set(descriptor.code, module);
+          return module;
+        };
+      }
+      if (property === 'createBindGroupLayout') {
+        return (descriptor: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout => {
+          if (!Array.isArray(descriptor.entries)) return target.createBindGroupLayout(descriptor);
+          const key = JSON.stringify(descriptor.entries);
+          const cached = bindGroupLayouts.get(key);
+          if (cached) return cached;
+          const layout = target.createBindGroupLayout(descriptor);
+          bindGroupLayouts.set(key, layout);
+          return layout;
+        };
+      }
+      if (property === 'createPipelineLayout') {
+        return (descriptor: GPUPipelineLayoutDescriptor): GPUPipelineLayout => {
+          const layouts = descriptor.bindGroupLayouts;
+          if (descriptor.immediateSize || !Array.isArray(layouts) || layouts.length !== 1 || !layouts[0]) {
+            return target.createPipelineLayout(descriptor);
+          }
+          const cached = pipelineLayouts.get(layouts[0]);
+          if (cached) return cached;
+          const layout = target.createPipelineLayout(descriptor);
+          pipelineLayouts.set(layouts[0], layout);
+          return layout;
+        };
       }
       if (property === 'createTexture') {
         return (descriptor: GPUTextureDescriptor): GPUTexture => {

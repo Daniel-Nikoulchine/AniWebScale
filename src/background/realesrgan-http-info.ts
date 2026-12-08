@@ -2,18 +2,18 @@
 import { NATIVE_HOST_NAME, NATIVE_PROTOCOL_VERSION } from '../native/protocol';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 
-export interface RealEsrganHttpEndpointInfo {
+interface RealEsrganHttpEndpointInfo {
   ok: true;
   port: number;
   token: string;
 }
 
-export interface RealEsrganHttpEndpointFailure {
+interface RealEsrganHttpEndpointFailure {
   ok: false;
   message: string;
 }
 
-export type RealEsrganHttpEndpoint = RealEsrganHttpEndpointInfo | RealEsrganHttpEndpointFailure;
+type RealEsrganHttpEndpoint = RealEsrganHttpEndpointInfo | RealEsrganHttpEndpointFailure;
 
 interface EventLike<T extends (...args: never[]) => void = (...args: never[]) => void> {
   addListener(listener: T): void;
@@ -64,7 +64,7 @@ export class RealEsrganHttpInfoBroker {
     return this.inFlight;
   }
 
-  invalidate(): void {
+  private invalidate(): void {
     this.generation += 1;
     this.info = null;
     this.infoAt = 0;
@@ -73,10 +73,6 @@ export class RealEsrganHttpInfoBroker {
       this.port = null;
       try { port.disconnect(); } catch { void 0; }
     }
-  }
-
-  dispose(): void {
-    this.invalidate();
   }
 
   private ensureEndpoint(): Promise<RealEsrganHttpEndpoint> {

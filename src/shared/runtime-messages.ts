@@ -19,12 +19,12 @@ export type { NativePointerPayload };
 
 
 
-export interface EnhancementClaimRequest {
+interface EnhancementClaimRequest {
   type: 'ENHANCEMENT_CLAIM';
   videoId: string;
 }
 
-export interface EnhancementReleaseRequest {
+interface EnhancementReleaseRequest {
   type: 'ENHANCEMENT_RELEASE';
   videoId?: string;
 }
@@ -50,29 +50,29 @@ export interface NativePlaybackStateRequest {
   mediaTime: number;
 }
 
-export interface NativeResetConsentRequest {
+interface NativeResetConsentRequest {
   type: 'NATIVE_RESET_CONSENT';
   origin?: string;
 }
 
-export interface SettingsUpdatedRequest {
+interface SettingsUpdatedRequest {
   type: 'SETTINGS_UPDATED';
 }
 
-export interface SiteAccessSyncRequest {
+interface SiteAccessSyncRequest {
   type: 'SITE_ACCESS_SYNC';
 }
 
-export interface SiteAccessIframeRequest {
+interface SiteAccessIframeRequest {
   type: 'SITE_ACCESS_IFRAME_REQUEST';
   origin: string;
 }
 
-export interface RealEsrganHttpInfoRequest {
+interface RealEsrganHttpInfoRequest {
   type: 'REALESRGAN_HTTP_INFO';
 }
 
-export type RuntimeRequest =
+type RuntimeRequest =
   | EnhancementClaimRequest
   | EnhancementReleaseRequest
   | NativeFallbackRequest
@@ -97,7 +97,7 @@ function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-export type RuntimeRequestParseResult =
+type RuntimeRequestParseResult =
   | { kind: 'message'; message: RuntimeRequest }
   | { kind: 'invalid'; type: string; message: string; status?: 'denied' }
   | { kind: 'unknown' };
@@ -193,77 +193,76 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
 }
 
 
-export interface Anime4kForceStopMessage {
+interface Anime4kForceStopMessage {
   type: 'ANIME4K_FORCE_STOP';
   videoId: string;
 }
 
-export interface NativeConsentRequestMessage {
+interface NativeConsentRequestMessage {
   type: 'NATIVE_CONSENT_REQUEST';
   origin?: string;
 }
 
-export interface NativePrepareFullscreenMessage {
+interface NativePrepareFullscreenMessage {
   type: 'NATIVE_PREPARE_FULLSCREEN';
   sessionId: string;
   nonce: string;
   videoId?: string;
 }
 
-export interface NativeMeasureFullscreenMessage {
+interface NativeMeasureFullscreenMessage {
   type: 'NATIVE_MEASURE_FULLSCREEN';
   sessionId?: string;
   videoId?: string;
 }
 
-export interface NativeSetTitleNonceMessage {
+interface NativeSetTitleNonceMessage {
   type: 'NATIVE_SET_TITLE_NONCE';
   sessionId: string;
   nonce: string;
-  captureKind?: string;
 }
 
-export interface NativeRestoreSessionMessage {
+interface NativeRestoreSessionMessage {
   type: 'NATIVE_RESTORE_SESSION';
   sessionId?: string;
   nonce?: string;
   originalTitle?: string;
 }
 
-export interface NativeRestoreTitleMessage {
+interface NativeRestoreTitleMessage {
   type: 'NATIVE_RESTORE_TITLE';
   sessionId?: string;
   nonce?: string;
   originalTitle?: string;
 }
 
-export interface NativePointerEventMessage extends NativePointerPayload {
+interface NativePointerEventMessage extends NativePointerPayload {
   type: 'NATIVE_POINTER_EVENT';
 }
 
-export interface NativeMediaCommandEventMessage {
+interface NativeMediaCommandEventMessage {
   type: 'NATIVE_MEDIA_COMMAND_EVENT';
   command: NativeMediaCommandName;
   value?: number;
 }
 
-export interface NativeSessionEventMessage {
+interface NativeSessionEventMessage {
   type: 'NATIVE_SESSION_EVENT';
   event: NativeEvent;
 }
 
-export interface SiteAccessResultMessage {
+interface SiteAccessResultMessage {
   type: 'SITE_ACCESS_RESULT';
   origin: string;
   outcome: 'granted' | 'denied' | 'failed';
   applied?: boolean;
 }
 
-export interface SettingsApplyMessage {
+interface SettingsApplyMessage {
   type: 'SETTINGS_APPLY';
 }
 
-export type FrameMessage =
+type FrameMessage =
   | { type: 'ANIME4K_DIAGNOSTICS' }
   | SettingsApplyMessage
   | Anime4kForceStopMessage
@@ -278,7 +277,7 @@ export type FrameMessage =
   | NativeSessionEventMessage
   | SiteAccessResultMessage;
 
-export type FrameMessageParseResult =
+type FrameMessageParseResult =
   | { kind: 'message'; message: FrameMessage }
   | { kind: 'invalid'; type: string; message: string }
   | { kind: 'unknown' };
@@ -322,7 +321,7 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
       if (sessionId === undefined || nonce === undefined) {
         return frameInvalid(type, 'Invalid native session.');
       }
-      return { kind: 'message', message: { type, sessionId, nonce, captureKind: asString(value.captureKind) } };
+      return { kind: 'message', message: { type, sessionId, nonce } };
     }
     case 'NATIVE_RESTORE_SESSION':
       return {
@@ -446,10 +445,6 @@ export function nativeResetConsentMessage(origin?: string): NativeResetConsentRe
   return { type: 'NATIVE_RESET_CONSENT', ...(origin !== undefined ? { origin } : {}) };
 }
 
-export function realEsrganHttpInfoMessage(): RealEsrganHttpInfoRequest {
-  return { type: 'REALESRGAN_HTTP_INFO' };
-}
-
 export function nativeConsentRequestMessage(origin?: string): NativeConsentRequestMessage {
   return { type: 'NATIVE_CONSENT_REQUEST', ...(origin !== undefined ? { origin } : {}) };
 }
@@ -476,7 +471,6 @@ export function nativeMeasureFullscreenMessage(payload: {
 export function nativeSetTitleNonceMessage(payload: {
   sessionId: string;
   nonce: string;
-  captureKind?: string;
 }): NativeSetTitleNonceMessage {
   return { type: 'NATIVE_SET_TITLE_NONCE', ...payload };
 }
@@ -537,13 +531,13 @@ function readResponseEnvelope(
   };
 }
 
-export type StatusResponse = ResponseEnvelope;
+type StatusResponse = ResponseEnvelope;
 
 export function parseStatusResponse(value: unknown): StatusResponse {
   return readResponseEnvelope(value, 'ok').envelope;
 }
 
-export interface SettingsUpdatedResponseValue extends ResponseEnvelope {
+interface SettingsUpdatedResponseValue extends ResponseEnvelope {
   applied?: boolean;
 }
 
@@ -555,7 +549,7 @@ export function parseSettingsUpdatedResponse(value: unknown): SettingsUpdatedRes
   };
 }
 
-export interface SiteAccessIframeResponseValue extends ResponseEnvelope {
+interface SiteAccessIframeResponseValue extends ResponseEnvelope {
   outcome?: 'injected' | 'prompting' | 'suppressed';
 }
 
@@ -570,7 +564,7 @@ export function parseSiteAccessIframeResponse(value: unknown): SiteAccessIframeR
   };
 }
 
-export interface NativeFallbackResponseValue extends ResponseEnvelope {
+interface NativeFallbackResponseValue extends ResponseEnvelope {
   status?: 'started' | 'unavailable' | 'denied';
   sessionId?: string;
 }
@@ -587,14 +581,14 @@ export function parseNativeFallbackResponse(value: unknown): NativeFallbackRespo
   };
 }
 
-export interface NativeSessionIdentity {
+interface NativeSessionIdentity {
   sessionId: string;
   tabId: number;
   frameId: number;
   videoId: string;
 }
 
-export interface NativeMessageSenderIdentity {
+interface NativeMessageSenderIdentity {
   tabId?: number;
   frameId?: number;
 }
@@ -604,7 +598,7 @@ export interface NativeSessionControlMessage {
   videoId?: unknown;
 }
 
-export interface NativeMessageOriginSource {
+interface NativeMessageOriginSource {
   origin?: string;
   url?: string;
   tabUrl?: string;
@@ -656,14 +650,6 @@ export function isNativeSessionControlAuthorized(
     if (!hasVideoId || message.videoId !== session.videoId || frameId !== session.frameId) return false;
   }
   return true;
-}
-
-export function isNativeSessionSenderAuthorized(
-  session: NativeSessionIdentity,
-  sender: NativeMessageSenderIdentity,
-): boolean {
-  return sender.tabId === session.tabId
-    && (sender.frameId ?? 0) === session.frameId;
 }
 
 export function isNativePlaybackStateAuthorized(

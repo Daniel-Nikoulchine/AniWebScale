@@ -12,6 +12,7 @@ const bundle = path.join(root, '.tmp/shader-golden/webgpu/webgpu-golden.js');
 const outputArgument = process.argv.indexOf('--output-dir');
 const inputArgument = process.argv.indexOf('--input');
 const onlyArgument = process.argv.indexOf('--only');
+const vulkan = process.argv.includes('--vulkan');
 if (outputArgument < 0 || !process.argv[outputArgument + 1]
     || inputArgument < 0 || !process.argv[inputArgument + 1]) {
   throw new Error('Usage: node tests/golden/run-webgpu.mjs --input <96x54.rgba8> --output-dir <directory>');
@@ -44,6 +45,7 @@ const browser = await chromium.launch({
   args: [
     '--enable-unsafe-webgpu',
     '--ignore-gpu-blocklist',
+    ...(vulkan ? ['--enable-features=Vulkan', '--use-angle=vulkan', '--use-vulkan=native'] : []),
   ],
 });
 try {

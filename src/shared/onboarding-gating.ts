@@ -1,4 +1,4 @@
-export const SITE_ACCESS_ACKNOWLEDGED_KEY = 'siteAccessModelAcknowledged';
+const SITE_ACCESS_ACKNOWLEDGED_KEY = 'siteAccessModelAcknowledged';
 
 export function shouldReopenOnboarding(
   stored: Record<string, unknown>,

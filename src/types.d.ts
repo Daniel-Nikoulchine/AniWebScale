@@ -17,10 +17,7 @@ type EnhancementMode = 'OFF' | Anime4KMode | AiUpscaleMode;
 type QualityTier = GeneratedQualityTier;
 type RenderBackend = 'auto' | 'webgpu' | 'native';
 
-type RealEsrganPrecision = 'fp32' | 'fp16' | 'int8';
-
-type PerformanceTier = 'performance' | 'balanced' | 'quality' | 'ultra';
-type BaseMode = 'A' | 'B' | 'C' | 'A+A' | 'B+B' | 'C+A';
+type RealEsrganPrecision = 'fp32' | 'int8';
 
 interface Anime4KWebExtSettings {
   extensionEnabled: boolean;
@@ -28,7 +25,6 @@ interface Anime4KWebExtSettings {
   quality: QualityTier;
   backend: RenderBackend;
   statsEnabled: boolean;
-  autoFullscreenEnabled: boolean;
   frameGenerationEnabled: boolean;
   realesrganCapHeight: RealEsrganCapHeight;
 }
@@ -93,8 +89,6 @@ export {
   RenderBackend,
   RealEsrganCapHeight,
   RealEsrganPrecision,
-  PerformanceTier,
-  BaseMode,
   Anime4KWebExtSettings,
   LocalSettings,
   RenderStats,

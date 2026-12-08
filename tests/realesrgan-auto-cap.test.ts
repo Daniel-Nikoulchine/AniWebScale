@@ -24,14 +24,12 @@ describe('RealEsrganAutoCap', () => {
   it('starts at the user cap with no override', () => {
     const cap = new RealEsrganAutoCap(480);
     expect(cap.effectiveCap).toBe(480);
-    expect(cap.hasOverride).toBe(false);
   });
 
   it('steps down on overload and respects the cooldown', () => {
     const cap = new RealEsrganAutoCap(480);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 })).toBe(432);
     expect(cap.effectiveCap).toBe(432);
-    expect(cap.hasOverride).toBe(true);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 12_000 })).toBeNull();
     expect(cap.effectiveCap).toBe(432);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 + AUTO_CAP_DOWN_COOLDOWN_MS + 1 })).toBe(405);
@@ -55,11 +53,11 @@ describe('RealEsrganAutoCap', () => {
     const t0 = 40_000;
     expect(cap.onStats({ warning: false, inferMs: 10, frameBudgetMs: 41.7, now: t0 })).toBeNull();
     expect(cap.onStats({ warning: false, inferMs: 10, frameBudgetMs: 41.7, now: t0 + AUTO_CAP_UP_WINDOW_MS + 1 })).toBe(432);
-    expect(cap.hasOverride).toBe(true);
+    expect(cap.effectiveCap).toBe(432);
     const t1 = t0 + AUTO_CAP_UP_WINDOW_MS + 10_000;
     expect(cap.onStats({ warning: false, inferMs: 10, frameBudgetMs: 41.7, now: t1 })).toBeNull();
     expect(cap.onStats({ warning: false, inferMs: 10, frameBudgetMs: 41.7, now: t1 + AUTO_CAP_UP_WINDOW_MS + 1 })).toBe(480);
-    expect(cap.hasOverride).toBe(false);
+    expect(cap.effectiveCap).toBe(480);
   });
 
   it('does not step up without infer timings or budget', () => {
@@ -75,7 +73,6 @@ describe('RealEsrganAutoCap', () => {
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 })).toBe(432);
     cap.reset(405, 50_000);
     expect(cap.effectiveCap).toBe(405);
-    expect(cap.hasOverride).toBe(false);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 51_000 })).toBeNull();
   });
 });

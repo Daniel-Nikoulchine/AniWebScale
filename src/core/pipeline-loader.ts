@@ -12,9 +12,6 @@ type ModuleLoader = () => Promise<Record<string, unknown>>;
 type ConstructorLoader = () => Promise<PipelineConstructor>;
 
 const vendorLoaders: Record<string, ModuleLoader> = {
-  ClampHighlights: () => import(
-    'anime4k-webgpu/common'
-  ),
   CNNM: () => import('anime4k-webgpu/quality-m'),
   CNNSoftM: () => import('anime4k-webgpu/quality-m'),
   CNNx2M: () => import('anime4k-webgpu/quality-m'),
@@ -36,6 +33,7 @@ function generatedLoader(
 }
 
 const localLoaders: Record<string, ConstructorLoader> = {
+  ClampHighlights: async () => (await import('./clamp-highlights')).ClampHighlights,
   CNNSoftUL: generatedLoader('CNNSoftUL', () => import(
     'anime4k-model/cnn-soft-ul'
   )),
@@ -47,18 +45,13 @@ const localLoaders: Record<string, ConstructorLoader> = {
   )),
 };
 
-export interface PipelineLoaderDeps {
-  broker: ReturnType<typeof createProductionBroker>;
-  setupRuntime: typeof setupRealEsrganBrowserRuntime;
-}
-
 export type PipelineLoader = (className: string) => Promise<PipelineConstructor | null>;
 
-export function createPipelineLoader(overrides: Partial<PipelineLoaderDeps> = {}): PipelineLoader {
-  const broker = overrides.broker ?? createProductionBroker();
+function createPipelineLoader(): PipelineLoader {
+  const broker = createProductionBroker();
   const modelAssetsCache = new Map<string, Promise<RealEsrganModelAssets>>();
   const constructorCache = new Map<string, PipelineConstructor>();
-  const setupRuntime = overrides.setupRuntime ?? setupRealEsrganBrowserRuntime;
+  const setupRuntime = setupRealEsrganBrowserRuntime;
 
   function realEsrganLoader(className: string): ConstructorLoader {
     return async () => {

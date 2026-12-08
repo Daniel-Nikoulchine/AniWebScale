@@ -3,7 +3,12 @@ import {
   scheduleEffectsForTarget,
   scheduledEffectPipelineKey,
 } from '../shared/effect-scheduling';
-import { createAnime4KShaderDevice } from '../shared/wgsl-rewrite';
+import {
+  createAnime4KShaderDevice,
+  discardPendingAnime4KConvs,
+  encodeAnime4KPass,
+  prepareAnime4KConvs,
+} from '../shared/wgsl-rewrite';
 import { RendererInitializationError, RendererRuntimeError } from './errors';
 import { loadPipelineConstructor } from './pipeline-loader';
 import type { Anime4KPipeline } from './pipeline-types';
@@ -17,12 +22,11 @@ import {
 import { OverloadTracker } from './render-stats';
 import type { FrameGenerationHistory } from './frame-generation';
 import { EventScope } from '../shared/event-scope';
+import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 
 export const PRESENT_CURRENT_FRAME: Float32Array<ArrayBuffer> = new Float32Array([1, 0, 0, 0]);
 export const PRESENT_PREVIOUS_FRAME: Float32Array<ArrayBuffer> = new Float32Array([0, 0, 0, 0]);
 export const PRESENT_INTERMEDIATE_FRAME: Float32Array<ArrayBuffer> = new Float32Array([0.5, 0, 0, 0]);
-
-export const INTERPOLATION_UNIFORM_BINDING = 3 as const;
 
 const fullscreenQuadWGSL = `
 struct VertexOutput {
@@ -89,11 +93,9 @@ fn sampleCurrentAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) -> 
   let countX = select(1u, u32(clamp(ceil(footprint.x * 2.0), 2.0, 8.0)), footprint.x > 1.05);
   let countY = select(1u, u32(clamp(ceil(footprint.y * 2.0), 2.0, 8.0)), footprint.y > 1.05);
   var accumulated = vec4f(0.0);
-  for (var y: u32 = 0u; y < 8u; y += 1u) {
-    if (y >= countY) { continue; }
+  for (var y: u32 = 0u; y < countY; y += 1u) {
     let offsetY = ((f32(y) + 0.5) / f32(countY) - 0.5) * footprint.y;
-    for (var x: u32 = 0u; x < 8u; x += 1u) {
-      if (x >= countX) { continue; }
+    for (var x: u32 = 0u; x < countX; x += 1u) {
       let offsetX = ((f32(x) + 0.5) / f32(countX) - 0.5) * footprint.x;
       accumulated += textureSampleLevel(
         currentTexture,
@@ -110,11 +112,9 @@ fn samplePreviousAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) ->
   let countX = select(1u, u32(clamp(ceil(footprint.x * 2.0), 2.0, 8.0)), footprint.x > 1.05);
   let countY = select(1u, u32(clamp(ceil(footprint.y * 2.0), 2.0, 8.0)), footprint.y > 1.05);
   var accumulated = vec4f(0.0);
-  for (var y: u32 = 0u; y < 8u; y += 1u) {
-    if (y >= countY) { continue; }
+  for (var y: u32 = 0u; y < countY; y += 1u) {
     let offsetY = ((f32(y) + 0.5) / f32(countY) - 0.5) * footprint.y;
-    for (var x: u32 = 0u; x < 8u; x += 1u) {
-      if (x >= countX) { continue; }
+    for (var x: u32 = 0u; x < countX; x += 1u) {
       let offsetX = ((f32(x) + 0.5) / f32(countX) - 0.5) * footprint.x;
       accumulated += textureSampleLevel(
         previousTexture,
@@ -217,7 +217,6 @@ export interface RendererOptions {
   gpu?: RendererGpuProvider;
   onError?: (error: Error) => void;
   onFirstFrameRendered?: (source: HTMLVideoElement) => void;
-  onProgress?: (stage: string | null, current?: number, total?: number) => void;
   onStats?: (stats: RenderStats) => void;
 }
 
@@ -233,7 +232,6 @@ export class Renderer {
   private frameGenerationEnabled: boolean;
   private readonly onError?: (error: Error) => void;
   private readonly onFirstFrameRendered?: (source: HTMLVideoElement) => void;
-  private readonly onProgress?: RendererOptions['onProgress'];
   private readonly onStats?: RendererOptions['onStats'];
 
   private device!: GPUDevice;
@@ -303,7 +301,6 @@ export class Renderer {
     this.gpu = options.gpu ?? navigator.gpu;
     this.onError = options.onError;
     this.onFirstFrameRendered = options.onFirstFrameRendered;
-    this.onProgress = options.onProgress;
     this.onStats = options.onStats;
     this.videoFrameHandler = this.createVideoFrameHandler(this.video, this.videoSourceRevision);
     this.observePlaybackEvents();
@@ -331,22 +328,8 @@ export class Renderer {
 
   private async initialize(): Promise<void> {
     if (!this.gpu) throw new RendererInitializationError('WebGPU is not available in this browser.');
-    if (this.video.readyState < this.video.HAVE_METADATA) {
-      await new Promise<void>((resolve, reject) => {
-        const loaded = () => { cleanup(); resolve(); };
-        const failed = () => { cleanup(); reject(new Error('The video metadata could not be loaded.')); };
-        const stalled = window.setTimeout(failed, 10_000);
-        const cleanup = () => {
-          window.clearTimeout(stalled);
-          this.video.removeEventListener('loadedmetadata', loaded);
-          this.video.removeEventListener('error', failed);
-        };
-        this.video.addEventListener('loadedmetadata', loaded, { once: true });
-        this.video.addEventListener('error', failed, { once: true });
-      });
-    }
+    await waitForVideoMetadata(this.video);
 
-    this.onProgress?.('Initializing WebGPU...');
     await this.createDevice();
     this.context = this.canvas.getContext('webgpu') as unknown as GPUCanvasContext;
     if (!this.context) throw new RendererInitializationError('Could not create a WebGPU canvas context.');
@@ -356,8 +339,6 @@ export class Renderer {
     this.createSourceTexture();
     await this.initializePresentation();
     await this.commitPipelineGeneration();
-    this.onProgress?.(null);
-
     await this.processFrame();
     this.startFrameCallbacks();
   }
@@ -492,7 +473,6 @@ export class Renderer {
       { width: this.video.videoWidth, height: this.video.videoHeight },
       this.targetDimensions,
     );
-    this.onProgress?.('Compiling enhancement shaders...', 0, scheduled.effects.length);
     const pipelines: Anime4KPipeline[] = [];
     const pipelineTextures = new Set<GPUTexture>();
     let currentTexture = this.videoFrameTexture;
@@ -503,7 +483,6 @@ export class Renderer {
     try {
       for (let index = 0; index < scheduled.effects.length; index += 1) {
         const effect = scheduled.effects[index];
-        this.onProgress?.(`Compiling ${effect.name}...`, index + 1, scheduled.effects.length);
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (this.destroyed) throw new Error('Renderer was destroyed while compiling enhancement shaders.');
         const Constructor = await loadPipelineConstructor(effect.className);
@@ -537,7 +516,13 @@ export class Renderer {
           height *= effect.upscaleFactor ?? 1;
         }
       }
+      await Promise.all([
+        prepareAnime4KConvs(this.anime4kDevice),
+        ...pipelines.map(pipeline => pipeline.prepare?.()),
+      ]);
+      if (this.destroyed) throw new Error('Renderer was destroyed while compiling enhancement shaders.');
     } catch (error) {
+      discardPendingAnime4KConvs(this.anime4kDevice);
       this.destroyPipelineTextures(pipelineTextures);
       throw error;
     } finally {
@@ -632,7 +617,7 @@ export class Renderer {
     let encoder: GPUCommandEncoder;
     try {
       encoder = this.device.createCommandEncoder({ label: 'Anime4K frame' });
-      this.pipelines.forEach(pipeline => pipeline.pass(encoder));
+      this.pipelines.forEach(pipeline => encodeAnime4KPass(pipeline, encoder));
     } catch (error) {
       if (this.isSecurityError(error)) throw error;
       this.droppedFrames += 1;

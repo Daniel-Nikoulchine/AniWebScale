@@ -18,7 +18,7 @@ it('releases a session completed after its deadline without displacing the retry
   runtime.create.mockReset().mockImplementationOnce(() => new Promise(resolve => { finishLate = resolve; }));
   const factory = new RealEsrganSessionFactory({
     resolveModelUrl: name => name, threading: { numThreads: 1 },
-    execution: { preferFloat16: false, preferInt8: false },
+    execution: { preferInt8: false },
   });
   const failed = factory.createSession('RealEsrganX4', 1, 1).catch(error => error);
   await vi.advanceTimersByTimeAsync(30_000);

@@ -43,7 +43,6 @@ python3 tests/host-target-downscale.py                       # fp16 identity/box
 ANIWEBSCALE_NO_FP16=1 ANIWEBSCALE_FP32_BUDGET_MS=0 python3 tests/host-target-downscale.py
 python3 tests/host-http-transport.py                         # HTTP vs stdin parity
 ANIWEBSCALE_NO_FP16=1 python3 bench/wall-probe-e2e-sizes.py  # 15 fps budget
-.venv-realesrgan/bin/python bench/native-fp32-governor-evidence.py
 npm run bench:ncnn                                           # isolated GPU benchmark
 ```
 

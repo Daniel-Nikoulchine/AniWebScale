@@ -12,7 +12,7 @@ import {
   type ResponseEnvelope,
 } from '../shared/runtime-messages';
 
-export type NativeCaptureRect = NativeFallbackRequest['videoRect'];
+type NativeCaptureRect = NativeFallbackRequest['videoRect'];
 
 export interface NativeFallbackOutcome extends ResponseEnvelope {
   sessionId?: string;

@@ -68,9 +68,6 @@
   "diagnosticsCopyFailed": {
     "message": "Diagnose konnte nicht kopiert werden."
   },
-  "disablingExtension": {
-    "message": "Erweiterung wird deaktiviert..."
-  },
   "documentationLink": {
     "message": "Dokumentation und Support"
   },
@@ -79,9 +76,6 @@
   },
   "enableVerboseLogging": {
     "message": "Ausführliche Protokollierung aktivieren"
-  },
-  "enablingExtension": {
-    "message": "Erweiterung wird aktiviert..."
   },
   "enhancement": {
     "message": "Verbesserung"
@@ -100,12 +94,6 @@
   },
   "extensionName": {
     "message": "AniWebScale"
-  },
-  "extensionStatusChangeFailed": {
-    "message": "Erweiterungsstatus konnte nicht geändert werden."
-  },
-  "extensionStatusSavedNotApplied": {
-    "message": "Erweiterungsstatus gespeichert, konnte aber nicht angewendet werden."
   },
   "finishSetup": {
     "message": "Einrichtung abschließen"
@@ -196,9 +184,6 @@
   },
   "permissions": {
     "message": "Berechtigungen"
-  },
-  "processVideos": {
-    "message": "Videos in diesem Browser verarbeiten"
   },
   "quality": {
     "message": "Qualität"
@@ -314,9 +299,6 @@
   "statusUnavailable": {
     "message": "Nicht verfügbar"
   },
-  "statusWindowsOnly": {
-    "message": "Nur Windows"
-  },
   "switchDarkTheme": {
     "message": "Zum dunklen Design wechseln"
   },
@@ -418,9 +400,6 @@
   },
   "grantFine": {
     "message": "Die Freigabe gilt nur für diese Player-Domain. Du kannst sie jederzeit im Erweiterungs-Popup widerrufen."
-  },
-  "nativeConsentPrompt": {
-    "message": "AniWebScale erlauben, diesen Browser-Tab mit dem lokalen Windows-Renderer für {origin} aufzuzeichnen?\n\nDRM-Wiedergabe erfordert, dass die Hardwarebeschleunigung des Browsers deaktiviert und der Browser neu gestartet wird. Andernfalls kann geschütztes Video schwarz erscheinen. Der Renderer empfängt nur zusammengesetzte Pixel und umgeht DRM nicht."
   },
   "nativeWindowsAvailable": {
     "message": "Windows-Aufnahme verfügbar"

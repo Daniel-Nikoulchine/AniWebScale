@@ -1,9 +1,9 @@
 import type { Anime4KPipeline } from './pipeline-types';
-import { fuseConvShaders } from '../shared/wgsl-rewrite';
+import { Anime4KComputePipeline, dispatchAnime4KCompute, fuseConvShaders } from '../shared/wgsl-rewrite';
 
 export class FusedConv2d implements Anime4KPipeline {
   readonly outputTextures: GPUTexture[];
-  private readonly pipeline: GPUComputePipeline;
+  private readonly pipeline: Anime4KComputePipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly width: number;
   private readonly height: number;
@@ -49,19 +49,19 @@ export class FusedConv2d implements Anime4KPipeline {
       bindEntries.push({ binding: inputTextures.length + i, resource: texture.createView() });
     });
     this.bindGroup = options.device.createBindGroup({ label: `${name} bind group`, layout, entries: bindEntries });
-    this.pipeline = options.device.createComputePipeline({
+    this.pipeline = new Anime4KComputePipeline(options.device, {
       label: `${name} pipeline`,
       layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
       compute: { module, entryPoint: 'computeMain' },
     });
   }
 
+  prepare(): Promise<void> {
+    return this.pipeline.prepare();
+  }
+
   pass(encoder: GPUCommandEncoder): void {
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(this.height / 8));
-    pass.end();
+    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
   }
 
   getOutputTexture(): GPUTexture {
@@ -75,7 +75,7 @@ export class FusedConv2d implements Anime4KPipeline {
 
 export class FusedFinalDepthConv2d implements Anime4KPipeline {
   readonly outputTexture: GPUTexture;
-  private readonly pipeline: GPUComputePipeline;
+  private readonly pipeline: Anime4KComputePipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly width: number;
   private readonly height: number;
@@ -83,13 +83,11 @@ export class FusedFinalDepthConv2d implements Anime4KPipeline {
   constructor(options: {
     device: GPUDevice;
     inputTextures: GPUTexture[];
-    shaders: string[];
     originTexture: GPUTexture;
-    shaderWGSL?: string;
+    shaderWGSL: string;
     name?: string;
   }) {
-    const fused = options.shaderWGSL ?? fuseConvShaders(options.shaders, { expandDepth: true });
-    if (!fused) throw new Error('FusedFinalDepthConv2d: shaders cannot be fused with depth expansion');
+    const fused = options.shaderWGSL;
     const name = options.name ?? 'fused final depth conv2d';
     const inputTextures = [...options.inputTextures];
     const width = inputTextures[0].width;
@@ -124,19 +122,19 @@ export class FusedFinalDepthConv2d implements Anime4KPipeline {
     bindEntries.push({ binding: inputTextures.length + 1, resource: options.originTexture.createView() });
     bindEntries.push({ binding: inputTextures.length + 2, resource: this.outputTexture.createView() });
     this.bindGroup = options.device.createBindGroup({ label: `${name} bind group`, layout, entries: bindEntries });
-    this.pipeline = options.device.createComputePipeline({
+    this.pipeline = new Anime4KComputePipeline(options.device, {
       label: `${name} pipeline`,
       layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
       compute: { module, entryPoint: 'computeMain' },
     });
   }
 
+  prepare(): Promise<void> {
+    return this.pipeline.prepare();
+  }
+
   pass(encoder: GPUCommandEncoder): void {
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(this.height / 8));
-    pass.end();
+    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
   }
 
   getOutputTexture(): GPUTexture {
@@ -175,7 +173,7 @@ fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
 `;
 
 export class FusedDepthOverlay implements Anime4KPipeline {
-  private readonly pipeline: GPUComputePipeline;
+  private readonly pipeline: Anime4KComputePipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly outputTexture: GPUTexture;
   private readonly width: number;
@@ -226,19 +224,19 @@ export class FusedDepthOverlay implements Anime4KPipeline {
         { binding: 5, resource: this.outputTexture.createView() },
       ],
     });
-    this.pipeline = options.device.createComputePipeline({
+    this.pipeline = new Anime4KComputePipeline(options.device, {
       label: `${name} pipeline`,
       layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
       compute: { module, entryPoint: 'computeMain' },
     });
   }
 
+  prepare(): Promise<void> {
+    return this.pipeline.prepare();
+  }
+
   pass(encoder: GPUCommandEncoder): void {
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
-    pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(this.height / 8));
-    pass.end();
+    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
   }
 
   getOutputTexture(): GPUTexture {

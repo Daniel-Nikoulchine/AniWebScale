@@ -1,16 +1,9 @@
 import type { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
 
-export interface RealEsrganFrameJob<TCapture, TResult> {
+interface RealEsrganFrameJob<TCapture, TResult> {
   frame: number;
   capture: () => Promise<TCapture>;
   infer: (capture: TCapture) => Promise<TResult>;
-}
-
-export interface RealEsrganFrameJobGate {
-  claimPresentation(frame: number): boolean;
-  shouldStaleSkip(frame: number, threshold: number): boolean;
-  notePresentedDropped(): void;
-  noteStaleSkipped(): void;
 }
 
 export class RealEsrganFrameJobRunner<TCapture, TResult> {
@@ -82,10 +75,6 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
 
   public get staleSkippedFrames(): number {
     return this.staleSkippedCount;
-  }
-
-  public newestInFlightFrame(): number {
-    return this.scheduler.newestInFlightFrame();
   }
 
   public shouldStaleSkip(frame: number, threshold: number): boolean {

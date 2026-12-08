@@ -1,7 +1,6 @@
 import type { InferenceSession } from 'onnxruntime-web';
 import type { RealEsrganPrecision } from '../types';
 import {
-  realEsrganFp16ModelFileForClass,
   realEsrganInt8ModelFileForClass,
   realEsrganModelFileForClass,
   realEsrganStaticModelFileForShape,
@@ -11,15 +10,14 @@ import { buildFreeDimensionOverrides } from '../shared/realesrgan-ort-shape-pinn
 
 const SESSION_CREATE_TIMEOUT_MS = 30_000;
 
-export type ModelUrlResolver = (fileName: string) => string;
-export type ModelAssetExists = (fileName: string) => Promise<boolean>;
+type ModelUrlResolver = (fileName: string) => string;
+type ModelAssetExists = (fileName: string) => Promise<boolean>;
 
 export interface RealEsrganExecutionConfig {
-  preferFloat16: boolean;
   preferInt8: boolean;
 }
 
-export interface RealEsrganThreadingConfig {
+interface RealEsrganThreadingConfig {
   numThreads: number;
 }
 
@@ -31,7 +29,7 @@ export interface RealEsrganSessionConfig {
 }
 
 
-export interface CascadeLevel {
+interface CascadeLevel {
   numThreads: number;
   executionProviders: ReadonlyArray<'webgpu' | 'wasm'>;
 }
@@ -74,7 +72,7 @@ export class RealEsrganSessionFactory {
       return Promise.reject(new Error(`RealESRGAN session needs positive integer dims, got ${String(width)}x${String(height)}.`));
     }
     const effective: RealEsrganPrecision = precision
-      ?? (this.config.execution.preferInt8 ? 'int8' : this.config.execution.preferFloat16 ? 'fp16' : 'fp32');
+      ?? (this.config.execution.preferInt8 ? 'int8' : 'fp32');
     const cacheKey = `${className}_${width}x${height}_${effective}`;
     const cached = this.sessionCache.get(cacheKey);
     if (cached) return cached;
@@ -93,16 +91,12 @@ export class RealEsrganSessionFactory {
     });
     const operation = (async () => {
       const fp32FileName = realEsrganModelFileForClass(className);
-      const fp16FileName = realEsrganFp16ModelFileForClass(className);
       const int8FileName = realEsrganInt8ModelFileForClass(className);
       const assetExists = this.config.modelAssetExists;
       const useInt8 = effective === 'int8' && assetExists
         ? await assetExists(int8FileName)
         : false;
-      const useFloat16 = !useInt8 && effective === 'fp16' && assetExists
-        ? await assetExists(fp16FileName)
-        : false;
-      let fileName = useInt8 ? int8FileName : useFloat16 ? fp16FileName : fp32FileName;
+      let fileName = useInt8 ? int8FileName : fp32FileName;
       if (fileName === fp32FileName && assetExists) {
         const staticFile = realEsrganStaticModelFileForShape(width, height);
         if (staticFile && await assetExists(staticFile)) fileName = staticFile;

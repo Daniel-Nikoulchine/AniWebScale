@@ -25,16 +25,15 @@ describe('RealEsrganFrameJobRunner pacing delegation', () => {
     expect(runner.skippedFrames).toBe(2);
   });
 
-  it('newestInFlightFrame reflects marked-started frames', () => {
+  it('newest in-flight frame reflects marked-started frames', () => {
     const scheduler = new RealEsrganFrameScheduler();
     const runner = new RealEsrganFrameJobRunner<string, string>(scheduler);
-    expect(runner.newestInFlightFrame()).toBe(-1);
+    expect(scheduler.newestInFlightFrame()).toBe(-1);
 
     expect(runner.submit(inFlightJob(5))).toBe(true);
-    expect(runner.newestInFlightFrame()).toBe(5);
+    expect(scheduler.newestInFlightFrame()).toBe(5);
 
     expect(runner.submit(inFlightJob(9), 2)).toBe(true);
-    expect(runner.newestInFlightFrame()).toBe(9);
     expect(scheduler.newestInFlightFrame()).toBe(9);
   });
 

@@ -1,11 +1,8 @@
 import type { ActiveEnhancementRecord, NativeSessionRecord } from '../background-types';
 import {
   isNativeConfiguration,
-  isNativeEnhancementMode,
-  isNativeQuality,
-  type NativeConfiguration,
 } from '../native/protocol';
-import { migrateNativeSessionMetadata } from './session-recovery';
+import { NATIVE_SESSION_VERSION } from './session-recovery';
 
 const SESSION_STORAGE_KEY = 'anime4kNativeSessionV1';
 const ACTIVE_ENHANCEMENT_KEY = 'anime4kActiveEnhancementV1';
@@ -29,36 +26,19 @@ export class NativeSessionStore {
 
   async loadPersistedSession(): Promise<NativeSessionRecord | null> {
     const stored = await chrome.storage.local.get(SESSION_STORAGE_KEY);
-    const candidate = stored[SESSION_STORAGE_KEY] as (
-      Partial<NativeSessionRecord> & { preset?: unknown }
-    ) | undefined;
-    const metadata = candidate ? migrateNativeSessionMetadata(candidate) : null;
-    if (!candidate || !metadata || typeof candidate.tabId !== 'number') {
+    const candidate = stored[SESSION_STORAGE_KEY] as Partial<NativeSessionRecord> | undefined;
+    if (!candidate || candidate.version !== NATIVE_SESSION_VERSION || typeof candidate.tabId !== 'number') {
       return null;
     }
     const hasIdentity = (value: unknown): value is string =>
       typeof value === 'string' && value.length > 0;
     if (!hasIdentity(candidate.sessionId) || !hasIdentity(candidate.nonce)
-      || !hasIdentity(candidate.videoId) || !hasIdentity(candidate.origin)
+      || !hasIdentity(candidate.videoId)
       || !Number.isInteger(candidate.frameId)) {
       return null;
     }
-    const rawConfiguration = candidate.configuration ?? candidate.preset;
-    const configuration = isNativeConfiguration(rawConfiguration)
-      ? rawConfiguration
-      : rawConfiguration && typeof rawConfiguration === 'object'
-        && isNativeEnhancementMode((rawConfiguration as Record<string, unknown>).mode)
-        && isNativeQuality((rawConfiguration as Record<string, unknown>).quality)
-        ? {
-            mode: (rawConfiguration as { mode: NativeConfiguration['mode'] }).mode,
-            quality: (rawConfiguration as { quality: NativeConfiguration['quality'] }).quality,
-            frameGenerationEnabled: false,
-          }
-        : null;
-    if (!configuration) return null;
-    const normalized = { ...candidate };
-    delete normalized.preset;
-    return { ...normalized, ...metadata, configuration } as NativeSessionRecord;
+    if (!isNativeConfiguration(candidate.configuration)) return null;
+    return candidate as NativeSessionRecord;
   }
 
   async loadActiveEnhancement(): Promise<ActiveEnhancementRecord | null> {

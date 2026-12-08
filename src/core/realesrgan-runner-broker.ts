@@ -18,9 +18,9 @@ export function shouldRetryNativeRunner(missAt: number, now: number): boolean {
   return missAt > 0 && now - missAt >= NATIVE_RUNNER_RETRY_COOLDOWN_MS;
 }
 
-export type RealEsrganNativeEngine = 'ncnn' | 'srvgg';
+type RealEsrganNativeEngine = 'ncnn' | 'srvgg';
 
-export interface RealEsrganBrokerPrimitives {
+interface RealEsrganBrokerPrimitives {
   readStorageKey?: (key: string) => Promise<unknown>;
   now?: () => number;
   createNativeRunner?: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;

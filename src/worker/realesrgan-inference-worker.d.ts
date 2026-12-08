@@ -48,6 +48,8 @@ export declare function extractTilePlanar(
   outBuffer?: Float32Array,
 ): Float32Array;
 
+export declare function cachedFeatherRamp(length: number, featherWindow: number): Float32Array;
+
 export declare function unpackRgbaToTileBatch(
   rgba: Uint8Array,
   sourceWidth: number,
@@ -94,7 +96,7 @@ export declare function packedRgbaView(bytes: Uint8Array, length?: number): Uint
 
 export declare function packRgbaWord(r: number, g: number, b: number): number;
 
-export declare function installF16RewriteHook(gpu?: GPU): void;
+declare function installF16RewriteHook(gpu?: GPU): void;
 
 export declare function buildFreeDimensionOverrides(options: {
   batchSize: number;
@@ -132,7 +134,7 @@ export declare function getSession(
   wantGpuBuffer?: boolean,
 ): Promise<unknown>;
 
-export declare function runShapePinned(
+declare function runShapePinned(
   session: unknown,
   inputName: string,
   tensor: unknown,

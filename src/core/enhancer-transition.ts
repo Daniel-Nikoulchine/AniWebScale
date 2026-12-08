@@ -1,6 +1,6 @@
 import { createAsyncSerializer } from '../shared/async-serializer';
 
-export type BackendPhase = 'idle' | 'starting' | 'webgpu-active' | 'native-active';
+type BackendPhase = 'idle' | 'starting' | 'webgpu-active' | 'native-active';
 
 export class EnhancerTransition {
   private readonly serializer = createAsyncSerializer();
@@ -13,10 +13,6 @@ export class EnhancerTransition {
 
   get destroyed(): boolean {
     return this.destroyedFlag;
-  }
-
-  get isBusy(): boolean {
-    return this.phase !== 'idle';
   }
 
   get isActive(): boolean {
@@ -88,10 +84,6 @@ export class EnhancerTransition {
 
   invalidateReconcile(): void {
     this.reconcileRevision += 1;
-  }
-
-  currentReconcileToken(): number {
-    return this.reconcileRevision;
   }
 
   armNativeSwitch(revision: number, sessionId: string | null): void {

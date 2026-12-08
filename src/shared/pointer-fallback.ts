@@ -2,7 +2,7 @@ import type { NativeMediaCommandName } from '../native/protocol';
 
 export type DirectMediaCommand = Exclude<NativeMediaCommandName, 'play' | 'pause'>;
 
-export interface PointerFallbackInput {
+interface PointerFallbackInput {
   event: 'move' | 'down' | 'up' | 'wheel';
   button: number;
   descriptor: string;

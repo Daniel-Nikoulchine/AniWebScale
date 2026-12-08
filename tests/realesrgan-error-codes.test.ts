@@ -4,9 +4,15 @@ import {
   formatRealEsrganError,
   withRealEsrganCode,
   REALESRGAN_ERROR_CODES,
-  REALESRGAN_FATAL_ERROR_CODES,
   REALESRGAN_TRANSIENT_ERROR_CODES,
 } from '../src/shared/realesrgan-error-codes';
+
+const REALESRGAN_FATAL_ERROR_CODES = [
+  REALESRGAN_ERROR_CODES.WORKER_FAILED,
+  REALESRGAN_ERROR_CODES.WORKER_SPAWN_FAILED,
+  REALESRGAN_ERROR_CODES.WORKER_INIT_TIMEOUT,
+  REALESRGAN_ERROR_CODES.SESSION_CREATE_FAILED,
+];
 
 describe('failure taxonomy', () => {
   it('codes are unique kebab slugs', () => {
@@ -42,7 +48,7 @@ describe('failure taxonomy', () => {
   });
 
   it('fatal and transient sets do not overlap', () => {
-    const fatal = new Set(REALESRGAN_FATAL_ERROR_CODES);
+    const fatal = new Set<string>(REALESRGAN_FATAL_ERROR_CODES);
     for (const code of REALESRGAN_TRANSIENT_ERROR_CODES) expect(fatal.has(code)).toBe(false);
   });
 });

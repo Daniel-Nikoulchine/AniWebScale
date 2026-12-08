@@ -92,6 +92,3 @@ export function localizeDocument(root: ParentNode = document): void {
   }
 }
 
-export function relocalize(root: ParentNode = document): void {
-  localizeDocument(root);
-}

@@ -5,7 +5,7 @@ import {
   realEsrganErrorCodeOf,
 } from '../shared/realesrgan-error-codes';
 
-export interface RealEsrganRunnerGuardEvents {
+interface RealEsrganRunnerGuardEvents {
   maxTimeouts?: number;
   onTimeout?: (attempt: number, max: number, error: unknown) => void;
   onRunnerDead?: (error: unknown) => unknown;

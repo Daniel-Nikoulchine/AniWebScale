@@ -11,7 +11,7 @@ type UndoState =
   | { type: 'website'; patterns: string[] }
   | { type: 'native'; entries: { origin: string; allowed: boolean }[] };
 
-export interface PermissionController {
+interface PermissionController {
   renderWebsitePermissions: () => Promise<void>;
   renderNativePermissions: () => Promise<void>;
 }

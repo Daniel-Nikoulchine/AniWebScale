@@ -2,7 +2,7 @@ import type { EnhancementMode } from '../types';
 import { isProcessingEnabled, modeUsesQuality } from '../shared/presets';
 import { renderModeDescription } from './mode-select';
 
-export interface ModeUiElements {
+interface ModeUiElements {
   mode: HTMLSelectElement;
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;

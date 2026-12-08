@@ -1,5 +1,6 @@
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry.js';
 import { packedRgbaView } from './realesrgan-pixels.js';
+import { cachedFeatherRamp, extractTilePlanar, splitBatchedOutput } from './realesrgan-compose-kernels.js';
 
 function packPlanarRgba(
   planar: Float32Array,
@@ -73,13 +74,13 @@ export function rgbPlanarToPaddedRgba(
   return packPlanarRgba(planar, width, height, bytesPerRow, result);
 }
 
-export type TileInference = (
+type TileInference = (
   tileRgb: Float32Array,
   tileWidth: number,
   tileHeight: number,
 ) => Promise<Float32Array>;
 
-export interface ComposeOptions {
+interface ComposeOptions {
   inputRgb: Float32Array;
   width: number;
   height: number;
@@ -91,7 +92,7 @@ export interface ComposeOptions {
   weightSum?: Float32Array;
 }
 
-export interface ComposedResult {
+interface ComposedResult {
   rgb: Float32Array;
   width: number;
   height: number;
@@ -106,33 +107,11 @@ export function extractTileRgb(
   tileWidth: number,
   tileHeight: number,
 ): Float32Array {
-  const tilePixels = tileWidth * tileHeight;
-  const out = new Float32Array(3 * tilePixels);
-  const sourcePixels = sourceWidth * sourceHeight;
-  for (let c = 0; c < 3; c += 1) {
-    const srcPlane = inputRgb.subarray(c * sourcePixels, (c + 1) * sourcePixels);
-    const dstPlane = out.subarray(c * tilePixels, (c + 1) * tilePixels);
-    for (let row = 0; row < tileHeight; row += 1) {
-      const srcOffset = (y + row) * sourceWidth + x;
-      dstPlane.set(srcPlane.subarray(srcOffset, srcOffset + tileWidth), row * tileWidth);
-    }
-  }
-  return out;
+  return extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight);
 }
 
-const featherRampCache = new Map<number, Float32Array>();
-
 export function featherRamp(length: number, featherWindow: number): Float32Array {
-  const key = length * 4096 + featherWindow;
-  const hit = featherRampCache.get(key);
-  if (hit) return hit;
-  const ramp = new Float32Array(length);
-  for (let i = 0; i < length; i += 1) {
-    ramp[i] = Math.min(Math.min(i, length - 1 - i) + 1, featherWindow);
-  }
-  if (featherRampCache.size >= 64) featherRampCache.clear();
-  featherRampCache.set(key, ramp);
-  return ramp;
+  return cachedFeatherRamp(length, featherWindow);
 }
 
 export interface InferredTile {
@@ -180,11 +159,7 @@ export function splitBatchedOutputTiles(
   batched: Float32Array,
   tiles: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
 ): InferredTile[] {
-  const upPixels = (tiles[0]!.width * 4) * (tiles[0]!.height * 4);
-  return tiles.map((tile, b) => ({
-    ...tile,
-    rgb: batched.subarray(b * 3 * upPixels, (b + 1) * 3 * upPixels),
-  }));
+  return splitBatchedOutput(batched, tiles);
 }
 
 export function composeTileResults(

@@ -34,12 +34,6 @@ export class RealEsrganBufferPool {
     }
   }
 
-  get pooledCount(): number {
-    let count = 0;
-    for (const list of this.buffers.values()) count += list.length;
-    return count;
-  }
-
   clear(): void {
     this.buffers.clear();
     this.pooledBytes = 0;

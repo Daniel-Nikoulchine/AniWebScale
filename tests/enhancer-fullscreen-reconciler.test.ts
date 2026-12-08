@@ -21,7 +21,7 @@ function createHarness() {
   enhancer.destroyed = false;
   enhancer.video = video;
   enhancer.videoId = 'video-1';
-  enhancer.currentSettings = { ...DEFAULT_SETTINGS, autoFullscreenEnabled: true };
+  enhancer.currentSettings = { ...DEFAULT_SETTINGS };
   enhancer.renderer = null;
   enhancer.transitions = new EnhancerTransition();
   enhancer.native = {
@@ -59,13 +59,12 @@ function createHarness() {
 }
 
 describe('shouldMarkAutoFullscreen', () => {
-  it('requires opted-in automation and an enabled processing mode', () => {
+  it('requires an enabled processing mode', () => {
     expect(shouldMarkAutoFullscreen(null)).toBe(false);
-    expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: true, mode: 'A' })).toBe(true);
-    expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: false, mode: 'A' })).toBe(false);
-    expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: true, mode: 'OFF' })).toBe(false);
+    expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, mode: 'A' })).toBe(true);
+    expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, mode: 'OFF' })).toBe(false);
     expect(shouldMarkAutoFullscreen({
-      ...DEFAULT_SETTINGS, autoFullscreenEnabled: true, mode: 'OFF', frameGenerationEnabled: true,
+      ...DEFAULT_SETTINGS, mode: 'OFF', frameGenerationEnabled: true,
     })).toBe(true);
   });
 });
@@ -84,17 +83,14 @@ describe('VideoEnhancer fullscreen reconcile', () => {
 
   it('applies and clears the auto-fullscreen marker', () => {
     const harness = createHarness();
-    harness.enhancer.applyAutoFullscreenMarker({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: true, mode: 'A' });
+    harness.enhancer.applyAutoFullscreenMarker({ ...DEFAULT_SETTINGS, mode: 'A' });
     expect(harness.video.setAttribute).toHaveBeenCalledWith(ANIME4K_FULLSCREEN_AUTO_ATTR, 'true');
-
-    harness.enhancer.applyAutoFullscreenMarker({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: false, mode: 'A' });
-    expect(harness.video.removeAttribute).toHaveBeenCalledWith(ANIME4K_FULLSCREEN_AUTO_ATTR);
   });
 
   it('clears the marker after destroy even for an enabled config', () => {
     const harness = createHarness();
     harness.setDestroyed(true);
-    harness.enhancer.applyAutoFullscreenMarker({ ...DEFAULT_SETTINGS, autoFullscreenEnabled: true, mode: 'A' });
+    harness.enhancer.applyAutoFullscreenMarker({ ...DEFAULT_SETTINGS, mode: 'A' });
     expect(harness.video.setAttribute).not.toHaveBeenCalled();
     expect(harness.video.removeAttribute).toHaveBeenCalledWith(ANIME4K_FULLSCREEN_AUTO_ATTR);
   });

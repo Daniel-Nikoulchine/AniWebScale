@@ -114,7 +114,8 @@ describe('VideoEnhancer native session events', () => {
     harness.setAbandoned(true, 'session-old');
     harness.fire({ type: 'stopped', sessionId: 'session-old' });
 
-    expect(harness.enhancer.transitions.isBusy).toBe(false);
+    expect(harness.enhancer.transitions.isStarting).toBe(false);
+    expect(harness.enhancer.transitions.isActive).toBe(false);
     expect(harness.enhancer.nativeSessionId).toBeNull();
     expect(harness.onSessionTerminated).not.toHaveBeenCalled();
   });
@@ -126,7 +127,6 @@ describe('VideoEnhancer native session events', () => {
 
     expect(harness.onSessionTerminated).toHaveBeenCalledWith({
       message: 'host exploded',
-      retryCaptureAfterFailedExit: false,
     });
     expect(harness.scheduleReconcile).not.toHaveBeenCalled();
   });
@@ -143,7 +143,6 @@ describe('VideoEnhancer native session events', () => {
 
     expect(harness.onSessionTerminated).toHaveBeenCalledWith({
       message: null,
-      retryCaptureAfterFailedExit: true,
     });
     expect(harness.scheduleReconcile).toHaveBeenCalledWith(250);
   });

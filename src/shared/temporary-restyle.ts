@@ -1,4 +1,4 @@
-export interface TemporaryInlineStyle {
+interface TemporaryInlineStyle {
   originalValue: string;
   originalPriority: string;
   appliedValue: string;

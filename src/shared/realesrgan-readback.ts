@@ -3,7 +3,7 @@ import { ensureByteToF32, isLittleEndian, packedRgbaView } from './realesrgan-pi
 
 export type ReadbackFormat = 'rgba8unorm' | 'rgba16float';
 
-export interface ReadbackPlan {
+interface ReadbackPlan {
   bytesPerRow: number;
   byteLength: number;
 }
@@ -23,13 +23,6 @@ export function planReadback(
   const bytesPerPixel = BYTES_PER_PIXEL[format];
   if (!bytesPerPixel) throw new Error(`Unsupported readback format: ${format}`);
   const tightRowBytes = width * bytesPerPixel;
-  const bytesPerRow = Math.ceil(tightRowBytes / COPY_BYTES_PER_ROW_ALIGNMENT)
-    * COPY_BYTES_PER_ROW_ALIGNMENT;
-  return { bytesPerRow, byteLength: bytesPerRow * height };
-}
-
-export function planUpload(width: number, height: number): ReadbackPlan {
-  const tightRowBytes = width * 4;
   const bytesPerRow = Math.ceil(tightRowBytes / COPY_BYTES_PER_ROW_ALIGNMENT)
     * COPY_BYTES_PER_ROW_ALIGNMENT;
   return { bytesPerRow, byteLength: bytesPerRow * height };
@@ -184,7 +177,7 @@ export function copyMappedRange(
   out.set(view);
 }
 
-export interface PlanarRgbReadback {
+interface PlanarRgbReadback {
   data: Float32Array;
   channels: 3;
 }

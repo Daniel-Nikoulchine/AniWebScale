@@ -1,4 +1,4 @@
-export interface IntrinsicCaptureStageInput {
+interface IntrinsicCaptureStageInput {
   intrinsicWidth: number;
   intrinsicHeight: number;
   viewportWidth: number;

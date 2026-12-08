@@ -1,5 +1,5 @@
 import * as Anime4K from 'anime4k-webgpu';
-import { ClampHighlights } from 'anime4k-webgpu/common';
+import { ClampHighlights } from '../../src/core/clamp-highlights';
 import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
 import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
 import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
@@ -8,7 +8,7 @@ import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { GENERATED_ANIME4K_WEBGPU_MODELS } from '../../.tmp/anime4k-bench/generated-anime4k-webgpu-models';
 import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
 import { createAnime4kWebgpuPipelineClass } from './anime4k-webgpu-pipeline';
-import { createAnime4KShaderDevice } from '../../src/shared/wgsl-rewrite';
+import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
@@ -188,6 +188,12 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
   let built: { pipelines: Anime4KPipeline[]; classNames: string[]; width: number; height: number };
   try {
     built = buildPipelines(gpu, pipelineDevice, input, spec);
+    if (spec.variant === 'production') {
+      await Promise.all([
+        prepareAnime4KConvs(pipelineDevice),
+        ...built.pipelines.map(pipeline => pipeline.prepare?.()),
+      ]);
+    }
   } catch (error) {
     errors.push(`build: ${String(error)}`);
     built = { pipelines: [], classNames: [], width: 0, height: 0 };
@@ -219,7 +225,8 @@ async function runBench(spec: BenchSpec): Promise<BenchResult> {
     };
     if (querySet) marker(0);
     pipelines.forEach((pipeline, index) => {
-      pipeline.pass(encoder);
+      if (spec.variant === 'production') encodeAnime4KPass(pipeline, encoder);
+      else pipeline.pass(encoder);
       if (querySet) marker(index + 1);
     });
     if (querySet) {

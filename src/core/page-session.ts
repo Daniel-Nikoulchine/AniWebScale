@@ -95,7 +95,6 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
       const { originalTitle } = isolation.applyNonceTitle(
         message.sessionId,
         message.nonce,
-        message.captureKind,
       );
       return { ok: true, originalTitle };
     }

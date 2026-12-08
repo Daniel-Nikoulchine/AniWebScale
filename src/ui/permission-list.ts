@@ -4,7 +4,7 @@ export interface PermissionListEntry {
   stateClass: string;
 }
 
-export interface PermissionListOptions {
+interface PermissionListOptions {
   container: HTMLElement;
   clearButton: HTMLButtonElement;
   entries: readonly PermissionListEntry[];

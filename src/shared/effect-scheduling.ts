@@ -1,6 +1,6 @@
 import type { Dimensions, EnhancementEffect } from '../types';
 
-export interface ScheduledEffects {
+interface ScheduledEffects {
   effects: EnhancementEffect[];
   finalDimensions: Dimensions;
 }

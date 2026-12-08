@@ -2,9 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { EnhancerTransition } from '../src/core/enhancer-transition';
 
 describe('EnhancerTransition phase', () => {
-  it('starts idle and not busy', () => {
+  it('starts idle', () => {
     const transitions = new EnhancerTransition();
-    expect(transitions.isBusy).toBe(false);
     expect(transitions.isStarting).toBe(false);
     expect(transitions.isActive).toBe(false);
     expect(transitions.isNativeActive).toBe(false);
@@ -15,7 +14,6 @@ describe('EnhancerTransition phase', () => {
     const transitions = new EnhancerTransition();
     const first = transitions.begin();
     expect(transitions.isStarting).toBe(true);
-    expect(transitions.isBusy).toBe(true);
     const second = transitions.begin();
     expect(transitions.isStarting).toBe(true);
     expect(second).toBeGreaterThan(first);
@@ -43,13 +41,12 @@ describe('EnhancerTransition phase', () => {
     transitions.begin();
     transitions.markNativeActive();
     transitions.markIdle();
-    expect(transitions.isBusy).toBe(false);
     expect(transitions.isStarting).toBe(false);
 
     transitions.begin();
     transitions.markWebGPUActive();
     transitions.destroy();
-    expect(transitions.isBusy).toBe(false);
+    expect(transitions.isWebGPUActive).toBe(false);
     transitions.markNativeActive();
     expect(transitions.isNativeActive).toBe(false);
   });
@@ -128,7 +125,6 @@ describe('EnhancerTransition revisions and queue', () => {
     expect(transitions.isReconcileCurrent(reconcile)).toBe(true);
     expect(transitions.isCurrent(reconcile)).toBe(false);
     expect(transitions.isReconcileCurrent(transition)).toBe(false);
-    expect(transitions.currentReconcileToken()).toBe(reconcile);
   });
 
   it('invalidates earlier reconcile tokens when a newer reconcile begins or is invalidated', () => {
@@ -140,7 +136,9 @@ describe('EnhancerTransition revisions and queue', () => {
 
     transitions.invalidateReconcile();
     expect(transitions.isReconcileCurrent(second)).toBe(false);
-    expect(transitions.currentReconcileToken()).toBeGreaterThan(second);
+    const third = transitions.beginReconcile();
+    expect(third).toBeGreaterThan(second);
+    expect(transitions.isReconcileCurrent(third)).toBe(true);
   });
 });
 

@@ -1,11 +1,11 @@
-export interface VideoCaptureRegion {
+interface VideoCaptureRegion {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export interface VideoCaptureRegionInput {
+interface VideoCaptureRegionInput {
   left: number;
   top: number;
   width: number;

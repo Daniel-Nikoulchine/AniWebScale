@@ -366,7 +366,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     (video as unknown as Record<string, unknown>).isConnected = false;
     const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
 
-    await enhancer.reconcileFullscreen(enhancer.transitions.currentReconcileToken());
+    await enhancer.reconcileFullscreen(enhancer.transitions.beginReconcile());
 
     expect(stop).not.toHaveBeenCalled();
   });
@@ -377,13 +377,13 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
     enhancer.scheduleReconcile(90);
     expect(enhancer.reconcileDebounceTimer).toBe(72);
-    const tokenBeforeStop = enhancer.transitions.currentReconcileToken();
+    const tokenBeforeStop = enhancer.transitions.beginReconcile();
 
     await enhancer.stopEnhancement();
 
     expect(clearTimeout).toHaveBeenCalledWith(72);
     expect(enhancer.reconcileDebounceTimer).toBeUndefined();
-    expect(enhancer.transitions.currentReconcileToken()).toBeGreaterThan(tokenBeforeStop);
+    expect(enhancer.transitions.isReconcileCurrent(tokenBeforeStop)).toBe(false);
   });
 
   it('exits the fullscreen layout when an automatic start commits no backend', async () => {
@@ -394,7 +394,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
       .mockReturnValue(video as unknown as HTMLVideoElement);
     const hasContext = vi.spyOn(fullscreenContext, 'hasContext').mockReturnValue(true);
     try {
-      await enhancer.reconcileFullscreen(enhancer.transitions.currentReconcileToken());
+      await enhancer.reconcileFullscreen(enhancer.transitions.beginReconcile());
     } finally {
       hasContext.mockRestore();
       preferred.mockRestore();

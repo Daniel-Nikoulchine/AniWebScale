@@ -2,18 +2,17 @@ import '../common-vars.css';
 import '../form-controls.css';
 import './onboarding.css';
 import type { EnhancementMode, QualityTier, RenderBackend } from '../../types';
-import { renderEnhancementSelects, refreshEnhancementControlLabels, renderEnhancementToggles } from '../enhancement-controls';
+import { renderEnhancementSelects, renderEnhancementToggles } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
 import { DEFAULT_SETTINGS, getSettings } from '../../utils/settings';
 import { readTheme, type ThemeMode } from '../../utils/settings-change';
 import { themeManager } from '../theme-manager';
 import { applySettings } from '../../utils/settings-change';
-import { relocalize, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
+import { localizeDocument, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 
 document.addEventListener('DOMContentLoaded', async () => {
   await initI18n();
-  relocalize();
-  themeManager.getTheme();
+  localizeDocument();
   const finish = document.getElementById('finish') as HTMLButtonElement;
   const stored = await getSettings().catch(() => null);
   const controls = renderEnhancementSelects(
@@ -38,8 +37,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   language.value = getUiLanguage();
   language.addEventListener('change', () => {
     void setUiLanguage(language.value as UiLanguage).then(() => {
-      relocalize();
-      refreshEnhancementControlLabels(controls);
+      localizeDocument();
     });
   });
 

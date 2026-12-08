@@ -159,7 +159,7 @@ export function composeTilesToRgba8(tiles, outWidth, outHeight, featherWindow) {
 }
 
 const featherRampCache = new Map();
-function cachedFeatherRamp(length, featherWindow) {
+export function cachedFeatherRamp(length, featherWindow) {
   const key = length * 4096 + featherWindow;
   const hit = featherRampCache.get(key);
   if (hit) return hit;

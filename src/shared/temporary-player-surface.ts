@@ -68,7 +68,7 @@ function ensureExitHook(): void {
   });
 }
 
-export interface FullscreenExitWatch {
+interface FullscreenExitWatch {
   confirmEntry(): void;
   stop(): void;
 }

@@ -265,7 +265,7 @@ export class OverlayManager {
       const r = stats.realesrgan;
       const composePath = r.gpuComposePct >= MAJORITY_PCT ? 'gpu' : 'cpu';
       const worker = runnerLabelForStats(r);
-      const precision = r.precision === 'fp16' ? 'FP16' : r.precision === 'int8' ? 'INT8' : 'FP32';
+      const precision = r.precision === 'int8' ? 'INT8' : 'FP32';
       const head = typeof r.enhancedFps === 'number' && typeof r.count === 'number'
         ? `${stats.fps.toFixed(1)} present / ${r.enhancedFps.toFixed(1)} enhance FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped (${r.count} enhanced)`
         : `${stats.fps.toFixed(1)} FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped`;

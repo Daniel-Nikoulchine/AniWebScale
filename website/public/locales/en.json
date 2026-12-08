@@ -98,9 +98,6 @@
   "diagnosticsCopyFailed": {
     "message": "Could not copy diagnostics."
   },
-  "disablingExtension": {
-    "message": "Disabling extension..."
-  },
   "dlGithub": {
     "message": "Follow development on GitHub →"
   },
@@ -122,9 +119,6 @@
   "enableVerboseLogging": {
     "message": "Enable verbose logging"
   },
-  "enablingExtension": {
-    "message": "Enabling extension..."
-  },
   "enhancement": {
     "message": "Enhancement"
   },
@@ -142,12 +136,6 @@
   },
   "extensionName": {
     "message": "AniWebScale"
-  },
-  "extensionStatusChangeFailed": {
-    "message": "Could not change extension status."
-  },
-  "extensionStatusSavedNotApplied": {
-    "message": "Extension status saved, but could not be applied."
   },
   "faq1A": {
     "message": "No. Enhancement runs locally on your GPU or, when explicitly enabled, through the local native Windows renderer."
@@ -554,9 +542,6 @@
   "privacyTitle": {
     "message": "Privacy,<br><em>plain and simple.</em>"
   },
-  "processVideos": {
-    "message": "Process videos in this browser"
-  },
   "profileBestAt2x": {
     "message": "Best at 2x+"
   },
@@ -742,9 +727,6 @@
   },
   "statusUnavailable": {
     "message": "Unavailable"
-  },
-  "statusWindowsOnly": {
-    "message": "Windows only"
   },
   "storeAvailableFor": {
     "message": "AVAILABLE FOR"
@@ -949,9 +931,6 @@
   },
   "grantFine": {
     "message": "The grant covers this player domain only. You can revoke it anytime from the extension popup."
-  },
-  "nativeConsentPrompt": {
-    "message": "Allow AniWebScale to capture this browser tab with the local Windows renderer for {origin}?\n\nDRM playback requires browser hardware acceleration to be disabled and the browser restarted. Otherwise protected video may appear black. The renderer only receives composited pixels and does not bypass DRM."
   },
   "quickProfile": {
     "message": "Profile"

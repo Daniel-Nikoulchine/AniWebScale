@@ -1,4 +1,4 @@
-import { walkElementTree } from './dom-tree-walker';
+import { walkTree } from './dom-tree-walker';
 import { clampNativePointerCoords } from '../native/protocol';
 import { resolveNativePointerGesture } from '../shared/native-gesture-resolution';
 import type { NativePointerPayload } from '../shared/runtime-messages';
@@ -13,14 +13,14 @@ import {
   type IntrinsicCaptureStage,
 } from '../shared/intrinsic-capture';
 
-export const VIDEO_ID_ATTRIBUTE = 'data-anime4k-video-id';
+const VIDEO_ID_ATTRIBUTE = 'data-anime4k-video-id';
 const NATIVE_ROOT_ATTRIBUTE = 'data-anime4k-native-root';
 const NATIVE_VIDEO_ATTRIBUTE = 'data-anime4k-native-video';
 const NATIVE_DOCUMENT_ATTRIBUTE = 'data-anime4k-native-document';
 const NATIVE_KEEP_ATTRIBUTE = 'data-anime4k-native-keep';
 const NATIVE_STYLE_ID = 'anime4k-native-isolation-style';
 
-export interface IsolationState {
+interface IsolationState {
   sessionId: string;
   nonce: string;
   originalTitle: string;
@@ -70,14 +70,9 @@ export class NativeIsolationSession {
 
   findVideosDeep(root: Document | ShadowRoot = document): HTMLVideoElement[] {
     const videos: HTMLVideoElement[] = [];
-    const collect = (element: Element): void => {
+    walkTree(root, element => {
       if (element instanceof HTMLVideoElement) videos.push(element);
-    };
-    if ('documentElement' in root) {
-      walkElementTree(root.documentElement, collect);
-    } else {
-      for (const child of Array.from(root.children)) walkElementTree(child, collect);
-    }
+    });
     return videos;
   }
 
@@ -330,7 +325,7 @@ export class NativeIsolationSession {
     if (!document.title.startsWith(marker)) document.title = `${marker} ${state.originalTitle}`;
   }
 
-  setDirectNonceTitle(sessionId: string, nonce: string): string {
+  private setDirectNonceTitle(sessionId: string, nonce: string): string {
     if (this.directTitle && this.directTitle.sessionId !== sessionId) this.restoreDirectTitle();
     this.directTitle ??= { sessionId, nonce, originalTitle: document.title };
     this.directTitle.nonce = nonce;
@@ -353,30 +348,12 @@ export class NativeIsolationSession {
   applyNonceTitle(
     sessionId: string,
     nonce: string,
-    captureKind?: string,
   ): { originalTitle?: string } {
-    if (captureKind === 'direct-fullscreen') {
-      return { originalTitle: this.setDirectNonceTitle(sessionId, nonce) };
-    }
-    if (this.isolation?.sessionId === sessionId) {
-      this.isolation.nonce = nonce;
-      this.setNonceMarker(this.isolation);
-    } else if (document.body) {
-      this.isolation = {
-        sessionId,
-        nonce,
-        originalTitle: document.title,
-        root: document.body,
-        video: this.selectVideo(),
-        markedHosts: [],
-      };
-      this.setNonceMarker(this.isolation);
-    }
-    return { originalTitle: this.isolation?.originalTitle };
+    return { originalTitle: this.setDirectNonceTitle(sessionId, nonce) };
   }
 }
 
-export type NativePointerInput = NativePointerPayload;
+type NativePointerInput = NativePointerPayload;
 
 const INTERACTIVE_TARGET_SELECTOR = 'button, input, [role="button"], [role="slider"]';
 

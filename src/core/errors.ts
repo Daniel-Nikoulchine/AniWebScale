@@ -18,11 +18,8 @@ export class RendererInitializationError extends RendererError {
 }
 
 export class RendererRuntimeError extends RendererError {
-  public recoverable: boolean;
-
-  constructor(message: string, options?: ErrorOptions & { recoverable?: boolean }) {
+  constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'RendererRuntimeError';
-    this.recoverable = options?.recoverable ?? false;
   }
 }

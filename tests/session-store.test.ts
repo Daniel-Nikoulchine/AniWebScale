@@ -23,16 +23,12 @@ function installStorageStub(storage: ReturnType<typeof storageStub>) {
 function validRecord(): Record<string, unknown> {
   return {
     version: NATIVE_SESSION_VERSION,
-    captureKind: 'direct-fullscreen',
     phase: 'preparing',
     sessionId: 'session-1',
     nonce: 'b'.repeat(32),
     tabId: 7,
     frameId: 0,
     videoId: 'video-1',
-    origin: 'https://example.com',
-    sourceUrl: 'https://example.com/watch/1',
-    topLevelUrl: 'https://example.com/watch/1',
     configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
   };
 }
@@ -54,7 +50,6 @@ describe('NativeSessionStore.loadPersistedSession identity validation', () => {
     ['sessionId', { sessionId: undefined }],
     ['nonce', { nonce: '' }],
     ['videoId', { videoId: undefined }],
-    ['origin', { origin: 42 }],
     ['frameId', { frameId: 1.5 }],
   ])('rejects a record with a corrupt %s', async (_field, override) => {
     const storage = storageStub({ anime4kNativeSessionV1: { ...validRecord(), ...override } });

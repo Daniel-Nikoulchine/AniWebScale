@@ -13,7 +13,7 @@ export function sitePatternForUrl(input: string | undefined): string | null {
   return `${url.protocol}//${url.hostname}/*`;
 }
 
-export function isBroadSitePattern(pattern: string): boolean {
+function isBroadSitePattern(pattern: string): boolean {
   return /^https?:\/\/\*\/\*$/.test(pattern);
 }
 
@@ -27,15 +27,15 @@ export async function removeSiteAccess(input: string | undefined): Promise<boole
   return pattern ? chrome.permissions.remove({ origins: [pattern] }) : false;
 }
 
-export async function removeSiteAccessPatterns(patterns: string[]): Promise<boolean> {
+async function removeSiteAccessPatterns(patterns: string[]): Promise<boolean> {
   const origins = [...new Set(patterns.filter(isHttpMatchPattern))];
   return origins.length > 0 ? chrome.permissions.remove({ origins }) : false;
 }
 
 
-export type SiteAccessClassification = 'own' | 'broad' | 'none';
+type SiteAccessClassification = 'own' | 'broad' | 'none';
 
-export interface SiteAccessStatus {
+interface SiteAccessStatus {
   access: SiteAccessClassification;
   covering: string[];
 }
@@ -59,7 +59,7 @@ async function synchronizeSiteAccess(): Promise<void> {
   if (!status.ok) throw new Error(status.message || 'Site access could not be applied.');
 }
 
-export type SiteAccessGrantOutcome = 'injected' | 'reload-required' | 'denied';
+type SiteAccessGrantOutcome = 'injected' | 'reload-required' | 'denied';
 
 export async function getPlayerFrameOrigins(tabId: number): Promise<string[]> {
   try {
@@ -137,9 +137,9 @@ export function injectSiteScripts(tabId: number): Promise<boolean> {
   return siteAccessRegistration.inject(tabId);
 }
 
-export type FrameAccessOutcome = 'injected' | 'prompting' | 'suppressed';
+type FrameAccessOutcome = 'injected' | 'prompting' | 'suppressed';
 
-export type FrameAccessResultOutcome = 'granted' | 'denied' | 'failed';
+type FrameAccessResultOutcome = 'granted' | 'denied' | 'failed';
 
 export interface FrameAccessReply extends ResponseEnvelope {
   outcome?: FrameAccessOutcome;
@@ -158,7 +158,6 @@ export interface IframeSiteAccessDeps {
 export class IframeSiteAccessManager {
   private readonly lastPrompted = new Map<string, number>();
   private readonly pending = new Map<string, { at: number; token: symbol }>();
-  private readonly completions = new Set<Promise<void>>();
 
   constructor(
     private readonly deps: IframeSiteAccessDeps,
@@ -199,20 +198,11 @@ export class IframeSiteAccessManager {
     return { ok: true, outcome: 'prompting' };
   }
 
-  async settled(): Promise<void> {
-    await Promise.all([...this.completions]);
-  }
-
   private schedule(pattern: string, origin: string, tabId: number | undefined, pendingToken: symbol): void {
-    let completion: Promise<void>;
-    completion = this.complete(pattern, origin, tabId, pendingToken)
+    void this.complete(pattern, origin, tabId, pendingToken)
       .catch(error => {
         console.error('[AniWebScale] Player access request failed.', error);
-      })
-      .finally(() => {
-        this.completions.delete(completion);
       });
-    this.completions.add(completion);
   }
 
   private async complete(

@@ -114,6 +114,10 @@ function installDeps(overrides: Partial<IframeSiteAccessDeps> = {}) {
   return { deps, advance, manager: new IframeSiteAccessManager(deps, 10_000, 45_000) };
 }
 
+async function flushCompletions(): Promise<void> {
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+}
+
 describe('IframeSiteAccessManager', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -131,7 +135,7 @@ describe('IframeSiteAccessManager', () => {
     const { deps, manager } = installDeps();
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'prompting' });
     expect(deps.request).toHaveBeenCalledWith(['https://voe.sx/*']);
-    await manager.settled();
+    await flushCompletions();
     expect(deps.synchronize).toHaveBeenCalled();
     expect(deps.inject).toHaveBeenCalledWith(7);
     expect(deps.notify).toHaveBeenCalledWith(7, 'https://voe.sx', 'granted', true);
@@ -140,7 +144,7 @@ describe('IframeSiteAccessManager', () => {
   it('reports a denial without touching the registration', async () => {
     const { deps, manager } = installDeps({ request: vi.fn(async () => false) });
     await manager.handle('https://voe.sx', 7);
-    await manager.settled();
+    await flushCompletions();
     expect(deps.notify).toHaveBeenCalledWith(7, 'https://voe.sx', 'denied');
     expect(deps.synchronize).not.toHaveBeenCalled();
     expect(deps.inject).not.toHaveBeenCalled();
@@ -151,7 +155,7 @@ describe('IframeSiteAccessManager', () => {
       inject: vi.fn(async () => { throw new Error('The tab was discarded.'); }),
     });
     await manager.handle('https://voe.sx', 7);
-    await manager.settled();
+    await flushCompletions();
     expect(deps.synchronize).toHaveBeenCalled();
     expect(deps.notify).toHaveBeenCalledWith(7, 'https://voe.sx', 'granted', false);
   });
@@ -159,7 +163,7 @@ describe('IframeSiteAccessManager', () => {
   it('falls back to the grant page when the prompt cannot be shown', async () => {
     const { deps, manager } = installDeps({ request: vi.fn(async () => { throw new Error('user gesture'); }) });
     await manager.handle('https://voe.sx', 7);
-    await manager.settled();
+    await flushCompletions();
     expect(deps.openGrantPage).toHaveBeenCalledWith('https://voe.sx', 7);
     expect(deps.notify).toHaveBeenCalledWith(7, 'https://voe.sx', 'failed');
   });
@@ -172,7 +176,7 @@ describe('IframeSiteAccessManager', () => {
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'prompting' });
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'suppressed' });
     resolveRequest(false);
-    await manager.settled();
+    await flushCompletions();
     expect(deps.request).toHaveBeenCalledTimes(1);
     expect(deps.notify).toHaveBeenCalledWith(7, 'https://voe.sx', 'denied');
   });
@@ -180,13 +184,13 @@ describe('IframeSiteAccessManager', () => {
   it('suppresses prompt spam within the cooldown window', async () => {
     const { deps, advance, manager } = installDeps({ request: vi.fn(async () => false) });
     await manager.handle('https://voe.sx', 7);
-    await manager.settled();
+    await flushCompletions();
     advance(3000);
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'suppressed' });
     expect(deps.request).toHaveBeenCalledTimes(1);
     advance(8000);
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'prompting' });
-    await manager.settled();
+    await flushCompletions();
     expect(deps.request).toHaveBeenCalledTimes(2);
   });
 
@@ -197,7 +201,7 @@ describe('IframeSiteAccessManager', () => {
     });
     await manager.handle('https://voe.sx', 7);
     resolveRequest(false);
-    await manager.settled();
+    await flushCompletions();
     advance(50_000);
     await expect(manager.handle('https://voe.sx', 7)).resolves.toEqual({ ok: true, outcome: 'prompting' });
   });
@@ -223,7 +227,7 @@ describe('IframeSiteAccessManager', () => {
     });
     expect(deps.request).toHaveBeenCalledTimes(2);
     resolveSecond(false);
-    await manager.settled();
+    await flushCompletions();
   });
 
   it('rejects origins that cannot be granted', async () => {
@@ -238,7 +242,7 @@ describe('IframeSiteAccessManager', () => {
   it('grants even when the sender has no tab (registration covers the next load)', async () => {
     const { deps, manager } = installDeps();
     await manager.handle('https://voe.sx');
-    await manager.settled();
+    await flushCompletions();
     expect(deps.synchronize).toHaveBeenCalled();
     expect(deps.inject).not.toHaveBeenCalled();
     expect(deps.notify).not.toHaveBeenCalled();

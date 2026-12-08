@@ -1,6 +1,6 @@
 import type { PipelineGpuDevice } from './pipeline-types';
 
-export interface RealEsrganStagingSlotOptions {
+interface RealEsrganStagingSlotOptions {
   count: number;
   size: number;
   usage: GPUBufferUsageFlags;

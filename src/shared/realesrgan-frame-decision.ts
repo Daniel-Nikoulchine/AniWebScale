@@ -16,7 +16,7 @@ import {
   type StillframeTracker,
 } from './realesrgan-stillframe';
 
-export interface FrameContentState {
+interface FrameContentState {
   width: number;
   height: number;
   tightRgba: Uint8Array | null;
@@ -26,7 +26,7 @@ export interface FrameContentState {
   transportTargetHeight: number;
 }
 
-export interface FrameContentDecision {
+interface FrameContentDecision {
   crop: ContentRect;
   cropActive: boolean;
 }
@@ -61,7 +61,7 @@ export function decideFrameContent(state: FrameContentState): FrameContentDecisi
   return { crop, cropActive: !isFullFrame(crop, fullW, fullH) };
 }
 
-export interface CropGeometry {
+interface CropGeometry {
   inferWidth: number;
   inferHeight: number;
   targetWidth: number;
@@ -91,12 +91,12 @@ export function stillframeGeometryKey(inferWidth: number, inferHeight: number, c
   return `${inferWidth}x${inferHeight}:${contentRectKey(crop)}`;
 }
 
-export interface CropPaste {
+interface CropPaste {
   ox: number;
   oy: number;
 }
 
-export type CropPasteDecision =
+type CropPasteDecision =
   | { kind: 'paste'; paste: CropPaste }
   | { kind: 'skip' };
 
@@ -123,7 +123,7 @@ export function decideCropPaste(
   return { kind: 'paste', paste: { ox, oy } };
 }
 
-export interface StillframeHoldState {
+interface StillframeHoldState {
   stillTracker: StillframeTracker;
   hashBytes: Uint8Array;
   geometryKey: string;

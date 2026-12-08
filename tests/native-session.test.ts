@@ -73,20 +73,14 @@ function sender(overrides: Partial<chrome.runtime.MessageSender> = {}): chrome.r
 function sessionRecord(overrides: Partial<NativeSessionRecord> = {}): NativeSessionRecord {
   return {
     version: NATIVE_SESSION_VERSION,
-    captureKind: 'direct-fullscreen',
     phase: 'preparing',
     sessionId: 'session-1',
     nonce: 'a'.repeat(32),
     tabId: 1,
     frameId: 0,
     videoId: 'video-1',
-    origin: 'https://example.com',
-    sourceUrl: 'https://example.com/watch/1',
-    topLevelUrl: 'https://example.com/watch/1',
     sourceWindowId: 10,
     configuration: config(),
-    output: 'auto',
-    createdAt: 1000,
     ...overrides,
   };
 }
@@ -261,7 +255,6 @@ describe('NativeSession state machine', () => {
       expect(disconnectSpy).toHaveBeenCalled();
       expect(machine.store.activeSession).toBeNull();
       expect(await machine.store.loadActiveEnhancement()).toBeNull();
-      expect(machine.status).toEqual({ active: false, state: 'stopped', message: 'User stop.' });
     });
   });
 
@@ -397,7 +390,6 @@ describe('NativeSession state machine', () => {
       expect(result).toEqual({ ok: true, status: 'started', sessionId: active?.sessionId });
       expect(active).toMatchObject({
         phase: 'active', videoId: 'video-1', tabId: 1,
-        captureWidth: 1920, captureHeight: 1080, targetWidth: 1920, targetHeight: 1080,
       });
       expect(request).toHaveBeenCalledWith(expect.objectContaining({
         type: 'start', sessionId: active?.sessionId,

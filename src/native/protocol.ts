@@ -24,10 +24,10 @@ export type { NativePointerPayload };
 export const NATIVE_HOST_NAME = 'io.github.anime4k_browser.native';
 export const NATIVE_PROTOCOL_VERSION = 3 as const;
 
-export type NativeEnhancementMode = EnhancementMode;
-export type NativeQuality = QualityTier;
-export const NATIVE_SESSION_STATES = ['starting', 'capturing', 'stopping', 'stopped', 'failed'] as const;
-export type NativeSessionState = (typeof NATIVE_SESSION_STATES)[number];
+type NativeEnhancementMode = EnhancementMode;
+type NativeQuality = QualityTier;
+const NATIVE_SESSION_STATES = ['starting', 'capturing', 'stopping', 'stopped', 'failed'] as const;
+type NativeSessionState = (typeof NATIVE_SESSION_STATES)[number];
 
 const NATIVE_SESSION_STATE_SET: ReadonlySet<string> = new Set(NATIVE_SESSION_STATES);
 
@@ -204,10 +204,6 @@ export function isNativeConfiguration(value: unknown): value is NativeConfigurat
   return isNativeEnhancementMode(candidate.mode)
     && isNativeQuality(candidate.quality)
     && typeof candidate.frameGenerationEnabled === 'boolean';
-}
-
-export function isWindowNonce(value: unknown): value is string {
-  return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 }
 
 export function isNativeEvent(value: unknown): value is NativeEvent {

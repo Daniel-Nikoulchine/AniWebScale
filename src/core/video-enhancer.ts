@@ -30,9 +30,7 @@ import { getEffectsForPreset, getSettings } from '../utils/settings';
 import { pipelineSettingsChanged } from '../utils/settings-change';
 import { OverlayManager } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
-import { BackendState } from './backend-state';
-import { EnhancerLifecycle } from './enhancer-lifecycle';
-import { NativeSwitchLedger } from './native-switch';
+import { EnhancerTransition } from './enhancer-transition';
 import { EventScope } from '../shared/event-scope';
 import type { Renderer } from './renderer';
 import { showEnhancementNotification } from './video-enhancer-view';
@@ -50,7 +48,7 @@ export class VideoEnhancer {
 
   private renderer: Renderer | null = null;
   private video!: HTMLVideoElement;
-  private readonly backend = new BackendState();
+  private readonly transitions = new EnhancerTransition();
   private currentModeId: string | null = null;
   private currentSettings: Anime4KWebExtSettings | null = null;
   private readonly overlay: OverlayManager;
@@ -62,8 +60,6 @@ export class VideoEnhancer {
   private readonly targetResizeObserver: ResizeObserver;
   private firstFrameWatchdogTimer?: number;
   private firstFrameWatchdogFired = false;
-  private readonly lifecycle = new EnhancerLifecycle();
-  private readonly nativeSwitch = new NativeSwitchLedger();
   private readonly events = new EventScope();
   private videoEvents = new EventScope();
   private readonly nativeObserver: NativeSessionObserver;
@@ -89,7 +85,7 @@ export class VideoEnhancer {
   private readonly unsubscribeFullscreenContext: () => void;
 
   private readonly bfcacheRestoreHandler = (event: Event) => {
-    if (!(event as PageTransitionEvent).persisted || !this.backend.isNativeActive) return;
+    if (!(event as PageTransitionEvent).persisted || !this.transitions.isNativeActive) return;
     void this.stopEnhancement().then(
       () => this.reconciler.schedule(FULLSCREEN_RECONCILE_IMMEDIATE_MS),
       () => undefined,
@@ -139,11 +135,11 @@ export class VideoEnhancer {
       isDestroyed: () => this.destroyed,
       getSettings: () => this.currentSettings,
       getRenderer: () => this.renderer,
-      isWebGPUActive: () => this.backend.isWebGPUActive,
+      isWebGPUActive: () => this.transitions.isWebGPUActive,
       getVideo: () => this.video,
       getCanvas: () => this.overlay.getCanvas(),
       setOverlayStats: stats => this.overlay.setStats(stats),
-      enqueue: operation => this.lifecycle.enqueue(operation),
+      enqueue: operation => this.transitions.enqueue(operation),
       onRendererError: error => this.handleRendererError(error),
     });
     this.reconciler = new FullscreenReconciler({
@@ -153,27 +149,27 @@ export class VideoEnhancer {
       setSettings: settings => { this.currentSettings = settings; },
       loadSettings: () => getSettings(),
       hasRenderer: () => this.renderer !== null,
-      isNativeActive: () => this.backend.isNativeActive,
-      isStarting: () => this.backend.isStarting,
+      isNativeActive: () => this.transitions.isNativeActive,
+      isStarting: () => this.transitions.isStarting,
       hasActiveFallback: () => this.native.hasActiveFallback(this.videoId),
       hasPendingFallback: () => this.native.hasPendingFallback(this.videoId),
       enterLayout: () => this.fullscreenLayout.enter(),
       exitLayout: () => this.fullscreenLayout.exit(),
       start: settings => this.startEnhancement(settings),
       stop: () => this.stopEnhancement(),
-      beginReconcile: () => this.lifecycle.beginReconcile(),
-      isReconcileCurrent: token => this.lifecycle.isReconcileCurrent(token),
-      enqueue: operation => this.lifecycle.enqueue(operation),
+      beginReconcile: () => this.transitions.beginReconcile(),
+      isReconcileCurrent: token => this.transitions.isReconcileCurrent(token),
+      enqueue: operation => this.transitions.enqueue(operation),
     });
     this.nativeObserver = new NativeSessionObserver({
       isDestroyed: () => this.destroyed,
-      isNativeActive: () => this.backend.isNativeActive,
+      isNativeActive: () => this.transitions.isNativeActive,
       getVideo: () => this.video,
       getVideoId: () => this.videoId,
-      isAbandonedSwitchCurrent: () => this.nativeSwitch.isCurrent(revision => this.lifecycle.isCurrent(revision)),
-      abandonsSwitch: sessionId => this.nativeSwitch.abandons(sessionId),
+      isAbandonedSwitchCurrent: () => this.transitions.isAbandonedSwitchCurrent(),
+      abandonsSwitch: sessionId => this.transitions.abandonsNativeSwitch(sessionId),
       recordStats: stats => this.handleStats(stats),
-      markIdle: () => this.backend.markIdle(),
+      markIdle: () => this.transitions.markIdle(),
       blockAutoRetry: () => this.reconciler.blockAutoRetry(),
       scheduleFullscreenReconcile: delay => this.reconciler.schedule(delay),
       onSessionTerminated: ended => this.handleNativeSessionEnded(ended),
@@ -201,16 +197,11 @@ export class VideoEnhancer {
   }
 
   private beginTransition(): number {
-    const revision = this.lifecycle.begin();
-    this.backend.beginTransition();
-    return revision;
+    return this.transitions.begin();
   }
 
   private transition(work: (revision: number) => Promise<void>): Promise<void> {
-    return this.lifecycle.transition(revision => {
-      this.backend.beginTransition();
-      return work(revision);
-    });
+    return this.transitions.transition(work);
   }
 
   private async claimActiveSlot(revision: number): Promise<boolean> {
@@ -235,7 +226,7 @@ export class VideoEnhancer {
   }
 
   private isTransitionCurrent(revision: number): boolean {
-    return this.lifecycle.isCurrent(revision);
+    return this.transitions.isCurrent(revision);
   }
 
   private isProtectedPlayback(): boolean {
@@ -258,7 +249,7 @@ export class VideoEnhancer {
   }
 
   private async startEnhancement(settings?: Anime4KWebExtSettings): Promise<void> {
-    if (this.renderer || this.backend.isNativeActive || this.destroyed || this.backend.isStarting) return;
+    if (this.renderer || this.transitions.isNativeActive || this.destroyed || this.transitions.isStarting) return;
     const revision = this.beginTransition();
     try {
       settings ??= this.currentSettings ?? await getSettings();
@@ -267,7 +258,7 @@ export class VideoEnhancer {
         this.currentSettings = settings;
         this.currentModeId = null;
         this.reconciler.applyMarker(null);
-        this.backend.markIdle();
+        this.transitions.markIdle();
         return;
       }
       const selectedBackend = this.selectBackend(settings);
@@ -303,7 +294,7 @@ export class VideoEnhancer {
         showEnhancementNotification(error instanceof Error ? error.message : 'Anime4K could not be started.');
       }
     } finally {
-      if (this.backend.isStarting && this.isTransitionCurrent(revision)) this.backend.markIdle();
+      if (this.transitions.isStarting && this.isTransitionCurrent(revision)) this.transitions.markIdle();
     }
   }
 
@@ -388,7 +379,7 @@ export class VideoEnhancer {
         return false;
       }
       this.renderer = renderer;
-      this.backend.markWebGPUActive();
+      this.transitions.markWebGPUActive();
       if (renderer.hasRenderedCurrentSource()) this.overlay.showCanvas();
       return true;
     } catch (error) {
@@ -438,7 +429,7 @@ export class VideoEnhancer {
     if (!response.ok || typeof response.sessionId !== 'string') {
       throw new Error(response.message || 'The native Anime4K renderer is unavailable.');
     }
-    this.backend.markNativeActive();
+    this.transitions.markNativeActive();
     this.nativeObserver.beginSession(response.sessionId);
     this.currentModeId = MODE_TO_ID[settings.mode];
     return true;
@@ -484,8 +475,8 @@ export class VideoEnhancer {
 
   private async handleEncryptedPlayback(): Promise<void> {
     if (this.destroyed) return;
-    if (!this.renderer && !this.backend.isNativeActive && !this.backend.isStarting) return;
-    if (this.backend.isNativeActive) return;
+    if (!this.renderer && !this.transitions.isNativeActive && !this.transitions.isStarting) return;
+    if (this.transitions.isNativeActive) return;
     const now = Date.now();
     if (now - this.lastEncryptedHandlingAt < 500) return;
     this.lastEncryptedHandlingAt = now;
@@ -540,7 +531,7 @@ export class VideoEnhancer {
   }
 
   public updateSettings(newSettings: Anime4KWebExtSettings): Promise<void> {
-    return this.lifecycle.enqueue(() => this.applySettings(newSettings)).catch((error: unknown) => {
+    return this.transitions.enqueue(() => this.applySettings(newSettings)).catch((error: unknown) => {
       this.lastError = error instanceof Error ? error.message : String(error);
       throw error;
     });
@@ -566,11 +557,11 @@ export class VideoEnhancer {
       await this.applyDisabledSettings();
       return;
     }
-    if (!this.renderer && !this.backend.isNativeActive) {
+    if (!this.renderer && !this.transitions.isNativeActive) {
       await this.startWhenIdle();
       return;
     }
-    if (this.backend.isNativeActive) {
+    if (this.transitions.isNativeActive) {
       if (selectedBackend === 'native') {
         await this.updateActiveNativeConfiguration(newSettings, previousSettings, previousModeId);
         return;
@@ -588,7 +579,7 @@ export class VideoEnhancer {
 
   private async applyDisabledSettings(): Promise<void> {
     this.reconciler.resetAutomaticSession();
-    if (this.renderer || this.backend.isNativeActive || this.backend.isStarting
+    if (this.renderer || this.transitions.isNativeActive || this.transitions.isStarting
         || this.native.hasPendingFallback(this.videoId)) await this.stopEnhancement();
     else {
       this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
@@ -597,7 +588,7 @@ export class VideoEnhancer {
   }
 
   private async startWhenIdle(): Promise<void> {
-    if (this.backend.isStarting || this.native.hasPendingFallback(this.videoId)) {
+    if (this.transitions.isStarting || this.native.hasPendingFallback(this.videoId)) {
       await this.stopEnhancement();
       if (this.destroyed) return;
     }
@@ -623,10 +614,10 @@ export class VideoEnhancer {
       if (this.nativeObserver.currentSessionId === null) {
         throw new Error('The native renderer stopped during the configuration update.');
       }
-      this.backend.markNativeActive();
+      this.transitions.markNativeActive();
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
-      if (this.nativeObserver.currentSessionId !== null) this.backend.markNativeActive();
+      if (this.nativeObserver.currentSessionId !== null) this.transitions.markNativeActive();
       this.restoreSettings(previousSettings, previousModeId);
       throw error;
     }
@@ -635,7 +626,7 @@ export class VideoEnhancer {
   private async switchActiveNativeToWebGPU(newSettings: Anime4KWebExtSettings, selectedBackend: SelectedBackend): Promise<void> {
     const revision = this.beginTransition();
     const nativeSessionId = this.nativeObserver.currentSessionId;
-    this.nativeSwitch.arm(revision, nativeSessionId);
+    this.transitions.armNativeSwitch(revision, nativeSessionId);
     this.nativeObserver.reset();
     this.overlay.setStats(null);
     try {
@@ -658,13 +649,13 @@ export class VideoEnhancer {
       return;
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
-      await this.stopEnhancement({ stopNative: this.backend.isNativeActive });
+      await this.stopEnhancement({ stopNative: this.transitions.isNativeActive });
       if (!this.destroyed) {
         showEnhancementNotification(error instanceof Error ? error.message : 'The backend could not be changed.');
       }
       throw error;
     } finally {
-      this.nativeSwitch.clear(revision);
+      this.transitions.clearNativeSwitch(revision);
     }
   }
 
@@ -700,20 +691,20 @@ export class VideoEnhancer {
   }
 
   public isActive(): boolean {
-    return this.backend.isActive;
+    return this.transitions.isActive;
   }
 
   public getDiagnostics(): VideoDiagnostics {
     const settings = this.currentSettings;
     const stats = this.statsConsumer.lastRenderedStats;
     const canvas = this.overlay.getCanvas();
-    const presentation = this.backend.isStarting ? 'starting'
-      : this.backend.isNativeActive ? 'native-windows'
-        : this.backend.isWebGPUActive ? 'webgpu' : 'idle';
+    const presentation = this.transitions.isStarting ? 'starting'
+      : this.transitions.isNativeActive ? 'native-windows'
+        : this.transitions.isWebGPUActive ? 'webgpu' : 'idle';
     let inference: VideoDiagnostics['inference'] = 'none';
-    if (this.backend.isActive && settings && settings.mode !== 'OFF') {
+    if (this.transitions.isActive && settings && settings.mode !== 'OFF') {
       if (settings.mode !== 'REALESRGAN') inference = 'anime4k';
-      else if (this.backend.isNativeActive) inference = 'native-windows';
+      else if (this.transitions.isNativeActive) inference = 'native-windows';
       else if (!stats?.realesrgan) inference = 'pending';
       else if (stats.realesrgan.nativePct > 0) inference = 'native-vulkan';
       else if (stats.realesrgan.runnerPct > 0) inference = 'webgpu-worker';
@@ -724,9 +715,9 @@ export class VideoEnhancer {
       mode: settings?.mode ?? null,
       quality: settings?.quality ?? null,
       source: { width: this.video.videoWidth, height: this.video.videoHeight },
-      output: this.backend.isWebGPUActive && canvas.width > 0 && canvas.height > 0
+      output: this.transitions.isWebGPUActive && canvas.width > 0 && canvas.height > 0
         ? { width: canvas.width, height: canvas.height } : null,
-      effectiveCap: settings?.mode === 'REALESRGAN' && this.backend.isWebGPUActive
+      effectiveCap: settings?.mode === 'REALESRGAN' && this.transitions.isWebGPUActive
         ? this.statsConsumer.effectiveAutoCap ?? settings.realesrganCapHeight : null,
       fps: stats?.fps ?? null,
       lastError: this.lastError ?? null,
@@ -786,18 +777,18 @@ export class VideoEnhancer {
       }
     }
     if (this.destroyed) return;
-    if (this.renderer || this.backend.isNativeActive) this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
+    if (this.renderer || this.transitions.isNativeActive) this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
     this.reconciler.schedule(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
   }
 
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.lifecycle.invalidate();
+    this.transitions.invalidate();
     void this.stopEnhancement().catch(error => {
       console.warn('[Anime4K] Failed to finish enhancement cleanup:', error);
     });
-    this.backend.destroy();
+    this.transitions.destroy();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
     this.targetResizeObserver.disconnect();
     this.events?.dispose();
@@ -818,7 +809,7 @@ export class VideoEnhancer {
     this.firstFrameWatchdogTimer = window.setTimeout(() => {
       this.firstFrameWatchdogTimer = undefined;
       if (this.destroyed || this.firstFrameWatchdogFired) return;
-      if (this.backend.isNativeActive) return;
+      if (this.transitions.isNativeActive) return;
       if (!this.renderer) return;
       if (this.video.getAttribute(ANIME4K_APPLIED_ATTR) !== 'true') return;
       if (this.overlay.isCanvasVisible) return;
@@ -852,13 +843,13 @@ export class VideoEnhancer {
   private async doStopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean }): Promise<void> {
     const { stopNative = true, releaseClaim = true } = options;
     this.disarmFirstFrameWatchdog();
-    const wasNativeActive = this.backend.isNativeActive;
+    const wasNativeActive = this.transitions.isNativeActive;
     const nativeSessionId = this.nativeObserver.currentSessionId;
-    this.lifecycle.invalidateReconcile();
+    this.transitions.invalidateReconcile();
     this.reconciler.clearDebounce();
     this.releaseWebGPUResources();
     this.resetEnhancementState();
-    this.nativeSwitch.clear();
+    this.transitions.clearNativeSwitch();
     this.overlay.hideCanvas();
     this.fullscreenLayout.exit();
     this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
@@ -886,7 +877,7 @@ export class VideoEnhancer {
   }
 
   private resetEnhancementState(): void {
-    this.backend.markIdle();
+    this.transitions.markIdle();
     this.nativeObserver.reset();
     this.currentModeId = null;
     this.overlay.setStats(null);

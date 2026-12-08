@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Renderer } from '../src/core/renderer';
+import { scheduledEffectPipelineKey } from '../src/shared/effect-scheduling';
 import type { EnhancementEffect } from '../src/types';
 
 const oldEffects: EnhancementEffect[] = [{
@@ -143,5 +144,74 @@ describe('renderer configuration transactions', () => {
 
     expect(renderer.drainFrames).toHaveBeenCalledWith(metadata);
     expect(renderer.frameProcessing).toBe(false);
+  });
+
+  it('returns early when the configuration is unchanged', async () => {
+    const renderer = configurableRenderer();
+    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
+      oldEffects, { width: 640, height: 360 }, { width: 1280, height: 720 },
+    );
+    renderer.buildPipelines = vi.fn(() => Promise.resolve());
+
+    await renderer.applyConfiguration({
+      effects: oldEffects,
+      targetDimensions: { width: 1280, height: 720 },
+      frameGenerationEnabled: false,
+    });
+
+    expect(renderer.buildPipelines).not.toHaveBeenCalled();
+    expect(renderer.frameGeneration.createResources).not.toHaveBeenCalled();
+    expect(renderer.startFrameCallbacks).not.toHaveBeenCalled();
+  });
+
+  it('rebuilds when effect params change the pipeline key', async () => {
+    const renderer = configurableRenderer();
+    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
+      oldEffects, { width: 640, height: 360 }, { width: 1280, height: 720 },
+    );
+    renderer.buildPipelines = vi.fn(() => Promise.resolve());
+    const tweaked: EnhancementEffect[] = [{ ...oldEffects[0], params: { strength: 2 } }];
+
+    await renderer.applyConfiguration({
+      effects: tweaked,
+      targetDimensions: { width: 1280, height: 720 },
+      frameGenerationEnabled: false,
+    });
+
+    expect(renderer.buildPipelines).toHaveBeenCalledOnce();
+  });
+
+  it('only refreshes frame generation resources when only that flag toggles', async () => {
+    const renderer = configurableRenderer();
+    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
+      oldEffects, { width: 640, height: 360 }, { width: 1280, height: 720 },
+    );
+    renderer.buildPipelines = vi.fn(() => Promise.resolve());
+
+    await renderer.applyConfiguration({
+      effects: oldEffects,
+      targetDimensions: { width: 1280, height: 720 },
+      frameGenerationEnabled: true,
+    });
+
+    expect(renderer.buildPipelines).not.toHaveBeenCalled();
+    expect(renderer.frameGeneration.createResources).toHaveBeenCalledOnce();
+  });
+
+  it('resizes the canvas without a rebuild when only the target dimensions change', async () => {
+    const renderer = configurableRenderer();
+    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
+      oldEffects, { width: 640, height: 360 }, { width: 1920, height: 1080 },
+    );
+    renderer.buildPipelines = vi.fn(() => Promise.resolve());
+
+    await renderer.applyConfiguration({
+      effects: oldEffects,
+      targetDimensions: { width: 1920, height: 1080 },
+      frameGenerationEnabled: false,
+    });
+
+    expect(renderer.buildPipelines).not.toHaveBeenCalled();
+    expect(renderer.canvas).toEqual({ width: 1920, height: 1080 });
   });
 });

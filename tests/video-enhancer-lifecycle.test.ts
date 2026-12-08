@@ -4,9 +4,7 @@ import { Renderer } from '../src/core/renderer';
 import type { RendererOptions } from '../src/core/renderer';
 import { VideoEnhancer } from '../src/core/video-enhancer';
 import { createNativeSessionClient } from '../src/core/native-session-client';
-import { BackendState } from '../src/core/backend-state';
-import { EnhancerLifecycle } from '../src/core/enhancer-lifecycle';
-import { NativeSwitchLedger } from '../src/core/native-switch';
+import { EnhancerTransition } from '../src/core/enhancer-transition';
 import { EventScope } from '../src/shared/event-scope';
 import { DEFAULT_SETTINGS, getSettings } from '../src/utils/settings';
 import { fullscreenContext } from '../src/core/fullscreen-context';
@@ -72,7 +70,7 @@ function createBareEnhancer() {
     videoId: 'video-1',
     native: createNativeSessionClient(),
     renderer: null,
-    backend: new BackendState(),
+    transitions: new EnhancerTransition(),
     currentModeId: null,
     currentSettings: null,
     overlay,
@@ -81,8 +79,6 @@ function createBareEnhancer() {
     destroyed: false,
     targetResizeObserver,
     unsubscribeFullscreenContext: () => undefined,
-    lifecycle: new EnhancerLifecycle(),
-    nativeSwitch: new NativeSwitchLedger(),
     events: new EventScope(),
     videoEvents: new EventScope(),
     encryptedHandler: () => undefined,
@@ -96,11 +92,11 @@ function createBareEnhancer() {
     isDestroyed: () => enhancer.destroyed,
     getSettings: () => enhancer.currentSettings,
     getRenderer: () => enhancer.renderer,
-    isWebGPUActive: () => enhancer.backend.isWebGPUActive,
+    isWebGPUActive: () => enhancer.transitions.isWebGPUActive,
     getVideo: () => enhancer.video,
     getCanvas: () => enhancer.overlay.getCanvas(),
     setOverlayStats: stats => enhancer.overlay.setStats(stats),
-    enqueue: operation => enhancer.lifecycle.enqueue(operation),
+    enqueue: operation => enhancer.transitions.enqueue(operation),
     onRendererError: error => enhancer.handleRendererError(error),
   });
   enhancer.reconciler = new FullscreenReconciler({
@@ -110,27 +106,27 @@ function createBareEnhancer() {
     setSettings: settings => { enhancer.currentSettings = settings; },
     loadSettings: () => getSettings(),
     hasRenderer: () => enhancer.renderer !== null,
-    isNativeActive: () => enhancer.backend.isNativeActive,
-    isStarting: () => enhancer.backend.isStarting,
+    isNativeActive: () => enhancer.transitions.isNativeActive,
+    isStarting: () => enhancer.transitions.isStarting,
     hasActiveFallback: () => enhancer.native.hasActiveFallback(enhancer.videoId),
     hasPendingFallback: () => enhancer.native.hasPendingFallback(enhancer.videoId),
     enterLayout: () => enhancer.fullscreenLayout.enter(),
     exitLayout: () => enhancer.fullscreenLayout.exit(),
     start: settings => enhancer.startEnhancement(settings),
     stop: () => enhancer.stopEnhancement(),
-    beginReconcile: () => enhancer.lifecycle.beginReconcile(),
-    isReconcileCurrent: (token: number) => enhancer.lifecycle.isReconcileCurrent(token),
-    enqueue: operation => enhancer.lifecycle.enqueue(operation),
+    beginReconcile: () => enhancer.transitions.beginReconcile(),
+    isReconcileCurrent: (token: number) => enhancer.transitions.isReconcileCurrent(token),
+    enqueue: operation => enhancer.transitions.enqueue(operation),
   });
   enhancer.nativeObserver = new NativeSessionObserver({
     isDestroyed: () => enhancer.destroyed,
-    isNativeActive: () => enhancer.backend.isNativeActive,
+    isNativeActive: () => enhancer.transitions.isNativeActive,
     getVideo: () => enhancer.video,
     getVideoId: () => enhancer.videoId,
-    isAbandonedSwitchCurrent: () => enhancer.nativeSwitch.isCurrent((revision: number) => enhancer.lifecycle.isCurrent(revision)),
-    abandonsSwitch: sessionId => enhancer.nativeSwitch.abandons(sessionId),
+    isAbandonedSwitchCurrent: () => enhancer.transitions.isAbandonedSwitchCurrent(),
+    abandonsSwitch: sessionId => enhancer.transitions.abandonsNativeSwitch(sessionId),
     recordStats: stats => enhancer.handleStats(stats),
-    markIdle: () => enhancer.backend.markIdle(),
+    markIdle: () => enhancer.transitions.markIdle(),
     blockAutoRetry: () => enhancer.reconciler.blockAutoRetry(),
     scheduleFullscreenReconcile: (delay: number) => enhancer.reconciler.schedule(delay),
     onSessionTerminated: ended => enhancer.handleNativeSessionEnded(ended),
@@ -216,12 +212,12 @@ describe('VideoEnhancer lifecycle transitions', () => {
       expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'NATIVE_FALLBACK_REQUEST' }));
     });
 
-    enhancer.backend.markNativeActive();
+    enhancer.transitions.markNativeActive();
     enhancer.nativeObserver.playbackTimer = 41;
     (VideoEnhancer as any).activeEnhancer = enhancer;
     const stopping = enhancer.stopEnhancement();
 
-    expect(enhancer.backend.isNativeActive).toBe(false);
+    expect(enhancer.transitions.isNativeActive).toBe(false);
     expect(enhancer.nativeObserver.playbackTimer).toBeUndefined();
     expect(clearIntervalSpy).toHaveBeenCalledWith(41);
     expect(video.removeAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR);
@@ -231,7 +227,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     nativeStart.resolve({ ok: true, status: 'started', sessionId: 'session-late' });
     await starting;
 
-    expect(enhancer.backend.isNativeActive).toBe(false);
+    expect(enhancer.transitions.isNativeActive).toBe(false);
     expect(enhancer.currentModeId).toBeNull();
     expect(video.setAttribute).not.toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
     expect(setIntervalSpy).not.toHaveBeenCalled();
@@ -298,7 +294,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     enhancer.renderer = renderer;
     enhancer.handleRendererError = vi.fn(async () => {
       enhancer.renderer = null;
-      enhancer.backend.markNativeActive();
+      enhancer.transitions.markNativeActive();
     });
 
     await expect(enhancer.reattach(replacement)).resolves.toBeUndefined();
@@ -397,7 +393,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
     (video as unknown as Record<string, unknown>).isConnected = false;
     const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
 
-    await enhancer.reconciler.reconcile(enhancer.lifecycle.currentReconcileToken());
+    await enhancer.reconciler.reconcile(enhancer.transitions.currentReconcileToken());
 
     expect(stop).not.toHaveBeenCalled();
   });
@@ -408,13 +404,13 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
     enhancer.reconciler.schedule(90);
     expect(enhancer.reconciler.hasPendingReconcile).toBe(true);
-    const tokenBeforeStop = enhancer.lifecycle.currentReconcileToken();
+    const tokenBeforeStop = enhancer.transitions.currentReconcileToken();
 
     await enhancer.stopEnhancement();
 
     expect(clearTimeout).toHaveBeenCalledWith(72);
     expect(enhancer.reconciler.hasPendingReconcile).toBe(false);
-    expect(enhancer.lifecycle.currentReconcileToken()).toBeGreaterThan(tokenBeforeStop);
+    expect(enhancer.transitions.currentReconcileToken()).toBeGreaterThan(tokenBeforeStop);
   });
 
   it('exits the fullscreen layout when an automatic start commits no backend', async () => {
@@ -425,7 +421,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
       .mockReturnValue(video as unknown as HTMLVideoElement);
     const hasContext = vi.spyOn(fullscreenContext, 'hasContext').mockReturnValue(true);
     try {
-      await enhancer.reconciler.reconcile(enhancer.lifecycle.currentReconcileToken());
+      await enhancer.reconciler.reconcile(enhancer.transitions.currentReconcileToken());
     } finally {
       hasContext.mockRestore();
       preferred.mockRestore();
@@ -447,7 +443,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
       isDestroyed: () => false,
     };
     enhancer.renderer = renderer;
-    enhancer.backend.markWebGPUActive();
+    enhancer.transitions.markWebGPUActive();
     enhancer.currentSettings = { ...DEFAULT_SETTINGS, mode: 'REALESRGAN', realesrganCapHeight: capHeight };
     return { enhancer, video, overlay, updateConfiguration };
   }
@@ -541,7 +537,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
   it('first-frame watchdog spares paused videos and re-arms instead of restarting', async () => {
     const { enhancer, video, overlay } = createBareEnhancer();
-    enhancer.backend.markWebGPUActive();
+    enhancer.transitions.markWebGPUActive();
     enhancer.renderer = {};
     Object.assign(video, { getAttribute: vi.fn(() => 'true') });
     Object.assign(overlay, { isCanvasVisible: false });
@@ -567,7 +563,7 @@ describe('VideoEnhancer lifecycle transitions', () => {
 
   it('first-frame watchdog spares hidden tabs', async () => {
     const { enhancer, video, overlay } = createBareEnhancer();
-    enhancer.backend.markWebGPUActive();
+    enhancer.transitions.markWebGPUActive();
     enhancer.renderer = {};
     Object.assign(video, { getAttribute: vi.fn(() => 'true') });
     Object.assign(overlay, { isCanvasVisible: false });

@@ -114,19 +114,22 @@ describe('VideoEnhancer native session events (real instance)', () => {
   it('swallows the expected terminal event of an intentional native-to-webgpu switch', () => {
     const { enhancer, native, fireSessionEvent } = createEnhancer();
     const inner = enhancer as unknown as {
-      backend: { markNativeActive(): void; isNativeActive: boolean };
-      lifecycle: { begin(): number };
-      nativeSwitch: { arm(revision: number, sessionId: string | null): void };
+      transitions: {
+        markNativeActive(): void;
+        isNativeActive: boolean;
+        begin(): number;
+        armNativeSwitch(revision: number, sessionId: string | null): void;
+      };
       nativeObserver: { currentSessionId: string | null };
     };
-    inner.backend.markNativeActive();
+    inner.transitions.markNativeActive();
     expect(inner.nativeObserver.currentSessionId).toBeNull();
-    inner.nativeSwitch.arm(inner.lifecycle.begin(), 'session-old');
+    inner.transitions.armNativeSwitch(inner.transitions.begin(), 'session-old');
     (VideoEnhancer as unknown as { activeEnhancer: unknown }).activeEnhancer = enhancer;
 
     fireSessionEvent({ type: 'stopped', sessionId: 'session-old' });
 
-    expect(inner.backend.isNativeActive).toBe(false);
+    expect(inner.transitions.isNativeActive).toBe(false);
     expect(inner.nativeObserver.currentSessionId).toBeNull();
     expect(native.release).not.toHaveBeenCalled();
     expect(native.stop).not.toHaveBeenCalled();
@@ -137,15 +140,15 @@ describe('VideoEnhancer native session events (real instance)', () => {
   it('ignores terminal events from superseded native sessions', () => {
     const { enhancer, native, fireSessionEvent } = createEnhancer();
     const inner = enhancer as unknown as {
-      backend: { markNativeActive(): void; isNativeActive: boolean };
+      transitions: { markNativeActive(): void; isNativeActive: boolean };
       nativeObserver: { beginSession(sessionId: string): void; currentSessionId: string | null };
     };
-    inner.backend.markNativeActive();
+    inner.transitions.markNativeActive();
     inner.nativeObserver.beginSession('session-new');
 
     fireSessionEvent({ type: 'stopped', sessionId: 'session-old' });
 
-    expect(inner.backend.isNativeActive).toBe(true);
+    expect(inner.transitions.isNativeActive).toBe(true);
     expect(inner.nativeObserver.currentSessionId).toBe('session-new');
     expect(native.release).not.toHaveBeenCalled();
     expect(native.stop).not.toHaveBeenCalled();

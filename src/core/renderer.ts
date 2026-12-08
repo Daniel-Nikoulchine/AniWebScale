@@ -17,7 +17,6 @@ import {
 import { OverloadTracker } from './render-stats';
 import { FrameGeneration, type FrameGenerationHost } from './frame-generation';
 import { Presentation } from './presentation';
-import { diffRendererConfig } from './renderer-config';
 import { EventScope } from '../shared/event-scope';
 
 export interface RendererGpuProvider {
@@ -719,30 +718,46 @@ export class Renderer {
     return this.enqueueStateUpdate(() => this.applyConfiguration(options));
   }
 
+  private async pauseFrameWork(): Promise<boolean> {
+    this.stopFrameCallbacks();
+    await this.waitForFrameIdle();
+    return !this.destroyed;
+  }
+
+  private configurationDiff(options: {
+    effects: EnhancementEffect[];
+    targetDimensions: Dimensions;
+    frameGenerationEnabled: boolean;
+  }): { isUnchanged: boolean; needsPipelineRebuild: boolean; frameGenerationChanged: boolean } {
+    const nextPipelineEffectKey = scheduledEffectPipelineKey(
+      options.effects,
+      { width: this.video.videoWidth, height: this.video.videoHeight },
+      options.targetDimensions,
+    );
+    const needsPipelineRebuild = nextPipelineEffectKey !== this.pipelineEffectKey;
+    const dimensionsChanged = this.targetDimensions.width !== options.targetDimensions.width
+      || this.targetDimensions.height !== options.targetDimensions.height;
+    const frameGenerationChanged = this.frameGenerationEnabled !== options.frameGenerationEnabled;
+    return {
+      isUnchanged: !needsPipelineRebuild && !dimensionsChanged && !frameGenerationChanged,
+      needsPipelineRebuild,
+      frameGenerationChanged,
+    };
+  }
+
   private async applyConfiguration(options: {
     effects: EnhancementEffect[];
     targetDimensions: Dimensions;
     frameGenerationEnabled: boolean;
-  }  ): Promise<void> {
+  }): Promise<void> {
     if (this.destroyed) return;
     await this.waitForIdle();
     if (this.destroyed) return;
-    const diff = diffRendererConfig(
-      {
-        effects: this.effects,
-        targetDimensions: this.targetDimensions,
-        frameGenerationEnabled: this.frameGenerationEnabled,
-        pipelineEffectKey: this.pipelineEffectKey,
-      },
-      options,
-      { width: this.video.videoWidth, height: this.video.videoHeight },
-    );
+    const diff = this.configurationDiff(options);
     if (diff.isUnchanged) return;
 
     this.rebuilding = true;
-    this.stopFrameCallbacks();
-    await this.waitForFrameIdle();
-    if (this.destroyed) {
+    if (!await this.pauseFrameWork()) {
       this.rebuilding = false;
       return;
     }
@@ -823,9 +838,7 @@ export class Renderer {
     this.videoSourceRevision += 1;
     this.rebuilding = true;
     try {
-      this.stopFrameCallbacks();
-      await this.waitForFrameIdle();
-      if (this.destroyed) return;
+      if (!await this.pauseFrameWork()) return;
       this.videoEvents?.dispose();
       this.video = newVideo;
       this.videoFrameHandler = this.createVideoFrameHandler(this.video, this.videoSourceRevision);
@@ -861,9 +874,7 @@ export class Renderer {
     if (this.destroyed) return;
     this.rebuilding = true;
     try {
-      this.stopFrameCallbacks();
-      await this.waitForFrameIdle();
-      if (this.destroyed) return;
+      if (!await this.pauseFrameWork()) return;
       if (generation <= this.lastRecoveredGeneration) return;
       this.frameCompletion = null;
       this.presentation?.destroy();

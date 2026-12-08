@@ -1,5 +1,5 @@
 import type { Anime4KWebExtSettings } from '../types';
-import { SETTINGS_SCHEMA } from './settings';
+import { normalizeSettingChange, SETTINGS_SCHEMA } from './settings';
 
 export function pipelineSettingsChanged(
   previous: Anime4KWebExtSettings | null,
@@ -26,10 +26,20 @@ export function containsRenderSettingChange(changes: Record<string, unknown>): b
 }
 
 export function subscribeRenderSettings(
-  listener: (changes: Record<string, chrome.storage.StorageChange>) => void,
+  listener: (settings: Partial<Anime4KWebExtSettings>) => void,
 ): () => void {
   const handler = (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
-    if (shouldApplySettingsChange(changes, areaName)) listener(changes);
+    if (!shouldApplySettingsChange(changes, areaName)) return;
+    const settings: Partial<Anime4KWebExtSettings> = {};
+    for (const key of Object.keys(SETTINGS_SCHEMA) as (keyof Anime4KWebExtSettings)[]) {
+      const change = changes[key];
+      if (!change) continue;
+      const value = normalizeSettingChange(key, change.newValue);
+      if (value !== undefined) {
+        (settings as Record<string, unknown>)[key] = value;
+      }
+    }
+    listener(settings);
   };
   chrome.storage.onChanged.addListener(handler);
   return () => chrome.storage.onChanged.removeListener(handler);

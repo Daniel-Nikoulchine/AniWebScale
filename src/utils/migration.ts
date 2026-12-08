@@ -1,13 +1,8 @@
-import type { Anime4KWebExtSettings, EnhancementMode, QualityTier } from '../types';
-import {
-  ID_TO_MODE,
-  isEnhancementMode,
-  isQualityTier,
-  legacyTierToQuality,
-} from '../shared/presets';
+import type { Anime4KWebExtSettings } from '../types';
+import { legacyTierToQuality } from '../shared/presets';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { RENDER_SETTING_KEYS } from './settings-change';
-import { readSetting } from './settings';
+import { normalizeSettings } from './settings';
 import { readTheme } from './local-settings';
 
 const CURRENT_CONFIG_VERSION = 13;
@@ -66,27 +61,20 @@ export function normalizeLegacySettings(
   syncData: Record<string, unknown>,
   localData: Record<string, unknown>,
 ): NormalizedLegacySettings {
-  const mode: EnhancementMode = isEnhancementMode(syncData.mode)
-    ? syncData.mode
-    : ID_TO_MODE[String(syncData.selectedModeId ?? '')] ?? readSetting(syncData, 'mode');
-  const quality: QualityTier = isQualityTier(syncData.quality)
-    ? syncData.quality
+  const base = normalizeSettings(syncData);
+  const quality = syncData.quality !== undefined && base.quality === syncData.quality
+    ? base.quality
     : localData.performanceTier
       ? legacyTierToQuality(localData.performanceTier)
-      : readSetting(syncData, 'quality');
+      : base.quality;
   return {
-    extensionEnabled: readSetting(syncData, 'extensionEnabled'),
-    mode,
+    ...base,
     quality,
-    backend: readSetting(syncData, 'backend'),
-    statsEnabled: readSetting(syncData, 'statsEnabled'),
-    autoFullscreenEnabled: readSetting(syncData, 'autoFullscreenEnabled'),
-    frameGenerationEnabled: readSetting(syncData, 'frameGenerationEnabled'),
     realesrganCapHeight: isRealEsrganCapHeight(syncData.realesrganCapHeight)
       ? syncData.realesrganCapHeight
       : isRealEsrganCapHeight(localData.realesrganCapHeight)
         ? localData.realesrganCapHeight
-        : readSetting(syncData, 'realesrganCapHeight'),
+        : base.realesrganCapHeight,
     hasCompletedOnboarding: typeof localData.hasCompletedOnboarding === 'boolean'
       ? localData.hasCompletedOnboarding
       : false,

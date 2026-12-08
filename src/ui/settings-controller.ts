@@ -1,6 +1,6 @@
 import type { EnhancementMode, QualityTier, RealEsrganCapHeight, RenderBackend } from '../types';
 import type { LocalSettings } from '../types';
-import { defaultForSettingKey } from '../utils/settings';
+import { normalizeSettingChange } from '../utils/settings';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { applySettings, type SettingsApplyResult, type SettingsUpdate } from '../utils/apply-settings';
 
@@ -51,7 +51,7 @@ export function syncRenderSettings(
 
   for (const [key, select] of Object.entries(selectBindings)) {
     const change = changes[key];
-    const value = change ? change.newValue ?? defaultForSettingKey(key) : undefined;
+    const value = change ? normalizeSettingChange(key, change.newValue) : undefined;
     if ((typeof value === 'string' || typeof value === 'number') && select.value !== String(value)) {
       const next = String(value);
       if (Array.from(select.options).some(option => option.value === next)) {
@@ -62,7 +62,7 @@ export function syncRenderSettings(
   }
   for (const [key, input] of Object.entries(booleanBindings)) {
     const change = changes[key];
-    const value = change ? change.newValue ?? defaultForSettingKey(key) : undefined;
+    const value = change ? normalizeSettingChange(key, change.newValue) : undefined;
     if (typeof value === 'boolean' && input.checked !== value) {
       input.checked = value;
       changed = true;

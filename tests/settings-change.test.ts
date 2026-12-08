@@ -5,6 +5,28 @@ import {
   subscribeRenderSettings,
   RENDER_SETTING_KEYS,
 } from '../src/utils/settings-change';
+import { normalizeSettingChange, normalizeSettings } from '../src/utils/settings';
+
+describe('settings normalization', () => {
+  it('normalizeSettings reads schema fields and the legacy selected mode', () => {
+    expect(normalizeSettings({ mode: 'B', quality: 'UL', selectedModeId: 'x' }).mode).toBe('B');
+    expect(normalizeSettings({ selectedModeId: 'builtin-mode-b' }).mode).toBe('B');
+    expect(normalizeSettings({ quality: 'NOPE', extensionEnabled: 'yes' })).toMatchObject({
+      quality: 'M',
+      extensionEnabled: true,
+    });
+  });
+
+  it('normalizeSettingChange defaults removals and rejects invalid present values', () => {
+    expect(normalizeSettingChange('mode', undefined)).toBe('A');
+    expect(normalizeSettingChange('statsEnabled', undefined)).toBe(false);
+    expect(normalizeSettingChange('mode', 'NOPE')).toBeUndefined();
+    expect(normalizeSettingChange('mode', null)).toBeUndefined();
+    expect(normalizeSettingChange('realesrganCapHeight', 432)).toBe(432);
+    expect(normalizeSettingChange('verboseLogging', undefined)).toBe(false);
+    expect(normalizeSettingChange('verboseLogging', 'yes')).toBeUndefined();
+  });
+});
 
 describe('settings storage change routing', () => {
   it.each([...RENDER_SETTING_KEYS])('applies relevant local key %s', key => {
@@ -54,7 +76,7 @@ describe('subscribeRenderSettings', () => {
       },
     });
     const received: Array<Record<string, unknown>> = [];
-    const unsubscribe = subscribeRenderSettings(changes => received.push(changes));
+    const unsubscribe = subscribeRenderSettings(settings => received.push(settings));
     const fire = (changes: Record<string, unknown>, area: string): void => {
       for (const listener of [...listeners]) listener(changes, area);
     };
@@ -63,11 +85,17 @@ describe('subscribeRenderSettings', () => {
     fire({ theme: { newValue: 'dark' } }, 'local');
     fire({ mode: { newValue: 'B' } }, 'sync');
     fire({ 'aniwebscaleSiteProfileV1:https://anime.example': { newValue: {} } }, 'local');
-    expect(received).toHaveLength(1);
+    expect(received).toEqual([{ mode: 'B' }]);
+
+    fire({ mode: { oldValue: 'B' } }, 'local');
+    expect(received).toEqual([{ mode: 'B' }, { mode: 'A' }]);
+
+    fire({ mode: { newValue: 'NOPE' } }, 'local');
+    expect(received).toEqual([{ mode: 'B' }, { mode: 'A' }, {}]);
 
     unsubscribe();
     fire({ mode: { newValue: 'C' } }, 'local');
-    expect(received).toHaveLength(1);
+    expect(received).toHaveLength(3);
     expect(listeners.size).toBe(0);
   });
 });

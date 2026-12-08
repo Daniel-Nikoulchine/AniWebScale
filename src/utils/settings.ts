@@ -69,8 +69,7 @@ export function defaultForSettingKey(key: string): string | number | boolean | u
   return undefined;
 }
 
-export async function getSettings(): Promise<Anime4KWebExtSettings> {
-  const data = await chrome.storage.local.get([...Object.keys(SETTINGS_SCHEMA), 'selectedModeId']);
+export function normalizeSettings(data: Record<string, unknown>): Anime4KWebExtSettings {
   const mode: EnhancementMode = isEnhancementMode(data.mode)
     ? data.mode
     : ID_TO_MODE[String(data.selectedModeId ?? '')] ?? SETTINGS_SCHEMA.mode.default;
@@ -84,6 +83,26 @@ export async function getSettings(): Promise<Anime4KWebExtSettings> {
     frameGenerationEnabled: readSetting(data, 'frameGenerationEnabled'),
     realesrganCapHeight: readSetting(data, 'realesrganCapHeight'),
   };
+}
+
+export function normalizeSettingChange(
+  key: string,
+  raw: unknown,
+): string | number | boolean | undefined {
+  if (raw === undefined) return defaultForSettingKey(key);
+  if (key in SETTINGS_SCHEMA) {
+    const field = SETTINGS_SCHEMA[key as keyof Anime4KWebExtSettings];
+    return field.is(raw) ? (raw as string | number | boolean) : undefined;
+  }
+  if (key === 'verboseLogging') return typeof raw === 'boolean' ? raw : undefined;
+  return typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean'
+    ? raw
+    : undefined;
+}
+
+export async function getSettings(): Promise<Anime4KWebExtSettings> {
+  const data = await chrome.storage.local.get([...Object.keys(SETTINGS_SCHEMA), 'selectedModeId']);
+  return normalizeSettings(data);
 }
 
 function storageSet(area: chrome.storage.StorageArea, values: Record<string, unknown>): Promise<void> {

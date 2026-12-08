@@ -17,6 +17,11 @@ export default defineConfig({
     alias: { ...GENERATED_ALIASES },
   },
   test: {
+    coverage: {
+      provider: 'v8',
+      include: ['src/shared/**/*.ts'],
+      reporter: ['text', 'lcov'],
+    },
     benchmark: {
       include: ['bench/*.bench.ts'],
     },

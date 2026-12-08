@@ -5,12 +5,14 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const ExtensionManifestPlugin = require('webpack-extension-manifest-plugin');
 const WebExtensionPlugin = require('webpack-target-webextension');
-const { Compilation, DefinePlugin, sources } = require('webpack');
+const { Compilation, DefinePlugin, WebpackError, sources } = require('webpack');
 const { toWebpackAliases } = require('./scripts/webpack-aliases.cjs');
 
 class RemoveUnsafeGlobalFallbackPlugin {
   apply(compiler) {
     compiler.hooks.thisCompilation.tap('RemoveUnsafeGlobalFallbackPlugin', compilation => {
+      let replacements = 0;
+      let ortChunkPresent = false;
       compilation.hooks.processAssets.tap(
         {
           name: 'RemoveUnsafeGlobalFallbackPlugin',
@@ -18,15 +20,30 @@ class RemoveUnsafeGlobalFallbackPlugin {
         },
         assets => {
           for (const [filename, asset] of Object.entries(assets)) {
+            if (/(^|[\\/])ort\.js$/.test(filename)) ortChunkPresent = true;
             if (!filename.endsWith('.js')) continue;
             const original = asset.source().toString();
+            const matches = original.match(/(?<![\w.])(?:new\s+)?Function\(\s*(['"])return this\1\s*\)\(\)/g);
+            if (matches) replacements += matches.length;
             const patched = original.replace(
-              /new Function\(\s*(['"])return this\1\s*\)\(\)/g,
+              /(?<![\w.])(?:new\s+)?Function\(\s*(['"])return this\1\s*\)\(\)/g,
               'globalThis',
             );
+            if (/Function\(\s*(['"])return this\1\s*\)/.test(patched)) {
+              compilation.errors.push(new WebpackError(
+                `RemoveUnsafeGlobalFallbackPlugin: ${filename} still contains the unsafe `
+                + 'new Function("return this") global fallback after replacement. Refusing to emit.',
+              ));
+            }
             if (patched !== original) {
               compilation.updateAsset(filename, new sources.RawSource(patched));
             }
+          }
+          if (ortChunkPresent && replacements === 0) {
+            compilation.warnings.push(new WebpackError(
+              'RemoveUnsafeGlobalFallbackPlugin: onnxruntime chunk present but no unsafe global fallback '
+              + 'was replaced (0 replacements); the pattern is currently absent from the bundled output.',
+            ));
           }
         },
       );
@@ -118,6 +135,7 @@ module.exports = (env, argv) => {
     resolve: {
       extensions: ['.ts', '.js'],
       alias: toWebpackAliases(),
+      conditionNames: ['onnxruntime-web-use-extern-wasm', 'webpack', 'browser', 'import', 'default'],
     },
     optimization: {
       splitChunks: {
@@ -180,7 +198,7 @@ module.exports = (env, argv) => {
           { from: '*.png', context: 'public/icons', to: 'icons' },
           { from: 'public/_locales', to: '_locales' },
           {
-            from: 'node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs',
+            from: 'node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs',
             to: 'ort/ort.webgpu.min.mjs',
           },
           {
@@ -190,14 +208,6 @@ module.exports = (env, argv) => {
           {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
             to: 'ort/ort-wasm-simd-threaded.jsep.wasm',
-          },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
-            to: 'ort/ort-wasm-simd-threaded.wasm',
-          },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
-            to: 'ort/ort-wasm-simd-threaded.mjs',
           },
           {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm',

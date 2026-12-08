@@ -48,6 +48,15 @@ fn checked_out_pixels(out_w: u32, out_h: u32) -> usize {
     pixels as usize
 }
 
+fn normalize_acc(acc: &mut [f32], weights: &[f32], out_pixels: usize) {
+    for i in 0..out_pixels {
+        let w = if weights[i] == 0.0 { 1.0 } else { weights[i] };
+        acc[i] /= w;
+        acc[out_pixels + i] /= w;
+        acc[2 * out_pixels + i] /= w;
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn stage_ptr(kind: u32, len_bytes: u32) -> u32 {
     let c = composer();
@@ -104,16 +113,15 @@ fn accumulate_tile(
     }
 }
 
-#[no_mangle]
-pub extern "C" fn compose_exec(
+fn accumulate_tiles(
+    c: &mut Composer,
     out_w: u32,
     out_h: u32,
     feather: u32,
     ntiles: u32,
     tile_out_w: u32,
     tile_out_h: u32,
-) {
-    let c = composer();
+) -> usize {
     c.out_w = out_w;
     c.out_h = out_h;
     let out_pixels = checked_out_pixels(out_w, out_h);
@@ -121,7 +129,6 @@ pub extern "C" fn compose_exec(
     c.acc.fill(0.0);
     c.weights.resize(out_pixels, 0.0);
     c.weights.fill(0.0);
-    c.rgba.resize(4 * out_pixels, 0);
     let tile_pixels_u64 = (tile_out_w as u64) * (tile_out_h as u64);
     let need_batch = (ntiles as u64) * 3 * tile_pixels_u64;
     assert!(
@@ -162,6 +169,21 @@ pub extern "C" fn compose_exec(
             feather,
         );
     }
+    out_pixels
+}
+
+#[no_mangle]
+pub extern "C" fn compose_exec(
+    out_w: u32,
+    out_h: u32,
+    feather: u32,
+    ntiles: u32,
+    tile_out_w: u32,
+    tile_out_h: u32,
+) {
+    let c = composer();
+    let out_pixels = accumulate_tiles(c, out_w, out_h, feather, ntiles, tile_out_w, tile_out_h);
+    c.rgba.resize(4 * out_pixels, 0);
     for i in 0..out_pixels {
         let w = if c.weights[i] == 0.0 {
             1.0
@@ -179,6 +201,20 @@ pub extern "C" fn compose_exec(
 }
 
 #[no_mangle]
+pub extern "C" fn compose_planar_exec(
+    out_w: u32,
+    out_h: u32,
+    feather: u32,
+    ntiles: u32,
+    tile_out_w: u32,
+    tile_out_h: u32,
+) {
+    let c = composer();
+    let out_pixels = accumulate_tiles(c, out_w, out_h, feather, ntiles, tile_out_w, tile_out_h);
+    normalize_acc(&mut c.acc, &c.weights, out_pixels);
+}
+
+#[no_mangle]
 pub extern "C" fn compose_output_ptr() -> u32 {
     composer().rgba.as_ptr() as u32
 }
@@ -186,6 +222,16 @@ pub extern "C" fn compose_output_ptr() -> u32 {
 #[no_mangle]
 pub extern "C" fn compose_output_len() -> u32 {
     composer().rgba.len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn acc_output_ptr() -> u32 {
+    composer().acc.as_ptr() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn acc_output_len() -> u32 {
+    ((composer().acc.len() as u64) * 4) as u32
 }
 
 #[no_mangle]
@@ -217,7 +263,7 @@ pub extern "C" fn downscale_exec(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32)
     let src_pixels = checked_out_pixels(src_w, src_h);
     assert_eq!(c.rgba.len(), 4 * src_pixels, "pixels.wasm downscale: source buffer mismatch");
     let dst_pixels = checked_out_pixels(dst_w, dst_h);
-    let mut src = std::mem::take(&mut c.rgba);
+    let src = std::mem::take(&mut c.rgba);
     let mut dst = std::mem::take(&mut c.downscaled);
     dst.resize(4 * dst_pixels, 0);
     let is_pow2 = |v: u32| v > 0 && (v & (v - 1)) == 0;
@@ -405,6 +451,80 @@ mod tests {
         pack_rgba(&acc, &weights, out_pixels)
     }
 
+    fn scalar_compose_planar(
+        batch: &[f32],
+        tiles_xy: &[(u32, u32)],
+        tile_out_w: usize,
+        tile_out_h: usize,
+        out_w: usize,
+        out_h: usize,
+        feather: u32,
+    ) -> Vec<f32> {
+        let out_pixels = out_w * out_h;
+        let mut acc = vec![0.0f32; 3 * out_pixels];
+        let mut weights = vec![0.0f32; out_pixels];
+        let tile_pixels = tile_out_w * tile_out_h;
+        let ramp =
+            |i: usize, len: usize| -> f32 { (i.min(len - 1 - i) + 1).min(feather as usize) as f32 };
+        for (b, &(tx, ty)) in tiles_xy.iter().enumerate() {
+            for row in 0..tile_out_h {
+                let wy = ramp(row, tile_out_h);
+                for col in 0..tile_out_w {
+                    let w = ramp(col, tile_out_w).min(wy);
+                    let src = row * tile_out_w + col;
+                    let out = (ty as usize + row) * out_w + tx as usize + col;
+                    for ch in 0..3 {
+                        acc[ch * out_pixels + out] +=
+                            batch[b * 3 * tile_pixels + ch * tile_pixels + src] * w;
+                    }
+                    weights[out] += w;
+                }
+            }
+        }
+        for i in 0..out_pixels {
+            let w = if weights[i] == 0.0 { 1.0 } else { weights[i] };
+            for ch in 0..3 {
+                acc[ch * out_pixels + i] /= w;
+            }
+        }
+        acc
+    }
+
+    fn production_compose_planar(
+        batch: &[f32],
+        tiles_xy: &[(u32, u32)],
+        tile_out_w: usize,
+        tile_out_h: usize,
+        out_w: usize,
+        out_h: usize,
+        feather: u32,
+    ) -> Vec<f32> {
+        let out_pixels = out_w * out_h;
+        let tile_pixels = tile_out_w * tile_out_h;
+        let mut acc = vec![0.0f32; 3 * out_pixels];
+        let mut weights = vec![0.0f32; out_pixels];
+        let mut fx = vec![0.0f32; tile_out_w.max(1)];
+        for (b, &(tx, ty)) in tiles_xy.iter().enumerate() {
+            let (acc_r, rest) = acc.split_at_mut(out_pixels);
+            let (acc_g, acc_b) = rest.split_at_mut(out_pixels);
+            let tile_rgb = &batch[b * 3 * tile_pixels..(b + 1) * 3 * tile_pixels];
+            accumulate_tile(
+                [acc_r, acc_g, acc_b],
+                &mut weights,
+                tile_rgb,
+                &mut fx,
+                tx as usize,
+                ty as usize,
+                tile_out_w,
+                tile_out_h,
+                out_w,
+                feather,
+            );
+        }
+        normalize_acc(&mut acc, &weights, out_pixels);
+        acc
+    }
+
     #[test]
     fn production_matches_scalar_exactly() {
         let tile_out_w = 8usize;
@@ -442,6 +562,56 @@ mod tests {
     #[test]
     fn ramp_value_degenerate_len_is_defined() {
         assert_eq!(ramp_value(0, 0, 48), 1.0);
+    }
+
+    #[test]
+    fn compose_planar_matches_scalar_reference() {
+        let tile_out_w = 8usize;
+        let tile_out_h = 8usize;
+        let out_w = 14usize;
+        let out_h = 8usize;
+        let tiles = [(0u32, 0u32), (4, 0)];
+        let tile_pixels = tile_out_w * tile_out_h;
+        let mut gen = lcg(1234);
+        let batch: Vec<f32> = (0..2 * 3 * tile_pixels).map(|_| gen()).collect();
+        let expected = scalar_compose_planar(&batch, &tiles, tile_out_w, tile_out_h, out_w, out_h, 48);
+        assert_eq!(
+            production_compose_planar(&batch, &tiles, tile_out_w, tile_out_h, out_w, out_h, 48),
+            expected
+        );
+        let single = vec![0.5f32, 0.25, 1.0];
+        assert_eq!(
+            production_compose_planar(&single, &[(0, 0)], 1, 1, 1, 1, 48),
+            scalar_compose_planar(&single, &[(0, 0)], 1, 1, 1, 1, 48)
+        );
+        assert_eq!(
+            production_compose_planar(&single, &[(0, 0)], 1, 1, 1, 1, 48),
+            vec![0.5f32, 0.25, 1.0]
+        );
+    }
+
+    #[test]
+    fn compose_planar_exec_matches_scalar_and_exposes_acc() {
+        let batch: Vec<f32> = (0..24usize).map(|i| i as f32 / 10.0 - 0.5).collect();
+        stage_ptr(0, (batch.len() * 4) as u32);
+        stage_ptr(1, 16);
+        assert_eq!(composer().batch_stage.len(), batch.len());
+        assert_eq!(composer().tiles_stage.len(), 4);
+        {
+            let c = composer();
+            c.batch_stage = batch.clone();
+            c.tiles_stage = vec![0, 0, 1, 0];
+        }
+        compose_planar_exec(3, 2, 2, 2, 2, 2);
+        let expected_planar = scalar_compose_planar(&batch, &[(0, 0), (1, 0)], 2, 2, 3, 2, 2);
+        assert_eq!(composer().acc, expected_planar);
+        assert_eq!(acc_output_len(), (expected_planar.len() * 4) as u32);
+        assert_eq!(acc_output_ptr(), composer().acc.as_ptr() as u32);
+        compose_exec(3, 2, 2, 2, 2, 2);
+        assert_eq!(
+            composer().rgba,
+            scalar_compose(&batch, &[(0, 0), (1, 0)], 2, 2, 3, 2, 2)
+        );
     }
 
     #[test]

@@ -11,6 +11,11 @@ import {
   splitBatchedOutput,
   stackTilesToBatch,
 } from '../src/worker/realesrgan-inference-worker.js';
+import {
+  composeTileResults,
+  type InferredTile,
+  type TiledInferenceResult,
+} from '../src/shared/realesrgan-tensor';
 
 interface PixelsModule {
   memory: WebAssembly.Memory;
@@ -25,6 +30,12 @@ interface PixelsModule {
   downscale_exec: (srcW: number, srcH: number, dstW: number, dstH: number) => void;
   downscale_output_ptr: () => number;
   downscale_output_len: () => number;
+  compose_planar_exec: (
+    outW: number, outH: number, feather: number,
+    ntiles: number, tileOutW: number, tileOutH: number,
+  ) => void;
+  acc_output_ptr: () => number;
+  acc_output_len: () => number;
 }
 
 let pixels: PixelsModule;
@@ -34,7 +45,7 @@ beforeAll(async () => {
   const bytes = readFileSync('wasm/pixels.wasm');
   const { instance } = await WebAssembly.instantiate(bytes, {});
   pixels = instance.exports as unknown as PixelsModule;
-  for (const name of ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len', 'downscale_exec', 'downscale_output_ptr', 'downscale_output_len']) {
+  for (const name of ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len', 'downscale_exec', 'downscale_output_ptr', 'downscale_output_len', 'compose_planar_exec', 'acc_output_ptr', 'acc_output_len']) {
     expect(pixels, `wasm export ${name}`).toHaveProperty(name);
   }
 });
@@ -115,6 +126,38 @@ function lcg(seed: number): () => number {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 4294967296;
   };
+}
+
+function stageBatchValues(values: Float32Array): void {
+  const offset = pixels.stage_ptr(0, values.byteLength);
+  new Uint8Array(pixels.memory.buffer).set(
+    new Uint8Array(values.buffer, values.byteOffset, values.byteLength),
+    offset,
+  );
+}
+
+function stageTilePairs(pairs: ReadonlyArray<readonly [number, number]>): void {
+  const descs = new Uint32Array(pairs.flatMap(([x, y]) => [x, y]));
+  const offset = pixels.stage_ptr(1, descs.byteLength);
+  new Uint8Array(pixels.memory.buffer).set(
+    new Uint8Array(descs.buffer, descs.byteOffset, descs.byteLength),
+    offset,
+  );
+}
+
+function readAccFloats(expectedCount: number): Float32Array {
+  expect(pixels.acc_output_len()).toBe(expectedCount * 4);
+  return new Float32Array(pixels.memory.buffer, pixels.acc_output_ptr(), expectedCount).slice();
+}
+
+function expectCloseF32(actual: Float32Array, expected: Float32Array): void {
+  expect(actual.length).toBe(expected.length);
+  let maxDiff = 0;
+  for (let i = 0; i < actual.length; i += 1) {
+    const diff = Math.abs((actual[i] ?? 0) - (expected[i] ?? 0));
+    if (diff > maxDiff) maxDiff = diff;
+  }
+  expect(maxDiff).toBeLessThan(1e-6);
 }
 
 describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
@@ -204,4 +247,40 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
     }
   });
 
+});
+
+describe.skipIf(!pixelsAvailable)('pixels.wasm compose_planar', () => {
+  it('compose_planar_exec matches composeTileResults including uncovered pixels', () => {
+    const makeRgb = (seed: number): Float32Array => {
+      const rand = lcg(seed);
+      const data = new Float32Array(3 * 8 * 8);
+      for (let i = 0; i < data.length; i += 1) data[i] = rand() * 1.4 - 0.2;
+      data[0] = -0.25;
+      data[64] = 1.25;
+      data[128] = 0;
+      return data;
+    };
+    const tiles: InferredTile[] = [
+      { x: 0, y: 0, width: 2, height: 2, rgb: makeRgb(21) },
+      { x: 1, y: 0, width: 2, height: 2, rgb: makeRgb(22) },
+    ];
+    const tiled: TiledInferenceResult = { tiles, featherWindow: 4, outWidth: 14, outHeight: 8 };
+    const expected = composeTileResults(tiled);
+    const batch = new Float32Array(tiles[0]!.rgb.length + tiles[1]!.rgb.length);
+    batch.set(tiles[0]!.rgb, 0);
+    batch.set(tiles[1]!.rgb, tiles[0]!.rgb.length);
+    stageBatchValues(batch);
+    stageTilePairs(tiles.map((tile) => [tile.x * 4, tile.y * 4] as const));
+    pixels.compose_planar_exec(14, 8, 4, tiles.length, 8, 8);
+    const actual = readAccFloats(expected.rgb.length);
+    expectCloseF32(actual, expected.rgb);
+    for (let row = 0; row < 8; row += 1) {
+      for (let col = 12; col < 14; col += 1) {
+        const p = row * 14 + col;
+        expect(actual[p]).toBe(0);
+        expect(actual[14 * 8 + p]).toBe(0);
+        expect(actual[2 * 14 * 8 + p]).toBe(0);
+      }
+    }
+  });
 });

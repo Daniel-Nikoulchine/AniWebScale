@@ -1,3 +1,4 @@
+import { startPixelsWasmLoad } from '../shared/pixels-wasm';
 import { RealEsrganSessionFactory, type RealEsrganSessionConfig } from './realesrgan-session';
 
 interface RealEsrganBrowserSetupPrimitives {
@@ -30,6 +31,7 @@ let configured: Promise<RealEsrganSessionFactory> | null = null;
 export function setupRealEsrganBrowserRuntime(): Promise<RealEsrganSessionFactory> {
   if (configured) return configured;
   configured = (async () => {
+    void startPixelsWasmLoad();
     const ort = await import('onnxruntime-web');
     ort.env.wasm.wasmPaths = chrome.runtime.getURL('ort/');
 

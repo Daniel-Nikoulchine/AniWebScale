@@ -1,6 +1,7 @@
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry';
 import { packedRgbaView } from './realesrgan-pixels';
 import { cachedFeatherRamp, extractTilePlanar, splitBatchedOutput } from './realesrgan-compose-kernels';
+import { composePlanarTilesWasm, readyPixelsModule } from './pixels-wasm';
 
 function packPlanarRgba(
   planar: Float32Array,
@@ -184,6 +185,11 @@ export function composeTileResults(
   acc.fill(0);
   weights.fill(0);
   const featherWindow = tiled.featherWindow;
+
+  const pixelsModule = readyPixelsModule();
+  if (pixelsModule && composePlanarTilesWasm(pixelsModule, tiled.tiles, outWidth, outHeight, featherWindow, acc)) {
+    return { rgb: acc, width: outWidth, height: outHeight };
+  }
 
   for (const tile of tiled.tiles) {
     const upW = tile.width * 4;

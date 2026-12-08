@@ -39,22 +39,35 @@ jobs:
       - name: Ensure Rust wasm target
         run: rustup target add wasm32-unknown-unknown
 
+      # Must run before any generate:presets step (lint/typecheck/build
+      # regenerate in place) so stale committed output is caught; the
+      # --check scripts name the stale file instead of a bare diff.
+      - name: Verify generated sources are committed
+        run: npm run check:presets
+
       - name: Lint
         run: npm run lint
 
       - name: Typecheck
         run: npm run typecheck
 
-      # typecheck/build run generate:presets; any diff here means a committed
-      # generator output was stale.
-      - name: Verify generated sources are committed
-        run: git diff --exit-code
-
       - name: Verify extension identities
         run: npm run check:identities
 
       - name: Unit tests
         run: npm test
+
+      - name: Unit tests with coverage
+        run: npm run test:coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Unit tests without E2E hooks
         run: npm run test:prod
@@ -87,6 +100,14 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: .tmp/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
 
       - name: Install pinned browsers
         run: npm run test:e2e:install

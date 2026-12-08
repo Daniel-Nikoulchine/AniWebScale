@@ -7,7 +7,7 @@ import {
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box } from '../src/worker/realesrgan-inference-worker.js';
+import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/worker/realesrgan-inference-worker.js';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
@@ -191,6 +191,18 @@ describe('downscaleRgba8Box (worker JS path)', () => {
   bench('general 2560x1440 -> 1920x1080', () => {
     downscaleRgba8Box(src, 2560, 1440, 1920, 1080);
   }, { time: 400, warmupTime: 150, iterations: 5 });
+});
+
+describe('unpack + stack fusion (worker RGBA input)', () => {
+  const pooledBatch720 = new Float32Array(tiles720_512.length * 3 * 512 * 512);
+  bench('old: unpack planar + stack 1280x720 6 tiles', () => {
+    const planar = unpackReadbackToPlanarRgb(padded720, 1280, 720, 'rgba8unorm');
+    stackTilesToBatch(planar.data, 1280, 720, tiles720_512);
+  });
+  bench('fused: unpack tight + unpackRgbaToTileBatch 1280x720 6 tiles', () => {
+    const tight = unpackReadback(padded720, 1280, 720, 'rgba8unorm', new Uint8Array(1280 * 720 * 4));
+    unpackRgbaToTileBatch(tight, 1280, 720, tiles720_512, pooledBatch720);
+  });
 });
 
 describe('RealEsrganBufferPool', () => {

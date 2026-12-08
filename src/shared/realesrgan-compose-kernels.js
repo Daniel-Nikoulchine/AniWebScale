@@ -1,4 +1,4 @@
-import { packedRgbaView, packRgbaWord } from './realesrgan-pixels.js';
+import { ensureByteToF32, packedRgbaView, packRgbaWord } from './realesrgan-pixels.js';
 
 export const composeKernelsBegin = 'compose-kernels-begin';
 export function extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight, outBuffer) {
@@ -44,6 +44,57 @@ export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, ou
     }
   }
   return batch;
+}
+
+export function unpackRgbaToTileBatch(rgba, sourceWidth, sourceHeight, tiles, outBuffer) {
+  if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
+  if (!(rgba instanceof Uint8Array) || rgba.length !== 4 * sourceWidth * sourceHeight) {
+    throw new Error('Invalid RGBA input for tile batching.');
+  }
+  const tile = tiles[0];
+  const tilePixels = tile.width * tile.height;
+  const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
+  if (batch.length !== tiles.length * 3 * tilePixels) {
+    throw new Error(`unpackRgbaToTileBatch: out buffer must hold ${tiles.length * 3 * tilePixels} floats, got ${batch.length}.`);
+  }
+  const lut = ensureByteToF32();
+  for (let b = 0; b < tiles.length; b += 1) {
+    const t = tiles[b];
+    const base = b * 3 * tilePixels;
+    for (let row = 0; row < tile.height; row += 1) {
+      const srcRow = ((t.y + row) * sourceWidth + t.x) * 4;
+      const dstRow = row * tile.width;
+      for (let col = 0; col < tile.width; col += 1) {
+        const src = srcRow + col * 4;
+        const dst = dstRow + col;
+        batch[base + dst] = lut[rgba[src]];
+        batch[base + tilePixels + dst] = lut[rgba[src + 1]];
+        batch[base + 2 * tilePixels + dst] = lut[rgba[src + 2]];
+      }
+    }
+  }
+  return batch;
+}
+
+export function extractTileRgba(rgba, sourceWidth, x, y, tileWidth, tileHeight, outBuffer) {
+  const tilePixels = tileWidth * tileHeight;
+  const out = outBuffer ?? new Float32Array(3 * tilePixels);
+  if (out.length !== 3 * tilePixels) {
+    throw new Error(`extractTileRgba: out buffer must hold ${3 * tilePixels} floats, got ${out.length}.`);
+  }
+  const lut = ensureByteToF32();
+  for (let row = 0; row < tileHeight; row += 1) {
+    const srcRow = ((y + row) * sourceWidth + x) * 4;
+    const dstRow = row * tileWidth;
+    for (let col = 0; col < tileWidth; col += 1) {
+      const src = srcRow + col * 4;
+      const dst = dstRow + col;
+      out[dst] = lut[rgba[src]];
+      out[tilePixels + dst] = lut[rgba[src + 1]];
+      out[2 * tilePixels + dst] = lut[rgba[src + 2]];
+    }
+  }
+  return out;
 }
 
 

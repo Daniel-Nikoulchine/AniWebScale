@@ -26,6 +26,8 @@ interface WorkerExports {
   planUniformTiles: (width: number, height: number, maxTileSize: number, overlap: number, singleTileMaxHeight: number) => PlannedTile[];
   defaultSingleTileMaxHeight: (width: number, height: number, maxTileSize: number) => number;
   stackTilesToBatch: (inputRgb: Float32Array, sourceWidth: number, sourceHeight: number, tiles: PlannedTile[]) => Float32Array;
+  unpackRgbaToTileBatch: (rgba: Uint8Array, sourceWidth: number, sourceHeight: number, tiles: PlannedTile[]) => Float32Array;
+  extractTileRgba: (rgba: Uint8Array, sourceWidth: number, x: number, y: number, tileWidth: number, tileHeight: number) => Float32Array;
   splitBatchedOutput: (batched: Float32Array, tiles: PlannedTile[]) => Array<PlannedTile & { rgb: Float32Array }>;
   composeTilesToRgba8: (
     tiles: Array<{ x: number; y: number; width: number; height: number; rgb: Float32Array }>,
@@ -73,7 +75,10 @@ type Reply = {
   ok?: boolean;
   width?: number;
   height?: number;
-  data?: Uint8Array;
+  data?: Uint8Array | Float32Array;
+  tiles?: PlannedTile[];
+  tileArrays?: Float32Array[];
+  featherWindow?: number;
   path?: string;
   fp16?: boolean;
   error?: string;
@@ -1077,5 +1082,124 @@ describe('wasm-simd compose (Hebel E5)', () => {
     }));
     expect(replies[2].path).toBe('cpu-single-gpu');
     expect(pixels.calls.length).toBe(callsAfterFirst);
+  });
+});
+
+describe('unpackRgbaToTileBatch / extractTileRgba', () => {
+  function rgbaFrame(width: number, height: number): Uint8Array {
+    const rgba = new Uint8Array(4 * width * height);
+    for (let i = 0; i < rgba.length; i += 1) rgba[i] = (i * 37 + 11) & 0xff;
+    return rgba;
+  }
+
+  function planarOf(rgba: Uint8Array, width: number, height: number): Float32Array {
+    const lut = new Float32Array(256);
+    for (let i = 0; i < 256; i += 1) lut[i] = i / 255;
+    const planar = new Float32Array(3 * width * height);
+    const pixels = width * height;
+    for (let p = 0; p < pixels; p += 1) {
+      planar[p] = lut[rgba[p * 4]!]!;
+      planar[pixels + p] = lut[rgba[p * 4 + 1]!]!;
+      planar[2 * pixels + p] = lut[rgba[p * 4 + 2]!]!;
+    }
+    return planar;
+  }
+
+  it('matches unpack-then-stack exactly on a two-tile frame', () => {
+    const rgba = rgbaFrame(4, 3);
+    const tiles: PlannedTile[] = [
+      { x: 0, y: 0, width: 2, height: 2 },
+      { x: 2, y: 1, width: 2, height: 2 },
+    ];
+    const expected = worker.stackTilesToBatch(planarOf(rgba, 4, 3), 4, 3, tiles);
+    expect(worker.unpackRgbaToTileBatch(rgba, 4, 3, tiles)).toEqual(expected);
+  });
+
+  it('extracts one tile identically to the planar slice', () => {
+    const rgba = rgbaFrame(4, 3);
+    const planar = planarOf(rgba, 4, 3);
+    const tile: PlannedTile = { x: 2, y: 1, width: 2, height: 2 };
+    const fromPlanar = worker.stackTilesToBatch(planar, 4, 3, [tile]);
+    expect(worker.extractTileRgba(rgba, 4, tile.x, tile.y, tile.width, tile.height))
+      .toEqual(fromPlanar);
+  });
+});
+
+describe('rgba input with tiled replies', () => {
+  beforeEach(() => {
+    worker.resetWorkerStateForTests();
+    worker.__setPixelsModuleForTests(null);
+    getReplies().length = 0;
+  });
+
+  it('returns batched tiles without composing in the worker', async () => {
+    const replies = getReplies();
+    const ort = makeFakeOrt();
+    await initWorker(ort);
+    const rgba = new Uint8Array([
+      255, 0, 0, 255, 0, 255, 0, 255,
+      0, 0, 255, 255, 64, 64, 64, 255,
+    ]);
+    await worker.handleInfer(buildWorkerInferMessage({
+      id: 70, modelUrl: 'fp32.onnx', modelUrlFp16: null,
+      width: 2, height: 2, data: rgba, rgbaInput: true, returnTiles: true,
+    }));
+    const reply = replies[replies.length - 1]!;
+    expect(reply.ok).toBe(true);
+    expect(reply.path).toBe('tiles-batched');
+    expect(reply.tiles).toEqual([{ x: 0, y: 0, width: 2, height: 2 }]);
+    expect(reply.featherWindow).toBe(48);
+    expect(reply.data).toBeInstanceOf(Float32Array);
+    const data = reply.data as Float32Array;
+    expect(data.length).toBe(3 * 8 * 8);
+    expect(data[0]).toBe(1);
+    expect(data[3]).toBeCloseTo((64 / 255) * 2, 5);
+    expect(ort.__runDims()).toEqual([[1, 3, 2, 2]]);
+  });
+
+  it('returns sequential tile arrays when batching fails', async () => {
+    const replies = getReplies();
+    const ort = makeFakeOrt({ failBatch: true });
+    await initWorker(ort);
+    const rgba = new Uint8Array(4 * 4 * 600);
+    for (let i = 0; i < rgba.length; i += 1) rgba[i] = (i * 13) & 0xff;
+    await worker.handleInfer(buildWorkerInferMessage({
+      id: 71, modelUrl: 'fp32.onnx', modelUrlFp16: null,
+      width: 4, height: 600, data: rgba, rgbaInput: true, returnTiles: true,
+    }));
+    const reply = replies[replies.length - 1]!;
+    expect(reply.ok).toBe(true);
+    expect(reply.path).toBe('tiles-sequential');
+    expect(reply.tiles).toHaveLength(2);
+    expect(reply.tileArrays).toHaveLength(2);
+    expect(reply.tileArrays![0]!.length).toBe(3 * 16 * 2048);
+  });
+
+  it('wraps the planar input directly for a single full-frame tile (no stack copy)', async () => {
+    const replies = getReplies();
+    let captured: Float32Array | null = null;
+    const baseOrt = makeFakeOrt();
+    const session = {
+      inputNames: ['input'],
+      outputNames: ['output'],
+      async run(feeds: { input: { data: Float32Array; dims: number[] } }) {
+        captured = feeds.input.data;
+        const [b, , h, w] = feeds.input.dims;
+        const out = new Float32Array(b * 3 * (4 * h) * (4 * w)).fill(0.5);
+        return { output: { type: 'float32', dims: [b, 3, 4 * h, 4 * w], size: out.length, data: out } };
+      },
+    };
+    const ort: OrtStub = {
+      ...baseOrt,
+      InferenceSession: { create: async () => session as unknown as SessionStub },
+    };
+    await initWorker(ort);
+    const frame = new Float32Array(3 * 2 * 2).fill(0.5);
+    await worker.handleInfer(buildWorkerInferMessage({
+      id: 72, modelUrl: 'fp32.onnx', modelUrlFp16: null,
+      width: 2, height: 2, data: frame,
+    }));
+    expect(replies[replies.length - 1]!.ok).toBe(true);
+    expect(captured).toBe(frame);
   });
 });

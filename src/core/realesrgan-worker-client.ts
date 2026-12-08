@@ -17,6 +17,8 @@ import {
   WORKER_REPLY_ERROR_CODES,
 } from '../shared/realesrgan-worker-protocol.js';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES, withRealEsrganCode } from '../shared/realesrgan-error-codes';
+import { splitBatchedOutputTiles } from '../shared/realesrgan-tensor';
+import type { WorkerInferReply } from '../shared/realesrgan-worker-protocol.js';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
 
 export type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
@@ -41,6 +43,46 @@ interface PendingInference {
 
 const DEFAULT_INIT_TIMEOUT_MS = 15_000;
 const DEFAULT_INFER_TIMEOUT_MS = 18_000;
+
+function buildTiledFrameResult(value: WorkerInferReply): RealEsrganFrameResult | null {
+  const outWidth = value.width ?? 0;
+  const outHeight = value.height ?? 0;
+  const featherWindow = value.featherWindow ?? 0;
+  const rects = value.tiles ?? [];
+  if (!Number.isInteger(outWidth) || !Number.isInteger(outHeight) || outWidth <= 0 || outHeight <= 0
+    || !Number.isInteger(featherWindow) || featherWindow <= 0 || rects.length === 0) {
+    return null;
+  }
+  for (const rect of rects) {
+    if (!Number.isInteger(rect.x) || !Number.isInteger(rect.y)
+      || !Number.isInteger(rect.width) || !Number.isInteger(rect.height)
+      || rect.x < 0 || rect.y < 0 || rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+  }
+  let tiles;
+  if (value.data instanceof Float32Array) {
+    const upPixels = (rects[0]!.width * 4) * (rects[0]!.height * 4);
+    if (value.data.length !== rects.length * 3 * upPixels) return null;
+    tiles = splitBatchedOutputTiles(value.data, rects);
+  } else if (Array.isArray(value.tileArrays) && value.tileArrays.length === rects.length) {
+    const arraysValid = value.tileArrays.every((rgb, index) => {
+      const rect = rects[index]!;
+      return rgb instanceof Float32Array && rgb.length === 3 * (rect.width * 4) * (rect.height * 4);
+    });
+    if (!arraysValid) return null;
+    tiles = rects.map((rect, index) => ({ ...rect, rgb: value.tileArrays![index]! }));
+  } else {
+    return null;
+  }
+  return {
+    data: new Uint8Array(0),
+    width: outWidth,
+    height: outHeight,
+    precision: value.fp16 === true ? 'fp16' : 'fp32',
+    tiles: { tiles, featherWindow, outWidth, outHeight },
+  };
+}
 
 export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
   private readonly worker: RealEsrganWorkerHandle;
@@ -166,7 +208,18 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
     this.activeRequests = Math.max(0, this.activeRequests - 1);
     clearTimeout(pending.timer);
     let framePath: string | null = null;
-    if (value.ok && value.data) {
+    if (value.ok && Array.isArray(value.tiles) && value.tiles.length > 0) {
+      const built = buildTiledFrameResult(value);
+      if (!built) {
+        pending.reject(new Error('RealESRGAN worker returned an invalid tiled output shape.'));
+      } else {
+        if (value.path && value.path !== this.lastLoggedPath) {
+          this.lastLoggedPath = value.path;
+          framePath = value.path;
+        }
+        pending.resolve(built);
+      }
+    } else if (value.ok && value.data instanceof Uint8Array) {
       const outputWidth = value.width ?? 0;
       const outputHeight = value.height ?? 0;
       if (!Number.isInteger(outputWidth) || !Number.isInteger(outputHeight)
@@ -251,12 +304,35 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
     targetHeight = 0,
   ): Promise<RealEsrganFrameResult> {
     if (this.disposed) return Promise.reject(new Error('RealESRGAN worker client is disposed.'));
-    const id = this.nextId;
-    this.nextId += 1;
-    const payload = new Float32Array(data);
     const message: WorkerInferMessage = buildWorkerInferMessage({
-      id, modelUrl, modelUrlFp16, width, height, data: payload, targetWidth, targetHeight,
+      id: this.nextId++,
+      modelUrl, modelUrlFp16, width, height, data: new Float32Array(data), targetWidth, targetHeight,
     });
+    return this.enqueueInfer(message);
+  }
+
+  runFrameRgbaInput(
+    modelUrl: string,
+    modelUrlFp16: string | null,
+    width: number,
+    height: number,
+    data: Uint8Array,
+    targetWidth = 0,
+    targetHeight = 0,
+  ): Promise<RealEsrganFrameResult> {
+    if (this.disposed) return Promise.reject(new Error('RealESRGAN worker client is disposed.'));
+    const message: WorkerInferMessage = buildWorkerInferMessage({
+      id: this.nextId++,
+      modelUrl, modelUrlFp16, width, height,
+      data: new Uint8Array(data),
+      targetWidth, targetHeight,
+      rgbaInput: true,
+      returnTiles: true,
+    });
+    return this.enqueueInfer(message);
+  }
+
+  private enqueueInfer(message: WorkerInferMessage): Promise<RealEsrganFrameResult> {
     return new Promise<RealEsrganFrameResult>((resolve, reject) => {
       this.requestQueue.push({ message, resolve, reject });
       this.pumpRequests();

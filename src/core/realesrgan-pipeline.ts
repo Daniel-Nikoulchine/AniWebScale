@@ -837,6 +837,24 @@ export function createRealEsrganPipelineClass(
       ));
     }
 
+    private async runWorkerRgbaFrame(
+      modelUrl: string,
+      modelUrlFp16: string | null,
+      rgba: Uint8Array,
+      width: number,
+      height: number,
+      targetWidth: number,
+      targetHeight: number,
+    ): Promise<RealEsrganFrameResult> {
+      const runner = this.runner;
+      if (!runner || typeof runner.runFrameRgbaInput !== 'function') {
+        throw new Error('RealESRGAN worker RGBA runner binding is unavailable.');
+      }
+      return this.runnerGuard.guard(() => runner.runFrameRgbaInput!(
+        modelUrl, modelUrlFp16, width, height, rgba, targetWidth, targetHeight,
+      ));
+    }
+
     private async runNativeRgbaFrame(
       modelUrl: string,
       rgba: Uint8Array,
@@ -878,13 +896,17 @@ export function createRealEsrganPipelineClass(
         return;
       }
       const pixels = this.inferenceWidth * this.inferenceHeight;
-      const useFastRgba = planInferenceInput({
+      const workerRgba = this.runner?.kind === 'worker'
+        && typeof this.runner.runFrameRgbaInput === 'function';
+      const inputPlan = planInferenceInput({
         hasRunner: this.runner !== null,
         hasModelUrl: this.modelAssets !== null,
         rgbaCapable: typeof this.runner?.runFrameRgba === 'function',
+        workerRgba,
         readbackRgba8: this.readbackFormat === 'rgba8unorm',
         primed: this.firstResultLanded,
-      }) === 'tight-rgba';
+      });
+      const useFastRgba = inputPlan === 'tight-rgba' || inputPlan === 'worker-rgba';
       let readbackBytes: ArrayBuffer | null = null;
       let inputRgbBuffer: ArrayBuffer | null = null;
       let tightRgbaBuffer: ArrayBuffer | null = null;
@@ -1006,8 +1028,9 @@ export function createRealEsrganPipelineClass(
           modelUrl: this.modelAssets?.dynamicUrl ?? null,
           rgba: inferRgba,
           planar: inferPlanar,
+          workerRgba,
         });
-        if (runnerPath.kind === 'runner-rgba' || runnerPath.kind === 'runner-planar') {
+        if (runnerPath.kind === 'runner-rgba' || runnerPath.kind === 'worker-rgba' || runnerPath.kind === 'runner-planar') {
           inferUsedRunner = true;
           const modelAssets = this.modelAssets;
           if (!modelAssets) {
@@ -1017,6 +1040,9 @@ export function createRealEsrganPipelineClass(
           let result: RealEsrganFrameResult;
           if (runnerPath.kind === 'runner-rgba') {
             result = await this.runNativeRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
+          } else if (runnerPath.kind === 'worker-rgba') {
+            const fp16Url = this.execution?.preferFloat16 ? modelAssets.fp16Url : null;
+            result = await this.runWorkerRgbaFrame(frameModelUrl, fp16Url, runnerPath.rgba, inferW, inferH, targetW, targetH);
           } else {
             const fp16Url = this.execution?.preferFloat16 ? modelAssets.fp16Url : null;
             result = await this.runWorkerInference(frameModelUrl, fp16Url, runnerPath.planar, inferW, inferH, targetW, targetH);
@@ -1024,23 +1050,34 @@ export function createRealEsrganPipelineClass(
           const targeted = targetW > 0 && targetH > 0;
           const expW = targeted ? targetW : inferW * 4;
           const expH = targeted ? targetH : inferH * 4;
-          const expectedLength = expW * expH * 4;
-          if (result.data.length !== expectedLength
+          if (result.tiles) {
+            if (result.tiles.outWidth !== inferW * 4 || result.tiles.outHeight !== inferH * 4) {
+              throw new Error(`RealESRGAN runner returned tiles for ${result.tiles.outWidth}x${result.tiles.outHeight}; `
+                + `expected ${inferW * 4}x${inferH * 4}.`);
+            }
+          } else if (result.data.length !== expW * expH * 4
               || result.width !== expW || result.height !== expH) {
             throw new Error(`RealESRGAN runner returned ${result.width}x${result.height} `
-              + `(${result.data.length} bytes); expected ${expW}x${expH} (${expectedLength}).`);
+              + `(${result.data.length} bytes); expected ${expW}x${expH} (${expW * expH * 4}).`);
           }
           tKernel = performance.now() - t1;
           if (this.destroyed) return;
           t1 = performance.now();
           drainStage = 'present';
           if (this.frameJobs.claimPresentation(frame)) {
-            if (cropActive) {
-              this.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
+            if (result.tiles) {
+              composeUsedGpu = cropActive
+                ? this.writeCroppedComposedResult(result.tiles, crop)
+                : this.writeComposedResult(result.tiles);
+              servedNative = false;
             } else {
-              this.writeRgbaResult(result.data, result.width, result.height);
+              if (cropActive) {
+                this.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
+              } else {
+                this.writeRgbaResult(result.data, result.width, result.height);
+              }
+              servedNative = runnerPath.kind === 'runner-rgba';
             }
-            servedNative = inferRgba !== null;
             this.lastServedNative = servedNative;
             servedWorkerFp16 = result.precision === 'fp16';
             this.firstResultLanded = true;

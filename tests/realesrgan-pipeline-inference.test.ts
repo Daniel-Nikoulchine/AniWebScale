@@ -171,6 +171,20 @@ describe('pipeline inference paths', () => {
       .rejects.toThrow('RealESRGAN RGBA runner binding is unavailable.');
   });
 
+  it('runWorkerRgbaFrame delegates to the worker RGBA input lane only when offered', async () => {
+    const runFrameRgbaInput = vi.fn(async () => RESULT);
+    const pipeline = buildPipeline({
+      runner: { kind: 'worker', runFrame: vi.fn(async () => RESULT), runFrameRgbaInput },
+    });
+    const rgba = new Uint8Array(4);
+    await expect(pipeline.runWorkerRgbaFrame('u', 'f16', rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
+    expect(runFrameRgbaInput).toHaveBeenCalledWith('u', 'f16', 8, 8, rgba, 0, 0);
+
+    const plain = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT) } });
+    await expect(plain.runWorkerRgbaFrame('u', null, rgba, 8, 8, 0, 0))
+      .rejects.toThrow('RealESRGAN worker RGBA runner binding is unavailable.');
+  });
+
   it('delegates the requested shape and keys the full-shape warmup handle', async () => {
     const session = fakeSession();
     const getSession = vi.fn(async () => session);

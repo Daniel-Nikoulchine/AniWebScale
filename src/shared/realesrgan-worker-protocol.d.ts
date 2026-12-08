@@ -13,9 +13,18 @@ export interface WorkerInferMessage {
   modelUrlFp16: string | null;
   width: number;
   height: number;
-  data: Float32Array;
+  data: Float32Array | Uint8Array;
   targetWidth?: number;
   targetHeight?: number;
+  rgbaInput?: boolean;
+  returnTiles?: boolean;
+}
+
+export interface WorkerTileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface WorkerInitReply {
@@ -31,7 +40,10 @@ export interface WorkerInferReply {
   code?: 'worker-timeout' | 'worker-failed';
   width?: number;
   height?: number;
-  data?: Uint8Array<ArrayBuffer>;
+  data?: Uint8Array<ArrayBuffer> | Float32Array;
+  tiles?: WorkerTileRect[];
+  tileArrays?: Float32Array[];
+  featherWindow?: number;
   path?: string;
   fp16?: boolean;
   error?: string;
@@ -58,7 +70,9 @@ export declare function buildWorkerInferMessage(infer: {
   modelUrlFp16: string | null;
   width: number;
   height: number;
-  data: Float32Array;
+  data: Float32Array | Uint8Array;
   targetWidth?: number;
   targetHeight?: number;
+  rgbaInput?: boolean;
+  returnTiles?: boolean;
 }): WorkerInferMessage;

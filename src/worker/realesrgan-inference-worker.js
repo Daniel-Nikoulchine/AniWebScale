@@ -120,6 +120,16 @@ export function buildFreeDimensionOverrides(options) {
 export const generatedOrtShapePinningEnd = 'generated-ort-shape-pinning-end';
 
 export const generatedPixelsBegin = 'generated-pixels-begin';
+let byteToF32Table = null;
+export function ensureByteToF32() {
+  if (!byteToF32Table) {
+    const table = new Float32Array(256);
+    for (let i = 0; i < 256; i += 1) table[i] = i / 255;
+    byteToF32Table = table;
+  }
+  return byteToF32Table;
+}
+
 export const isLittleEndian = (() => {
   try {
     const probe = new ArrayBuffer(2);
@@ -192,6 +202,57 @@ export function stackTilesToBatch(inputRgb, sourceWidth, sourceHeight, tiles, ou
     }
   }
   return batch;
+}
+
+export function unpackRgbaToTileBatch(rgba, sourceWidth, sourceHeight, tiles, outBuffer) {
+  if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
+  if (!(rgba instanceof Uint8Array) || rgba.length !== 4 * sourceWidth * sourceHeight) {
+    throw new Error('Invalid RGBA input for tile batching.');
+  }
+  const tile = tiles[0];
+  const tilePixels = tile.width * tile.height;
+  const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
+  if (batch.length !== tiles.length * 3 * tilePixels) {
+    throw new Error(`unpackRgbaToTileBatch: out buffer must hold ${tiles.length * 3 * tilePixels} floats, got ${batch.length}.`);
+  }
+  const lut = ensureByteToF32();
+  for (let b = 0; b < tiles.length; b += 1) {
+    const t = tiles[b];
+    const base = b * 3 * tilePixels;
+    for (let row = 0; row < tile.height; row += 1) {
+      const srcRow = ((t.y + row) * sourceWidth + t.x) * 4;
+      const dstRow = row * tile.width;
+      for (let col = 0; col < tile.width; col += 1) {
+        const src = srcRow + col * 4;
+        const dst = dstRow + col;
+        batch[base + dst] = lut[rgba[src]];
+        batch[base + tilePixels + dst] = lut[rgba[src + 1]];
+        batch[base + 2 * tilePixels + dst] = lut[rgba[src + 2]];
+      }
+    }
+  }
+  return batch;
+}
+
+export function extractTileRgba(rgba, sourceWidth, x, y, tileWidth, tileHeight, outBuffer) {
+  const tilePixels = tileWidth * tileHeight;
+  const out = outBuffer ?? new Float32Array(3 * tilePixels);
+  if (out.length !== 3 * tilePixels) {
+    throw new Error(`extractTileRgba: out buffer must hold ${3 * tilePixels} floats, got ${out.length}.`);
+  }
+  const lut = ensureByteToF32();
+  for (let row = 0; row < tileHeight; row += 1) {
+    const srcRow = ((y + row) * sourceWidth + x) * 4;
+    const dstRow = row * tileWidth;
+    for (let col = 0; col < tileWidth; col += 1) {
+      const src = srcRow + col * 4;
+      const dst = dstRow + col;
+      out[dst] = lut[rgba[src]];
+      out[tilePixels + dst] = lut[rgba[src + 1]];
+      out[2 * tilePixels + dst] = lut[rgba[src + 2]];
+    }
+  }
+  return out;
 }
 
 
@@ -774,6 +835,12 @@ function releaseFloatBatch(buffer) {
   if (floatBatchPool.length < 4) floatBatchPool.push(buffer);
 }
 
+function isFullFrameTile(tiles, width, height) {
+  return tiles.length === 1
+    && tiles[0].x === 0 && tiles[0].y === 0
+    && tiles[0].width === width && tiles[0].height === height;
+}
+
 async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
   const batchCount = tiles.length;
   const sessInfo = await getSession(
@@ -783,9 +850,16 @@ async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
   const session = sessInfo.session;
   const inputName = session.inputNames[0] ?? 'input';
   const outputName = session.outputNames[0] ?? 'output';
-  const batch = acquireFloatBatch(tiles.length * 3 * tileW * tileH);
+  const pooled = message.rgbaInput === true || !isFullFrameTile(tiles, message.width, message.height);
+  const batch = pooled
+    ? acquireFloatBatch(tiles.length * 3 * tileW * tileH)
+    : message.data;
   try {
-    stackTilesToBatch(message.data, message.width, message.height, tiles, batch);
+    if (message.rgbaInput === true) {
+      unpackRgbaToTileBatch(message.data, message.width, message.height, tiles, batch);
+    } else if (pooled) {
+      stackTilesToBatch(message.data, message.width, message.height, tiles, batch);
+    }
     const tensor = new ort.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
     const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
       purgeModelSessions(message.modelUrl);
@@ -800,7 +874,7 @@ async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
     const batched = await tensorFloats(output);
     return { tiles: splitBatchedOutput(batched, tiles), batched };
   } finally {
-    releaseFloatBatch(batch);
+    if (pooled) releaseFloatBatch(batch);
   }
 }
 
@@ -814,9 +888,16 @@ async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
   const outputName = session.outputNames[0] ?? 'output';
   const composed = [];
   for (const tile of tiles) {
-    const tileRgb = acquireFloatBatch(3 * tile.width * tile.height);
+    const pooled = message.rgbaInput === true || !isFullFrameTile(tiles, message.width, message.height);
+    const tileRgb = pooled
+      ? acquireFloatBatch(3 * tile.width * tile.height)
+      : message.data;
     try {
-      extractTilePlanar(message.data, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
+      if (message.rgbaInput === true) {
+        extractTileRgba(message.data, message.width, tile.x, tile.y, tile.width, tile.height, tileRgb);
+      } else if (pooled) {
+        extractTilePlanar(message.data, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
+      }
       const tensor = new ort.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
       const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
         purgeModelSessions(message.modelUrl);
@@ -830,7 +911,7 @@ async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
       if (!output) throw new Error('RealESRGAN inference returned no output tensor.');
       composed.push({ ...tile, rgb: await tensorFloats(output) });
     } finally {
-      releaseFloatBatch(tileRgb);
+      if (pooled) releaseFloatBatch(tileRgb);
     }
   }
   return composed;
@@ -844,9 +925,17 @@ export async function handleInfer(message) {
   if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
     throw new Error(`Invalid RealESRGAN frame dimensions: ${width}x${height}.`);
   }
-  const expectedInputLength = 3 * width * height;
-  if (!(message.data instanceof Float32Array) || message.data.length !== expectedInputLength) {
-    throw new Error(`Invalid RealESRGAN input length: expected ${expectedInputLength}, got ${message.data?.length ?? 'unknown'}.`);
+  const rgbaInput = message.rgbaInput === true;
+  if (rgbaInput) {
+    const expectedRgbaLength = 4 * width * height;
+    if (!(message.data instanceof Uint8Array) || message.data.length !== expectedRgbaLength) {
+      throw new Error(`Invalid RGBA input length: expected ${expectedRgbaLength}, got ${message.data?.length ?? 'unknown'}.`);
+    }
+  } else {
+    const expectedInputLength = 3 * width * height;
+    if (!(message.data instanceof Float32Array) || message.data.length !== expectedInputLength) {
+      throw new Error(`Invalid RealESRGAN input length: expected ${expectedInputLength}, got ${message.data?.length ?? 'unknown'}.`);
+    }
   }
   const outWidth = width * 4;
   const outHeight = height * 4;
@@ -867,6 +956,7 @@ export async function handleInfer(message) {
 
     let lastFramePath = 'cpu-tiles-gpu';
     let rgba = null;
+    let tileReply = null;
     let frameDownscaled = false;
     let servedFp16 = false;
     for (let fp16Fallback = 0; ; fp16Fallback += 1) {
@@ -900,6 +990,37 @@ export async function handleInfer(message) {
             batched: null,
           };
         }
+        servedFp16 = message.modelUrlFp16 != null
+          && message.modelUrlFp16 !== message.modelUrl
+          && probe.url === message.modelUrlFp16;
+        if (message.returnTiles === true) {
+          const rects = tiles.map(t => ({ x: t.x, y: t.y, width: t.width, height: t.height }));
+          if (inferred.batched) {
+            tileReply = {
+              data: inferred.batched,
+              tileArrays: null,
+              tiles: rects,
+              featherWindow,
+              outWidth,
+              outHeight,
+              path: 'tiles-batched',
+              transfers: [inferred.batched.buffer],
+            };
+          } else {
+            const tileArrays = inferred.tiles.map(t => new Float32Array(t.rgb));
+            tileReply = {
+              data: null,
+              tileArrays,
+              tiles: rects,
+              featherWindow,
+              outWidth,
+              outHeight,
+              path: 'tiles-sequential',
+              transfers: tileArrays.map(a => a.buffer),
+            };
+          }
+          break;
+        }
         const composedResult = await composeFrameOutput(
           inferred, tiles, tileW, tileH, outWidth, outHeight, featherWindow, downscaleTarget,
         );
@@ -921,6 +1042,24 @@ export async function handleInfer(message) {
         }
         throw error;
       }
+    }
+
+    if (tileReply) {
+      const reply = {
+        type: 'infer',
+        id: message.id,
+        ok: true,
+        width: tileReply.outWidth,
+        height: tileReply.outHeight,
+        tiles: tileReply.tiles,
+        featherWindow: tileReply.featherWindow,
+        path: tileReply.path,
+        fp16: servedFp16,
+      };
+      if (tileReply.data) reply.data = tileReply.data;
+      if (tileReply.tileArrays) reply.tileArrays = tileReply.tileArrays;
+      self.postMessage(reply, tileReply.transfers);
+      return;
     }
 
     let finalWidth = outWidth;

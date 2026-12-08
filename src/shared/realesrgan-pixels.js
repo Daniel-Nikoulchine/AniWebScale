@@ -1,4 +1,5 @@
 
+export const pixelsBegin = 'pixels-begin';
 let byteToF32Table = null;
 export function ensureByteToF32() {
   if (!byteToF32Table) {
@@ -9,7 +10,6 @@ export function ensureByteToF32() {
   return byteToF32Table;
 }
 
-export const pixelsBegin = 'pixels-begin';
 export const isLittleEndian = (() => {
   try {
     const probe = new ArrayBuffer(2);

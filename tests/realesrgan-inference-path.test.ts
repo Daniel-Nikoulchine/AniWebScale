@@ -9,6 +9,7 @@ const allCaps: InferenceInputCaps = {
   hasRunner: true,
   hasModelUrl: true,
   rgbaCapable: true,
+  workerRgba: false,
   readbackRgba8: true,
   primed: true,
 };
@@ -18,12 +19,27 @@ describe('planInferenceInput', () => {
     expect(planInferenceInput(allCaps)).toBe('tight-rgba');
   });
 
-  it('falls back to planar when any single condition drops', () => {
-    const keys = Object.keys(allCaps) as (keyof InferenceInputCaps)[];
-    expect(keys.length).toBeGreaterThan(0);
+  it('falls back to planar when any single native condition drops', () => {
+    const keys: (keyof InferenceInputCaps)[] = [
+      'hasRunner', 'hasModelUrl', 'rgbaCapable', 'readbackRgba8', 'primed',
+    ];
     for (const key of keys) {
       expect(planInferenceInput({ ...allCaps, [key]: false })).toBe('planar');
     }
+  });
+
+  it('plans worker RGBA independent of the native RGBA conditions', () => {
+    expect(planInferenceInput({
+      hasRunner: true,
+      hasModelUrl: true,
+      rgbaCapable: false,
+      workerRgba: true,
+      readbackRgba8: false,
+      primed: false,
+    })).toBe('worker-rgba');
+    expect(planInferenceInput({
+      ...allCaps, workerRgba: true, hasRunner: false,
+    })).toBe('planar');
   });
 });
 
@@ -36,6 +52,11 @@ describe('selectRunnerPath', () => {
   it('serves tight RGBA to a bound runner first', () => {
     const path = selectRunnerPath({ runner, modelUrl, rgba, planar });
     expect(path).toEqual({ kind: 'runner-rgba', modelUrl, rgba });
+  });
+
+  it('serves RGBA to the worker lane when workerRgba is set', () => {
+    const path = selectRunnerPath({ runner, modelUrl, rgba, planar, workerRgba: true });
+    expect(path).toEqual({ kind: 'worker-rgba', modelUrl, rgba });
   });
 
   it('serves planar to a bound runner without RGBA input', () => {

@@ -176,6 +176,17 @@ export function isSingleFullCoverTile(tiled: TiledInferenceResult): boolean {
     && tile.rgb.length === 3 * tiled.outWidth * tiled.outHeight;
 }
 
+export function splitBatchedOutputTiles(
+  batched: Float32Array,
+  tiles: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
+): InferredTile[] {
+  const upPixels = (tiles[0]!.width * 4) * (tiles[0]!.height * 4);
+  return tiles.map((tile, b) => ({
+    ...tile,
+    rgb: batched.subarray(b * 3 * upPixels, (b + 1) * 3 * upPixels),
+  }));
+}
+
 export function composeTileResults(
   tiled: TiledInferenceResult,
   accumulator?: Float32Array,

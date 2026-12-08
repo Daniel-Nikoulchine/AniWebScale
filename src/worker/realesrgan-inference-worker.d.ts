@@ -48,6 +48,24 @@ export declare function extractTilePlanar(
   outBuffer?: Float32Array,
 ): Float32Array;
 
+export declare function unpackRgbaToTileBatch(
+  rgba: Uint8Array,
+  sourceWidth: number,
+  sourceHeight: number,
+  tiles: Array<{ x: number; y: number; width: number; height: number }>,
+  outBuffer?: Float32Array,
+): Float32Array;
+
+export declare function extractTileRgba(
+  rgba: Uint8Array,
+  sourceWidth: number,
+  x: number,
+  y: number,
+  tileWidth: number,
+  tileHeight: number,
+  outBuffer?: Float32Array,
+): Float32Array;
+
 export declare function splitBatchedOutput(
   batched: Float32Array,
   tiles: Array<{ x: number; y: number; width: number; height: number }>,
@@ -67,6 +85,8 @@ export declare function composeTilesToRgba8(
 ): Uint8Array;
 
 export declare function rewriteF16Bitcast(code: string): string;
+
+export declare function ensureByteToF32(): Float32Array;
 
 export declare const isLittleEndian: boolean;
 

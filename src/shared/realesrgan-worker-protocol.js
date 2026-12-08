@@ -18,8 +18,11 @@ export function buildWorkerInitMessage({ ortUrl, wasmDir, pixelsUrl }) {
 
 export function buildWorkerInferMessage({
   id, modelUrl, modelUrlFp16, width, height, data, targetWidth = 0, targetHeight = 0,
+  rgbaInput = false, returnTiles = false,
 }) {
   const message = { type: 'infer', id, modelUrl, modelUrlFp16, width, height, data };
+  if (rgbaInput === true) message.rgbaInput = true;
+  if (returnTiles === true) message.returnTiles = true;
   if (Number.isInteger(targetWidth) && Number.isInteger(targetHeight)
     && targetWidth > 0 && targetHeight > 0) {
     message.targetWidth = targetWidth;

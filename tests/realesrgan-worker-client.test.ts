@@ -243,4 +243,82 @@ describe('RealEsrganWorkerClient', () => {
     expect(inferMessages[1]).toMatchObject({ targetWidth: 4, targetHeight: 4 });
     client!.dispose();
   });
+
+  it('sends RGBA input with returnTiles and resolves a batched tiles reply', async () => {
+    const batched = new Float32Array(2 * 3 * 8 * 8).fill(0.5);
+    const handle = fakeWorker({
+      respond: message => (message.type === 'init'
+        ? { type: 'init', ok: true }
+        : {
+          type: 'infer',
+          id: message.id,
+          ok: true,
+          width: 16,
+          height: 8,
+          data: batched,
+          tiles: [
+            { x: 0, y: 0, width: 2, height: 2 },
+            { x: 2, y: 0, width: 2, height: 2 },
+          ],
+          featherWindow: 48,
+          path: 'tiles-batched',
+        }),
+    });
+    const client = await readyClient(handle);
+    const rgba = new Uint8Array(2 * 2 * 4);
+    const result = await client!.runFrameRgbaInput('m.onnx', null, 2, 2, rgba);
+    const inferMessages = handle.sent.filter(m => (m as { type?: string }).type === 'infer') as Array<Record<string, unknown>>;
+    expect(inferMessages[0]).toMatchObject({ rgbaInput: true, returnTiles: true });
+    expect(inferMessages[0]!.data).toBeInstanceOf(Uint8Array);
+    expect(result.tiles).toBeDefined();
+    expect(result.tiles!.outWidth).toBe(16);
+    expect(result.tiles!.featherWindow).toBe(48);
+    expect(result.tiles!.tiles).toHaveLength(2);
+    expect(result.tiles!.tiles[0]!.rgb).toHaveLength(3 * 8 * 8);
+    expect(result.tiles!.tiles[1]!.rgb.buffer).toBe(batched.buffer);
+    client!.dispose();
+  });
+
+  it('resolves a sequential tileArrays reply and rejects malformed tile shapes', async () => {
+    const tileArrays = [new Float32Array(3 * 8 * 8).fill(0.25)];
+    const handle = fakeWorker({
+      respond: message => (message.type === 'init'
+        ? { type: 'init', ok: true }
+        : {
+          type: 'infer',
+          id: message.id,
+          ok: true,
+          width: 8,
+          height: 8,
+          tileArrays,
+          tiles: [{ x: 0, y: 0, width: 2, height: 2 }],
+          featherWindow: 48,
+          path: 'tiles-sequential',
+        }),
+    });
+    const client = await readyClient(handle);
+    const result = await client!.runFrameRgbaInput('m.onnx', null, 2, 2, new Uint8Array(16));
+    expect(result.tiles!.tiles[0]!.rgb).toBe(tileArrays[0]);
+    client!.dispose();
+
+    const badHandle = fakeWorker({
+      respond: message => (message.type === 'init'
+        ? { type: 'init', ok: true }
+        : {
+          type: 'infer',
+          id: message.id,
+          ok: true,
+          width: 8,
+          height: 8,
+          data: new Float32Array(10),
+          tiles: [{ x: 0, y: 0, width: 2, height: 2 }],
+          featherWindow: 48,
+          path: 'tiles-batched',
+        }),
+    });
+    const badClient = await readyClient(badHandle);
+    await expect(badClient!.runFrameRgbaInput('m.onnx', null, 2, 2, new Uint8Array(16)))
+      .rejects.toThrow('invalid tiled output shape');
+    badClient!.dispose();
+  });
 });

@@ -1,10 +1,12 @@
 import type { RealEsrganPrecision } from '../types';
+import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
 
 export interface RealEsrganFrameResult {
   data: Uint8Array<ArrayBuffer>;
   width: number;
   height: number;
   precision?: RealEsrganPrecision;
+  tiles?: TiledInferenceResult;
 }
 
 export type RealEsrganRunnerKind = 'worker' | 'native';
@@ -21,6 +23,15 @@ export interface RealEsrganInferenceRunner {
   ): Promise<RealEsrganFrameResult>;
   runFrameRgba?(
     modelUrl: string,
+    width: number,
+    height: number,
+    data: Uint8Array,
+    targetWidth?: number,
+    targetHeight?: number,
+  ): Promise<RealEsrganFrameResult>;
+  runFrameRgbaInput?(
+    modelUrl: string,
+    modelUrlFp16: string | null,
     width: number,
     height: number,
     data: Uint8Array,

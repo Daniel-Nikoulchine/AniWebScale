@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""Golden test for the p8 presentation-target (tw/th) host path.
-
-Verifies three things against the running aniwebscale-ncnn-host:
-  1. Identity: a request WITHOUT tw/th produces the exact same bytes as a
-     request with tw/th >= 4x input (no downscale happens either way).
-  2. Downscale correctness: with tw/th < 4x (e.g. a 2560x1440 target for a
-     640x360 input), the response is target-sized and equals an exact box
-     average (fractional edge weights) of the full 4x output, computed here
-     in float64 as the reference. The shader computes the average in fp16
-     source / fp32 accumulate; allow a small per-channel tolerance (<= 1/255)
-     to absorb fp16 storage rounding of the source values.
-  3. Tiled path: same checks on a 1920x1080 input (tiled 640/32 + CPU box
-     pass) against a 2560x1440 target. Tolerance <= 1/255 as well.
-
-Usage: python3 tests/host-target-downscale.py [path-to-host]
-"""
 import base64
 import json
 import socket
@@ -23,12 +7,8 @@ import subprocess
 import sys
 import time
 import urllib.request
-
 import numpy as np
-
 HOST = sys.argv[1] if len(sys.argv) > 1 else "native/linux-host/build/aniwebscale-ncnn-host"
-
-
 def framed(proc, obj):
     data = json.dumps(obj).encode()
     proc.stdin.write(struct.pack("<I", len(data)) + data)
@@ -78,7 +58,6 @@ def http_upscale(port, token, frame, w, h, tw=0, th=0):
 
 
 def box_average_reference(rgba, src_w, src_h, dst_w, dst_h):
-    """Exact box average with fractional edge weights (float64 reference)."""
     src = np.frombuffer(rgba, dtype=np.uint8).reshape(src_h, src_w, 4).astype(np.float64)
     out = np.empty((dst_h, dst_w, 4), dtype=np.uint8)
     for y in range(dst_h):

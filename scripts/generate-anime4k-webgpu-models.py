@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Generate tiled WebGPU kernels for the six official Anime4K presets.
-
-The 3x3 convolution passes are translated to shared-memory tiled WGSL
-(bit-exact tiling; the helper below is the surviving tiled-translation core
-of the removed external-GLSL generator). The 1x1
-output projection is emitted as a non-tiled per-pixel kernel. Depth-to-space is
-left to the existing vendor helper (the pipeline builder appends it), because
-it is a pure pixel shuffle. ClampHighlights stays on the vendor path.
-
-Output: src/shared/generated-anime4k-webgpu-models.ts
-"""
 
 from __future__ import annotations
 
@@ -63,9 +52,6 @@ def load_module(path: Path, name: str):
 
 
 def choose_workgroup_size(input_count: int) -> int:
-    """Pick the largest workgroup whose 3x3 tiling halo fits the WebGPU
-    maxComputeWorkgroupStorageSize budget (16384 bytes): (WG+2)^2 tiles of
-    16 bytes (vec4f f32) per input texture."""
     if input_count <= 3:
         return 16
     if input_count <= 5:
@@ -76,15 +62,6 @@ def choose_workgroup_size(input_count: int) -> int:
 
 
 def translate_hook(body: str, bindings: tuple[str, ...], description: str) -> tuple[str, int]:
-    """Translate one GLSL pass into a tiled WGSL compute pass.
-
-    Returns (wgsl, workgroup_size). Every 3x3 convolution is turned into a
-    shared-memory tiled pass: each workgroup stages its WG+2 halo block once
-    into `var<workgroup>` tiles, so the 9 taps per output pixel read from
-    shared memory instead of issuing 9 (x N inputs) global texture loads.
-    The output matches the non-tiled kernel bit-for-bit: same clamped
-    textureLoad values, same accumulation order in model().
-    """
     translated = body
     translated, hook_count = re.subn(
         r"\bvec4\s+hook\s*\(\s*\)",
@@ -195,7 +172,6 @@ def translate_hook(body: str, bindings: tuple[str, ...], description: str) -> tu
 
 
 def expand_macros(body: str) -> str:
-    """Expand the object- and function-like #defines used by Anime4K GLSL."""
     object_macros: dict[str, str] = {}
     function_macros: dict[str, tuple[list[str], str]] = {}
     kept: list[str] = []
@@ -245,8 +221,6 @@ def expand_macros(body: str) -> str:
 
 
 def wgsl_compat(wgsl: str) -> str:
-    """GLSL allows max(vecN, scalar); WGSL does not. Anime4K only uses it as a
-    ReLU, so route it through a vec4 wrapper."""
     converted = re.sub(r"\bmax\s*\(", "max4(", wgsl)
     return converted + (
         "\nfn max4(vector: vec4f, value: f32) -> vec4f {\n"
@@ -270,9 +244,6 @@ def translate_types(source: str) -> str:
 
 
 def translate_conv_direct(body: str, bindings: tuple[str, ...], description: str, workgroup: int = 8) -> tuple[str, int]:
-    """Non-tiled 3x3 convolution: clamped direct reads, matching the vendor
-    semantics without the shared-memory halo. Used to isolate the value of the
-    fused residual output pass from the value of tiling."""
     slot_of = {name: index for index, name in enumerate(bindings)}
     translated = expand_macros(body)
     for slot, name in enumerate(bindings):
@@ -316,7 +287,6 @@ def translate_conv_direct(body: str, bindings: tuple[str, ...], description: str
 
 
 def translate_pixel_hook(body: str, bindings: tuple[str, ...], description: str) -> str:
-    """Non-tiled per-pixel translation for the 1x1 output projection."""
     slot_of = {name: index for index, name in enumerate(bindings)}
     translated = expand_macros(body)
     if translated.count("vec4 hook()") != 1:

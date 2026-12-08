@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch the pinned ncnn + glslang sources for the ncnn-Vulkan spike.
-
-The ncnn source tree is large and is not checked into the repository. This
-script downloads the pinned release tarball, verifies both SHA-256 hashes from
-third_party/PINS.json, and unpacks ncnn (including its glslang submodule, which
-release tarballs ship as an empty directory) into third_party/ncnn.
-
-Usage: python3 native/spike/fetch-sources.py
-"""
-
 from __future__ import annotations
-
 import hashlib
 import io
 import json

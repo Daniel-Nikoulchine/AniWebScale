@@ -1,46 +1,17 @@
 #!/usr/bin/env python3
-"""Validate the ncnn-Vulkan RealESRGAN path against the ONNX reference.
-
-Phase 2 of the Vulkan-only plan. Runs the pinned ONNX model
-(models/realesrgan/RealESR-AnimeVideo-v3_x4.onnx, the same upstream weights as
-the ncnn artifacts) with onnxruntime as the fp32 reference over the spike
-output PNGs, then computes the same metrics as tests/golden/run_shader_golden.py
-(SSIM 7x7 Gaussian sigma=1.5 on complete windows, RMSE, mean/max/p99 absolute
-error on [0,1] RGB) and gates both storage modes against the official-shader
-tolerances:
-
-    SSIM >= 0.985, RMSE <= 0.035, p99 <= 0.135
-
-Usage:
-  python3 native/spike/validate-ncnn-model.py \
-      --ncnn-fp32 syn_ncnn_fp32.png real_ncnn_fp32.png \
-      --ncnn-fp16 syn_ncnn_fp16.png real_ncnn_fp16.png \
-      --report artifacts/ncnn-vulkan-quality-report.json
-
-Input PNGs are the 4x outputs of native/spike (build) ncnn-spike; the reference
-is computed here from the *spike inputs*, which are recorded in the report as
---inputs (same order as the ncnn PNGs).
-"""
-
 from __future__ import annotations
-
 import argparse
 import json
 import math
 import statistics
 from pathlib import Path
-
 import numpy as np
 from PIL import Image
-
 ROOT = Path(__file__).resolve().parents[2]
 ONNX_MODEL = ROOT / "models" / "realesrgan" / "RealESR-AnimeVideo-v3_x4.onnx"
-
 DEFAULT_THRESHOLDS = {"minimum_ssim": 0.985, "maximum_rmse": 0.035, "maximum_p99_absolute": 0.135}
-
-
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--inputs", type=Path, nargs="+", required=True,
         help="Spike input images (pre-upscale), same order as the ncnn outputs")
     parser.add_argument("--ncnn-fp32", type=Path, nargs="+", required=True,
@@ -59,11 +30,7 @@ def percentile(values: np.ndarray, fraction: float) -> float:
 
 
 def windowed_ssim(first: np.ndarray, second: np.ndarray) -> float:
-    """7x7 Gaussian luminance SSIM (sigma=1.5), complete windows only.
 
-    Same estimator as tests/golden/run_shader_golden.py so the quality gate is
-    the one the project already publishes. Vectorised; identical maths.
-    """
     radius = 3
     sigma = 1.5
     one_dimensional = np.array(
@@ -86,14 +53,13 @@ def windowed_ssim(first: np.ndarray, second: np.ndarray) -> float:
     mean_first, var_first = stats(first_luma)
     mean_second, var_second = stats(second_luma)
     covariance = window_correlate(first_luma * second_luma, window) - mean_first * mean_second
-
     numerator = (2.0 * mean_first * mean_second + c1) * (2.0 * covariance + c2)
     denominator = (mean_first * mean_first + mean_second * mean_second + c1) * (var_first + var_second + c2)
     return float(np.mean(numerator / denominator))
 
 
 def window_correlate(image: np.ndarray, window: np.ndarray) -> np.ndarray:
-    """Complete-window weighted sums via sliding windows (no padding)."""
+
     radius = window.shape[0] // 2
     from numpy.lib.stride_tricks import sliding_window_view
     windows = sliding_window_view(image, window.shape)
@@ -102,7 +68,7 @@ def window_correlate(image: np.ndarray, window: np.ndarray) -> np.ndarray:
 
 
 def onnx_reference(input_path: Path, output_path: Path, session) -> None:
-    """Runs the pinned fp32 ONNX model on a spike input and writes a PNG."""
+
     image = Image.open(input_path).convert("RGB")
     width, height = image.size
     tensor = np.asarray(image, dtype=np.float32).transpose(2, 0, 1)[None] / np.float32(255.0)

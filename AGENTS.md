@@ -1,0 +1,58 @@
+# AGENTS.md — AniWebScale (anime4kBrowser)
+
+## Language rule
+
+The entire codebase is English: code, comments, documentation, commit
+messages, and log/error strings. The only exception is translation data:
+the German locale files (`public/_locales/de/`,
+`website/public/locales/de.json`) are product translations and stay
+German. The English locale is the source; `npm run sync:locales` mirrors
+extension keys into the website catalog.
+
+## Commands
+
+- Build: `npm run build:chrome` / `build:firefox` (regenerates presets first)
+- Tests: `npx vitest run` (fast, no generation); `npm test` regenerates first
+- Typecheck: `npx tsc --noEmit`; bench: `npx tsc --noEmit -p tsconfig.bench.json`
+- Lint: `npx eslint . --max-warnings 0`
+- Generated-file parity: `npm run check:presets`
+
+## Architecture
+
+- Domain model and terminology: [CONTEXT.md](CONTEXT.md) — read it before
+  changing core logic (Enhancer lifecycle, Runner broker/guard, precision
+  policy, site access, native sessions).
+- Webpack entries: `src/content.ts`, `src/background.ts`,
+  `src/page/fullscreen-bridge.ts`, `src/ui/{popup,options,onboarding,grant}/`,
+  plus the copied worker `src/worker/realesrgan-inference-worker.js`.
+- Core enhancement logic lives in `src/core/`; pure decision modules in
+  `src/shared/`; settings/storage helpers in `src/utils/`.
+
+## Generated files — never edit by hand
+
+- `.generated/` (pruned vendor bundle + model shards)
+- `src/shared/generated-*.ts` via `scripts/generate-*.mjs` and
+  `scripts/prune-anime4k-webgpu.mjs`
+- Worker blocks copied from `src/shared/realesrgan-*.js` by
+  `scripts/generate-worker-tiling.mjs` — edit the canonical source, then
+  run the generator; `npm run check:presets` verifies sync
+- `preset-graph.json` via `scripts/generate-preset-graph.mjs`
+
+## Conventions
+
+- No code comments. Code must be self-explanatory through naming and
+  structure; documentation belongs in `CONTEXT.md` and `docs/`, not inline.
+- TypeScript strict, `noUnusedLocals`/`noUnusedParameters` on; ESLint must
+  stay at 0 warnings. Dead exports are removed, not kept "just in case".
+- Tests: `tests/*.test.ts` (Vitest; jsdom subset listed in
+  `vitest.config.ts`). Behavior tests assert observed outcomes, not
+  implementation internals.
+- Commits: English, `type: summary` style (e.g. `refactor: ...`,
+  `perf: ...`, `chore: ...`).
+
+## Working tree
+
+The tree may contain in-progress user work. Check `git status` before
+editing and never revert, stage, or commit unrelated changes unasked.
+Before declaring work done, run typecheck, lint, tests, and
+`check:presets` (plus a production build when bundling is affected).

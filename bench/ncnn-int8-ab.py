@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""INT8 Go/No-Go-Gate: fp16-Basis vs quantisiertes ncnn-Modell (Vulkan).
-
-Beide Läufe nutzen denselben deterministischen Gradienten-Frame und denselben
-Case (Default 853x480 = Cap-Modus), --dump-frame sichert je einen RGBA8-Frame.
-Gate aus dem Report (2.9. abends):
-  GO  <=>  PSNR(int8, fp16) >= 32 dB  UND  p50_int8 < p50_fp16
-Sonst NO-GO mit Grund. Schreibt artifacts/ncnn-int8-ab-<ts>.json.
-
-Der Gradient ist kein Anime-Material: PSNR misst hier nur die numerische
-Treue der Quantisierung, keine visuelle Qualität. Reicht fürs Gate, weil die
-Browser-INT8-Analogie (32.5 dB, visuell verlustfrei) denselben Maßstab nutzt.
-
-Usage:
-  python3 bench/ncnn-int8-ab.py [--bench BIN] [--warmup N] [--samples N]
-"""
-
 from __future__ import annotations
-
 import argparse
 import datetime
 import json
@@ -24,10 +7,8 @@ import math
 import subprocess
 import sys
 from pathlib import Path
-
 ROOT = Path(__file__).resolve().parent.parent
 PSNR_GATE_DB = 32.0
-
 
 def run_bench(bench: Path, param: str, bbin: str, case: str, warmup: int,
               samples: int, dump: Path, out_json: Path, extra: list[str]) -> dict:
@@ -95,7 +76,7 @@ def main() -> int:
     if not db >= PSNR_GATE_DB:
         reasons.append(f"PSNR {db:.1f} dB < {PSNR_GATE_DB} dB")
     if not p50_int8 < p50_fp16:
-        reasons.append(f"kein Speedup: int8 p50 {p50_int8:.1f} ms >= fp16 p50 {p50_fp16:.1f} ms")
+        reasons.append(f"no speedup: int8 p50 {p50_int8:.1f} ms >= fp16 p50 {p50_fp16:.1f} ms")
     verdict = "GO" if not reasons else "NO-GO"
 
     report = {

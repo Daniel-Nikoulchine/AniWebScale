@@ -1,185 +1,185 @@
 # CONTEXT — Domain Model
 
-Begriffe, die im Code eine feste Bedeutung haben. Neue Module werden nach
-diesen Konzepten benannt; Änderungen an der Bedeutung werden hier gepflegt.
+Terms that have a fixed meaning in the code. New modules are named after
+these concepts; changes to meanings are maintained here.
 
-## Extension-Kern
+## Extension Core
 
-**Enhancer** — die pro-`<video>`-Instanz (`VideoEnhancer`), die Enhancement
-startet, stoppt, Einstellungen anwendet und zwischen Backends wechselt.
-Genau ein Enhancer ist gleichzeitig aktiv (`activeEnhancer`-Arbitration).
+**Enhancer** — the per-`<video>` instance (`VideoEnhancer`) that starts
+enhancement, stops it, applies settings, and switches between backends.
+Exactly one enhancer is active at a time (`activeEnhancer` arbitration).
 
-**Enhancer-Lifecycle** — die geordnete Folge von Start, Stop, Backendwechsel,
-Einstellungsänderung und Fullscreen-Reconcile eines Enhancers. Sie darf keine
-veraltete Übergangsentscheidung nach einer neueren Änderung committen.
+**Enhancer Lifecycle** — the ordered sequence of start, stop, backend switch,
+settings change, and fullscreen reconcile for an enhancer. It must not commit a
+stale transition decision after a newer change.
 
-**Video-Population** — die verwaltete Menge aller Video-Instanzen einer Seite.
-Sie umfasst Entdeckung, Zuordnung, Ersatz-Video-Reattach und Deinitialisierung;
-die Population entscheidet nicht selbst, welches Video fullscreen gewinnt.
+**Video Population** — the managed set of all video instances on a page.
+It covers discovery, assignment, replacement-video reattach, and deinitialization;
+the population itself does not decide which video wins fullscreen.
 
-**Site Access** — die Nutzerfreigabe, auf welchen Origins die Extension
-überhaupt läuft (optional host permissions + dynamische Content-Script-
-Registrierung). Das **Site-Access-Service**-Modul in `src/site-access.ts`
-besitzt die Operationen `grant / revoke / describe / synchronize`; UI-Seiten
-und Background-Listener sind nur Aufrufer.
+**Site Access** — the user permission for which origins the extension
+runs on at all (optional host permissions + dynamic content-script
+registration). The **Site Access Service** module in `src/site-access.ts`
+owns the operations `grant / revoke / describe / synchronize`; UI pages
+and background listeners are only callers.
 
-**Fullscreen-Kontext** — die Frage „welches Video ist gerade fullscreen und
-gewinnt die Enhancement-Auswahl". Besessen vom Fullscreen-Kontext-Modul
-(`src/core/fullscreen-context.ts`): Subscription (inkl. `window.top`),
-autoritatives Fullscreen-Element, **Bevorzugtes Video** (Wahl nach Fläche,
-dann videoId), Change-Event. Overlay, Layout-Manager und Enhancer
-konsumieren die Entscheidung, leiten sie nicht selbst aus dem DOM ab.
+**Fullscreen Context** — the question "which video is currently fullscreen and
+wins the enhancement selection". Owned by the fullscreen-context module
+(`src/core/fullscreen-context.ts`): subscription (incl. `window.top`),
+authoritative fullscreen element, **Preferred Video** (choice by area,
+then videoId), change event. Overlay, layout manager, and enhancer
+consume the decision; they do not derive it themselves from the DOM.
 
-**Übergang (Transition)** — jede Zustandsänderung am Backend eines Enhancers
-(starten, stoppen, Backend wechseln, Einstellungen anwenden, Fullscreen
-reconcilen). Übergänge laufen über **eine** serialisierte Kette pro
-Enhancer; Revisionsprüfungen sind interne Absicherung, kein Aufrufer-Vertrag.
+**Transition** — every state change to an enhancer's backend
+(start, stop, backend switch, apply settings, fullscreen
+reconcile). Transitions run through **one** serialized chain per
+enhancer; revision checks are an internal safeguard, not a caller contract.
 
-**Native-Session-Client** — das Modul, das das Message-Protokoll zur
-Background-Seite für native Sitzungen kapselt (claim, fallback request,
-stop, update, playback state, release). Der Enhancer ruft nur diesen
-Client; im Test ist ein Fake der zweite Adapter am Seam.
+**Native Session Client** — the module that encapsulates the message protocol to the
+background page for native sessions (claim, fallback request,
+stop, update, playback state, release). The enhancer calls only this
+client; in tests, a fake is the second adapter at the seam.
 
-**Anwenden von Einstellungen (applySettings)** — speichern (render +
-local Keys), background benachrichtigen, Ergebnis dreistufig melden:
-`applied | saved-not-applied | failed`. Alle UI-Seiten benutzen dieselbe
-Funktion; keine Seite komponiert mehr selbst.
+**Applying Settings (applySettings)** — save (render +
+local keys), notify the background, report the result in three stages:
+`applied | saved-not-applied | failed`. All UI pages use the same
+function; no page composes it itself anymore.
 
-## Protokoll
+## Protocol
 
-**Runtime-Request** — Nachricht von Content/UI an den Background
-(`chrome.runtime.sendMessage`), streng geparst und über Konstruktoren
-gebaut (`src/shared/runtime-messages.ts`).
+**Runtime Request** — message from Content/UI to the background
+(`chrome.runtime.sendMessage`), strictly parsed and built via constructors
+(`src/shared/runtime-messages.ts`).
 
-**Frame-Message** — Nachricht vom Background an einen Content-Script-Frame
-(`chrome.tabs.sendMessage`), dieselbe Disziplin in beide Richtungen.
+**Frame Message** — message from the background to a content-script frame
+(`chrome.tabs.sendMessage`), the same discipline in both directions.
 
 ## RealESRGAN
 
-**Pipeline** — die GPU-Pipeline-Klasse (`createRealEsrganPipelineClass` in
-`src/core/realesrgan-pipeline.ts`), die pro Frame Readback, Pfadauswahl,
-Inferenz-Dispatch und Composition über Staging-Slots serialisiert.
+**Pipeline** — the GPU pipeline class (`createRealEsrganPipelineClass` in
+`src/core/realesrgan-pipeline.ts`), which serializes per frame readback, path selection,
+inference dispatch, and composition via staging slots.
 
-**Runner** — ein Inferenz-Backend hinter `RealEsrganInferenceRunner`
-(Worker mit ORT-Session oder nativer Vulkan-Host über
-`runFrame`/`runFrameRgba`). Runner werden über den **Runner-Broker**
-(`src/core/realesrgan-runner-broker.ts`) gewählt: native-first mit
-Retry-Cooldown, Worker-Fallback, E2E-Override. Das Interface trägt seine
-Capabilities (Target-Downscale, `maxInFlight`, RGBA-Schnellpfad) als
-deklarierte optionale Member — kein Duck-Typing. Langlebigkeit: Runner
-sind prozess-langlebige Singletons des Brokers; ein Runner-Guard-Todesurteil
-eskaliert über `markRunnerDead` an den Broker (Health-Owner), der den
-Cache verwirft und beim nächsten Resolve neu wählt. Policy- und
-Statistik-Vokabular sagt **Runner**, nicht „Worker“ (der ORT-Worker ist
-ein Adapter unter mehreren); nur Adapter-eigene Namen (Worker-Client,
-Worker-Protokoll) bleiben beim Worker.
+**Runner** — an inference backend behind `RealEsrganInferenceRunner`
+(worker with ORT session or native Vulkan host via
+`runFrame`/`runFrameRgba`). Runners are selected via the **Runner Broker**
+(`src/core/realesrgan-runner-broker.ts`): native-first with
+retry cooldown, worker fallback, E2E override. The interface carries its
+capabilities (target downscale, `maxInFlight`, RGBA fast path) as
+declared optional members — no duck typing. Longevity: runners
+are process-lifetime singletons of the broker; a runner-guard death verdict
+escalates via `markRunnerDead` to the broker (health owner), which
+discards the cache and re-selects on the next resolve. Policy and
+statistics vocabulary says **Runner**, not "worker" (the ORT worker is
+one adapter among several); only adapter-specific names (worker client,
+worker protocol) stay with the worker.
 
-**Runner-Guard** — die Failover-Policy (`src/core/realesrgan-runner-guard.ts`):
-transiente Timeouts bekommen ein Budget, permanente Fehler und
-Budgetverbrauch deaktivieren den Runner und wärmen die
-Main-Thread-Fallback-Session. Klassifiziert über Fehler-Codes auf
-Rejections, nie über Nachrichtentext. Transient ist, was in
-`REALESRGAN_TRANSIENT_ERROR_CODES` steht (`worker-timeout`,
+**Runner Guard** — the failover policy (`src/core/realesrgan-runner-guard.ts`):
+transient timeouts get a budget, permanent errors and
+budget consumption disable the runner and warm up the
+main-thread fallback session. Classifies via error codes on
+rejections, never via message text. Transient is what is in
+`REALESRGAN_TRANSIENT_ERROR_CODES` (`worker-timeout`,
 `native-frame-failed`, `native-frame-timeout`).
 
-**Modell-Auswahl** — das Asset-Modul (`src/core/realesrgan-model-assets.ts`),
-das „welche Modelldatei dient diesem Frame“ besitzt: URL-Resolution pro
-Klasse (inkl. E2E-File-Override), einmalige HEAD-Verifikation der
-Static-Shape-Varianten und den Per-Frame-Pick (`urlForShape`). Die
-Session-Kaskade (`realesrgan-session.ts`) behält ihr eigenes
-int8/fp16-Probing für den Main-Thread-Fallback; die Static-Shape-Regel
-teilen beide über die Tabelle in `realesrgan-models.ts`. Eine
-**Runner-Binding** koppelt Runner + Modell-Auswahl — das Runner-Interface
-selbst bleibt modellagnostisch (der Worker bekommt die URL pro Frame, der
-Native-Host hat sein Modell eingebrannt).
+**Model Selection** — the asset module (`src/core/realesrgan-model-assets.ts`),
+which owns "which model file serves this frame": URL resolution per
+class (incl. E2E file override), one-time HEAD verification of the
+static-shape variants, and the per-frame pick (`urlForShape`). The
+session cascade (`realesrgan-session.ts`) keeps its own
+int8/fp16 probing for the main-thread fallback; both share the static-shape rule
+via the table in `realesrgan-models.ts`. A
+**Runner Binding** couples runner + model selection — the runner interface
+itself stays model-agnostic (the worker gets the URL per frame, the
+native host has its model baked in).
 
-**Frame-Entscheidung** — der pure Per-Frame-Entscheidungskern
-(`src/shared/realesrgan-frame-decision.ts`): Letterbox-Folge (verify →
-reset → poll → observe → snap — die Reihenfolge trägt die Korrektheit),
-Ziel-Geometrie (`planCropGeometry`) und Stillframe-Hold-Gate. Die Tracker
-bleiben beim Pipeline-Besitzer; der Drain konsumiert Entscheidungen und
-macht nur noch GPU-Arbeit.
+**Frame Decision** — the pure per-frame decision core
+(`src/shared/realesrgan-frame-decision.ts`): letterbox sequence (verify →
+reset → poll → observe → snap — the order carries the correctness),
+target geometry (`planCropGeometry`), and stillframe hold gate. The trackers
+stay with the pipeline owner; the drain consumes decisions and
+does only GPU work.
 
-**Pfadauswahl (Inference Path)** — die pure Entscheidung
-(`src/shared/realesrgan-inference-path.ts`), in welcher Form ein Frame in
-die Inferenz geht (`tight-rgba | planar`) und welcher Runner ihn bedient
-(`runner-rgba | runner-planar | session`). Die Drain konsumiert den Tag
-und bekommt verengte Buffer zurück.
+**Inference Path** — the pure decision
+(`src/shared/realesrgan-inference-path.ts`), in which form a frame enters
+inference (`tight-rgba | planar`) and which runner serves it
+(`runner-rgba | runner-planar | session`). The drain consumes the tag
+and receives narrowed buffers back.
 
-**Session-Fallback** — die Main-Thread-ONNX-Session
-(`src/core/realesrgan-session.ts`), shape-gepinnt und pro Klasse gecacht.
-Sie dient Frames, wenn kein Runner lebt oder der Runner stirbt. Die
-**Session-Factory** (`RealEsrganSessionFactory`) wird von
-`setupRealEsrganBrowserRuntime()` gebaut und an den Loader gereicht:
-Konfiguration, Cache und Kaskaden-Fortschritt sind Instanzzustand — „erst
-konfigurieren, dann Session“ ist strukturell (keine Factory, keine
-Session), nicht mehr nur Await-Disziplin.
+**Session Fallback** — the main-thread ONNX session
+(`src/core/realesrgan-session.ts`), shape-pinned and cached per class.
+It serves frames when no runner is alive or the runner dies. The
+**Session Factory** (`RealEsrganSessionFactory`) is built by
+`setupRealEsrganBrowserRuntime()` and passed to the loader:
+configuration, cache, and cascade progress are instance state — "configure
+first, then session" is structural (no factory, no
+session), no longer just await discipline.
 
-**Precision (Auto)** — die pro Gerät/EP automatisch gewählte Modellvariante;
-kein User-Setting (`realesrganPrecision` entfernt). Policy in
+**Precision (Auto)** — the model variant automatically chosen per device/EP;
+no user setting (`realesrganPrecision` removed). Policy in
 `setupRealEsrganBrowserRuntime()`/`RealEsrganExecutionConfig`: native
-Vulkan-Host → fp16-Speicher (eigenes Modell); ORT-Worker (WebGPU) →
-fp32-Referenz; Main-Thread-Session (WASM-Fallback) → int8. Die tatsächlich
-genutzte Variante meldet `RealEsrganPhaseStats.precision` (Overlay +
-E2E-Stats).
+Vulkan host → fp16 storage (own model); ORT worker (WebGPU) →
+fp32 reference; main-thread session (WASM fallback) → int8. The actually
+used variant is reported by `RealEsrganPhaseStats.precision` (overlay +
+E2E stats).
 
-**Frame-Job** — die Job-Orchestrierung (`src/core/realesrgan-frame-job.ts`)
-über dem Pacing-Scheduler. Sie besitzt das Präsentations-Wasserzeichen
-`claimPresentation`, das monoton über das tatsächlich **Präsentierte** führt
-(für out-of-band Präsentation im Drain: ein älteres Später-Landean kosmetisch
-nie über ein neueres Ergebnis malen, ein älteres aber neuestes vollendetes
-wird trotzdem gezeigt) sowie die Delegation an den Scheduler. Slot-Bücher und
-Adapter-Backpressure bleiben bei ihren Besitzern (Pipeline-Staging, Client).
+**Frame Job** — the job orchestration (`src/core/realesrgan-frame-job.ts`)
+over the pacing scheduler. It owns the presentation watermark
+`claimPresentation`, which monotonically tracks what is actually **presented**
+(for out-of-band presentation in the drain: an older late-arriving frame must
+never cosmetically paint over a newer result, but an older yet newest completed one
+is still shown), as well as delegation to the scheduler. Slot bookkeeping and
+adapter backpressure stay with their owners (pipeline staging, client).
 
-**Tiling** — die Kachelplanung (`src/shared/realesrgan-tile-geometry.js`
-als kanonisches Werk mit generierter Worker-Kopie): statische Modelle bei
-exakter Shape-Übereinstimmung, dynamische sonst. Das Geometrie-Werk besitzt
-auch die Main-Thread-Planungs-API (`adaptiveRealEsrganTiling`,
-`planRealEsrganTiles`) und das Feather-Fenster — eine Formel für alle
-Compose-Engines.
+**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.js`
+as the canonical tool with a generated worker copy): static models for
+exact shape match, dynamic models otherwise. The geometry tool also owns
+the main-thread planning API (`adaptiveRealEsrganTiling`,
+`planRealEsrganTiles`) and the feather window — one formula for all
+compose engines.
 
-**Auto-Cap** — die Lastregelung (`src/shared/realesrgan-auto-cap.ts`):
-anhaltende Überlast schaltet die Live-Inferenzhöhe die Leiter runter
-(und bei Headroom wieder hoch), ohne gespeicherte Einstellungen zu
-ändern.
+**Auto-Cap** — the load control (`src/shared/realesrgan-auto-cap.ts`):
+sustained overload steps the live inference height down the ladder
+(and back up when there is headroom), without changing saved
+settings.
 
-**Letterbox** — die Inhaltserkennung (`src/shared/realesrgan-letterbox.ts`):
-hysteretisch adoptiertes Content-Rechteck, pro Frame gegen die Balken
-verifiziert; nur der Inhalt geht in die Inferenz.
+**Letterbox** — the content detection (`src/shared/realesrgan-letterbox.ts`):
+hysteretically adopted content rectangle, verified per frame against the bars;
+only the content goes into inference.
 
-**Stillframe** — das Halten (`src/shared/realesrgan-stillframe.ts`):
-wiederholt sich der exakte Runner-Input, wird Inferenz und Compose
-übersprungen und das präsentierte Ergebnis gehalten.
+**Stillframe** — the holding (`src/shared/realesrgan-stillframe.ts`):
+when the exact runner input repeats, inference and compose are
+skipped and the presented result is held.
 
-**Fehler-Codes** — die Taxonomie (`src/shared/realesrgan-error-codes.ts`):
-`[RealESRGAN:{code}]` vor Klartext in Logs, Codes auf Rejections für
-Policy-Entscheidungen. Fatal (kein Recovery: Gate fällt) gegen transient
-(Retry deckt es: Gate zählt); `auto-cap-step` ist informativ (gehört in
-keine der beiden Mengen). Produzenten taggen, der Guard entscheidet —
-Produzentenseitige Klassifikation per Code, nie per Prosa (Worker-Replies
-tragen `code`, der Native-Client taggt selbst).
+**Error Codes** — the taxonomy (`src/shared/realesrgan-error-codes.ts`):
+`[RealESRGAN:{code}]` before plain text in logs, codes on rejections for
+policy decisions. Fatal (no recovery: gate falls) vs. transient
+(retry covers it: gate counts); `auto-cap-step` is informative (belongs in
+neither set). Producers tag, the guard decides —
+producer-side classification by code, never by prose (worker replies
+carry `code`, the native client tags itself).
 
-**Fp32-Governor** — der Lastregler des Linux-ncnn-Hosts im fp32-Speichermodus
-(`--no-fp16`/`ANIWEBSCALE_NO_FP16=1`, elemsize 4 über die ganze Kette). Echtes
-fp32 ist ~2,5x langsamer als fp16; der Governor senkt daher pro Frame die
-Inferenz-Skalierung (fraktionaler CPU-Box-Downsample des Inputs) auf ein
-Netz-Zeitbudget und lässt das fp32-Postproc per Bilinear auf das
-Presentation-Target hochskalieren. Default an (44ms Budget), abschaltbar per
-`ANIWEBSCALE_FP32_BUDGET_MS=0`; fp16-Speicher und der tiled-Pfad bleiben
-unangetastet.
+**Fp32 Governor** — the load controller of the Linux ncnn host in fp32 storage mode
+(`--no-fp16`/`ANIWEBSCALE_NO_FP16=1`, elemsize 4 across the whole chain). Real
+fp32 is ~2.5x slower than fp16; the governor therefore lowers per frame the
+inference scaling (fractional CPU box downsample of the input) to a
+network-time budget and lets the fp32 postproc upscale via bilinear to the
+presentation target. On by default (44ms budget), disableable via
+`ANIWEBSCALE_FP32_BUDGET_MS=0`; fp16 storage and the tiled path remain
+untouched.
 
 ## Renderer
 
-**Renderer** — der WebGPU-Teil (Device, Pipelines, Presentation). Besitzt
-sein GPU-Device hinter einem injizierbaren Provider (Test-Seam). Der
-Pipeline-Vertrag ist zweiphasig: `pass(encoder)` encodiert,
-`afterSubmit()` wird nach dem `queue.submit()` gerufen — Pipelines mit
-Nach-Submit-Arbeit (RealESRGAN-Readback) registrieren ihre
-Completion-Tracking erst dort; die Ordnung ist Interface-Vertrag, kein
-Timing-Unfall.
+**Renderer** — the WebGPU part (device, pipelines, presentation). Owns
+its GPU device behind an injectable provider (test seam). The
+pipeline contract is two-phase: `pass(encoder)` encodes,
+`afterSubmit()` is called after `queue.submit()` — pipelines with
+post-submit work (RealESRGAN readback) register their
+completion tracking only there; the ordering is an interface contract, not a
+timing accident.
 
-**Frame-Generation** — Interpolations-Subsystem des Renderers hinter dem
-`FrameGenerationHost`-Seam; besitzt die Zwei-Textur-Historie.
+**Frame Generation** — interpolation subsystem of the renderer behind the
+`FrameGenerationHost` seam; owns the two-texture history.
 
-**Native-Session** — die Windows-seitige Renderer-Sitzung, verwaltet vom
-Background (`NativeSession`-Maschine) über den Native-Messaging-Host.
+**Native Session** — the Windows-side renderer session, managed by the
+background (`NativeSession` machine) via the native messaging host.

@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Smoke test for the p7 HTTP transport of aniwebscale-ncnn-host.
-
-Spawns the host with the framed-JSON stdin protocol, reads httpPort/httpToken
-from the hello reply, POSTs a raw RGBA8 frame to /upscale, and compares the
-4x output against a second run over the stdin b64 path. Both outputs must be
-byte-identical (shared upscale core) and 4x the input size.
-
-Usage: python3 tests/host-http-transport.py [path-to-host]
-"""
 import base64
 import json
 import socket

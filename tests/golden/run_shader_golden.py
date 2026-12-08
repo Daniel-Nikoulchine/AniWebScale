@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Run the pinned GLSL, WebGPU, and D3D11 Anime4K graphs and compare pixels.
-
-This is intentionally a hardware/integration test, not part of the fast unit
-suite. It uses the checked-in official mpv hook shaders as the independent
-oracle through FFmpeg/libplacebo. No reference pixels are generated from the
-WGSL or HLSL ports themselves.
-"""
-
 from __future__ import annotations
-
 import argparse
 import hashlib
 import json
@@ -41,7 +32,7 @@ DEFAULT_THRESHOLDS = {
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--native-exe", type=Path, required=True, help="Built Anime4K.Golden.exe")
     parser.add_argument(
         "--work-dir", type=Path, default=ROOT / ".tmp" / "shader-golden" / "run",

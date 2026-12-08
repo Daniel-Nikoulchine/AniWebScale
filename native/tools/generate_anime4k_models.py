@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic Direct3D 11 HLSL kernels from Anime4K mpv GLSL.
-
-The upstream Anime4K model files are sequences of mpv user-shader passes. Each
-``//!DESC`` section becomes one independent Shader Model 5 compute shader. The
-accompanying manifest preserves the logical resource graph, dimensions, and
-``//!WHEN`` expression so a D3D11 renderer can schedule the passes exactly.
-
-Only Python's standard library is required. Generated shader binaries are
-deliberately not checked in: pass ``--validate-fxc`` to compile every generated
-kernel into the repository-local ``.tmp`` directory as a build-time check.
-"""
-
 from __future__ import annotations
-
 import argparse
 import dataclasses
 import hashlib
@@ -139,22 +126,15 @@ _MATRIX_MULTIPLY_RE = re.compile(
 
 
 class GenerationError(RuntimeError):
-    """Raised when a vendored source violates the supported Anime4K grammar."""
+    pass
 
 
 @dataclasses.dataclass(frozen=True)
 class SamplingPlan:
-    """Per-pass sampling specializations proven from the resource graph.
 
-    Equal-sized texel neighbors are exact integer ``Texture.Load`` operations.
-    Depth-to-space passes can also sample lower-resolution feature maps while
-    writing a larger output; those lookups must retain mpv's normalized
-    ``texture(..., pos + offset * pt)`` semantics instead.
-    """
 
     current_texel_loads: frozenset[str]
     texoff_integer_loads: frozenset[str]
-
 
 def load_preset_graph() -> tuple[Mapping[str, tuple[str, ...]], tuple[str, ...], str]:
     try:
@@ -162,7 +142,6 @@ def load_preset_graph() -> tuple[Mapping[str, tuple[str, ...]], tuple[str, ...],
         graph = json.loads(encoded.decode("utf-8"))
     except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise GenerationError(f"invalid canonical preset graph: {PRESET_GRAPH_PATH}") from error
-
     expected_modes = ("A", "B", "C", "AA", "BB", "CA")
     expected_qualities = ("M", "VL", "UL")
     step_to_family = {
@@ -201,7 +180,7 @@ def sha256_text(value: str) -> str:
 
 
 def normalize_source_newlines(value: str) -> str:
-    """Return source text with platform-independent LF line endings."""
+
     return value.replace("\r\n", "\n").replace("\r", "\n")
 
 
@@ -288,7 +267,7 @@ def parse_shader_passes(source: str, source_name: str) -> list[ShaderPass]:
 
 
 def resource_slot_map(shader_pass: ShaderPass) -> tuple[dict[str, int], dict[str, int]]:
-    """Return (declared bindings, all GLSL aliases) mapped to t-register slots."""
+
 
     declared = {name: index for index, name in enumerate(shader_pass.bindings)}
     aliases = dict(declared)
@@ -318,7 +297,7 @@ def _evaluate_dimension_expression(
     component: str,
     dimensions: Mapping[str, tuple[DimensionExpression, DimensionExpression]],
 ) -> DimensionExpression:
-    """Resolve an mpv dimension RPN expression to a canonical symbolic tree."""
+
 
     stack: list[DimensionExpression] = []
     component_index = 0 if component == "w" else 1
@@ -359,15 +338,7 @@ def _evaluate_dimension_expression(
 def build_sampling_plans(
     model: ModelSpec, passes: Sequence[ShaderPass]
 ) -> tuple[SamplingPlan, ...]:
-    """Choose exact integer loads or normalized sampling for every pass.
 
-    A texOff lookup is an integer neighbor of the current hook texel. Direct
-    Load preserves that operation only when the referenced resource and pass
-    output have the same symbolic dimensions. Dimension identities can flow
-    through several SAVE passes, so this analysis is intentionally model-wide.
-    A dimensions-mismatched lookup remains valid, but must use normalized
-    sampling because one output texel no longer identifies one input texel.
-    """
 
     input_dimensions = (("input", "w"), ("input", "h"))
     dimensions: dict[str, tuple[DimensionExpression, DimensionExpression]] = {
@@ -422,13 +393,13 @@ def build_sampling_plans(
 def validate_model_texoff_load_dimensions(
     model: ModelSpec, passes: Sequence[ShaderPass]
 ) -> tuple[SamplingPlan, ...]:
-    """Compatibility wrapper for callers of the former validation helper."""
+
 
     return build_sampling_plans(model, passes)
 
 
 def translate_glsl_body(body: str, description: str) -> str:
-    """Translate the deliberately small GLSL subset emitted by Anime4K."""
+
 
     translated = _MATRIX_MULTIPLY_RE.sub(
         lambda match: (
@@ -892,7 +863,7 @@ def validate_with_fxc(
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument(
         "--output",
         type=Path,

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Regression test for the real NativeHost -> named pipe -> Renderer round trip."""
 
 from __future__ import annotations
 

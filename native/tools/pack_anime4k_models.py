@@ -1,41 +1,17 @@
 #!/usr/bin/env python3
-"""Pack compiled Anime4K DXBC and the model graph into one C++ source file.
-
-The generated translation unit implements the fixed API declared by
-``anime4k/model_package.hpp``. A JSON map supplies the compiled ``.cso`` path
-for every pass ID in ``native/generated-models/manifest.json``::
-
-    {
-      "schema_version": 1,
-      "passes": {
-        "clamp.pass_000": "path/to/pass_000.cso",
-        "restore_m.pass_000": "path/to/pass_000.cso"
-      }
-    }
-
-Relative CSO paths are resolved against the map file's directory. The map must
-contain every pass exactly once; missing, extra, empty, or non-DXBC inputs are
-rejected so an incomplete model package cannot reach the renderer.
-"""
-
 from __future__ import annotations
-
 import argparse
 import json
 from pathlib import Path
 import sys
 from typing import Mapping, Sequence
-
-
 NATIVE_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = NATIVE_ROOT / "generated-models" / "manifest.json"
 DEFAULT_HEADER_INCLUDE = "anime4k/model_package.hpp"
 EXPECTED_MANIFEST_SCHEMA = 1
 EXPECTED_MAP_SCHEMA = 1
-
-
 class PackingError(RuntimeError):
-    """Raised when the manifest or compiled shader map is incomplete."""
+    pass
 
 
 def _require_object(value: object, location: str) -> dict[str, object]:
@@ -63,7 +39,7 @@ def _require_uint(value: object, location: str) -> int:
 
 
 def _cpp_string(value: str) -> str:
-    """Return a portable narrow C++ string literal for manifest ASCII."""
+
 
     try:
         value.encode("ascii")
@@ -438,7 +414,7 @@ def pack(
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--cso-map", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="generated .cpp path")

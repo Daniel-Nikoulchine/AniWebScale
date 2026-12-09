@@ -64,5 +64,5 @@ export function resolveAiUpscaleEffect(
       params: { maxInferenceHeight: capHeight },
     };
   }
-  throw new Error(`Unknown AI upscale mode: ${mode satisfies never}`);
+  throw new Error(`Unknown AI upscale mode: ${String(mode)}`);
 }

@@ -24,7 +24,7 @@ interface RealEsrganBrokerPrimitives {
   readStorageKey?: (key: string) => Promise<unknown>;
   now?: () => number;
   createNativeRunner?: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
-  createWorkerRunner?: (pixelsWasmPath: string) => Promise<RealEsrganInferenceRunner | null>;
+  createWorkerRunner?: (pixelsWasmPath: string, verboseLogging?: boolean) => Promise<RealEsrganInferenceRunner | null>;
 }
 
 async function readFlag(
@@ -40,10 +40,10 @@ async function readFlag(
 }
 
 export class RealEsrganRunnerBroker {
-  private readonly readStorageKey?: (key: string) => Promise<unknown>;
+  private readonly readStorageKey?: ((key: string) => Promise<unknown>) | undefined;
   private readonly now: () => number;
   private readonly createNativeRunner: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
-  private readonly createWorkerRunner: (pixelsWasmPath: string) => Promise<RealEsrganInferenceRunner | null>;
+  private readonly createWorkerRunner: (pixelsWasmPath: string, verboseLogging?: boolean) => Promise<RealEsrganInferenceRunner | null>;
   private readonly e2eOverrides: boolean;
   private nativePromise: Promise<RealEsrganInferenceRunner | null> | null = null;
   private workerPromise: Promise<RealEsrganInferenceRunner | null> | null = null;
@@ -55,7 +55,11 @@ export class RealEsrganRunnerBroker {
     this.createNativeRunner = primitives.createNativeRunner
       ?? ((engine) => RealEsrganNativeVulkanClient.create({ engine }));
     this.createWorkerRunner = primitives.createWorkerRunner
-      ?? ((pixelsWasmPath) => RealEsrganWorkerClient.create({ pixelsWasmPath, maxConcurrentRequests: 1 }));
+      ?? ((pixelsWasmPath, verboseLogging) => RealEsrganWorkerClient.create({
+        pixelsWasmPath,
+        maxConcurrentRequests: 1,
+        ...(verboseLogging ? { verboseLogging: true } : {}),
+      }));
     this.e2eOverrides = e2eOverrides
       ?? (typeof __ANIME4K_E2E__ !== 'undefined' && __ANIME4K_E2E__);
   }
@@ -90,7 +94,12 @@ export class RealEsrganRunnerBroker {
 
   private getWorkerRunner(): Promise<RealEsrganInferenceRunner | null> {
     if (!this.workerPromise) {
-      const attempt = this.createWorkerRunner(REALESRGAN_PIXELS_WASM_CHUNK);
+      const attempt = (async () => {
+        const verboseLogging = await readFlag(this.readStorageKey, 'verboseLogging');
+        return verboseLogging
+          ? this.createWorkerRunner(REALESRGAN_PIXELS_WASM_CHUNK, true)
+          : this.createWorkerRunner(REALESRGAN_PIXELS_WASM_CHUNK);
+      })();
       this.workerPromise = attempt.then(
         runner => {
           if (!runner) this.workerPromise = null;
@@ -121,7 +130,7 @@ export class RealEsrganRunnerBroker {
 export function createProductionBroker(): RealEsrganRunnerBroker {
   return new RealEsrganRunnerBroker({
     readStorageKey: async (key: string) => {
-      const stored = await chrome.storage.local.get(key) as Record<string, unknown>;
+      const stored = await chrome.storage.local.get<Record<string, unknown>>(key);
       return stored[key];
     },
   });

@@ -56,16 +56,6 @@ interface RealEsrganPhaseStats {
   enhancedFps?: number;
 }
 
-interface VideoEnhancer {
-  destroy: () => void;
-  stopEnhancement: (options?: { stopNative?: boolean; releaseClaim?: boolean }) => Promise<void>;
-  isActive: () => boolean;
-  updateSettings: (settings: Anime4KWebExtSettings) => Promise<void>;
-  getVideoElement: () => HTMLVideoElement;
-  detach: () => void;
-  reattach: (newVideo: HTMLVideoElement) => Promise<void>;
-}
-
 interface EnhancementEffect {
   id: string;
   name: string;

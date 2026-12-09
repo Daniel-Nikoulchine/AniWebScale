@@ -36,6 +36,13 @@ describe('buildWorkerInitMessage', () => {
     expect(buildWorkerInitMessage({ ortUrl: 'o', wasmDir: 'w', pixelsUrl: 'p.wasm' }))
       .toEqual({ type: 'init', ortUrl: 'o', wasmDir: 'w', pixelsUrl: 'p.wasm' });
   });
+
+  it('carries verbose only when true', () => {
+    expect(buildWorkerInitMessage({ ortUrl: 'o', wasmDir: 'w', verbose: true }))
+      .toEqual({ type: 'init', ortUrl: 'o', wasmDir: 'w', verbose: true });
+    expect(buildWorkerInitMessage({ ortUrl: 'o', wasmDir: 'w', verbose: false }))
+      .toEqual({ type: 'init', ortUrl: 'o', wasmDir: 'w' });
+  });
 });
 
 describe('buildWorkerInferMessage', () => {
@@ -66,7 +73,7 @@ describe('buildWorkerInferMessage', () => {
 describe('worker inline reply codes', () => {
   it('match the canonical taxonomy', () => {
     const worker = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '../src/worker/realesrgan-inference-worker.js'),
+      join(dirname(fileURLToPath(import.meta.url)), '../src/worker/realesrgan-inference-worker.ts'),
       'utf8',
     );
     const timeout = worker.match(/const WORKER_REPLY_TIMEOUT = '([^']+)';/)?.[1];

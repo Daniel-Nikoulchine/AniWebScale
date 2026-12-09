@@ -41,7 +41,7 @@ describe('NativeBridge connection lifecycle', () => {
     const first = bridge.connectAndHandshake(vi.fn());
     const second = bridge.connectAndHandshake(vi.fn());
 
-    expect(harness.connectNative).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(harness.connectNative).toHaveBeenCalledTimes(1));
     expect(harness.ports).toHaveLength(1);
 
     const port = harness.ports[0];

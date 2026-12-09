@@ -44,14 +44,16 @@ import { createTemporaryPlayerSurface, watchFullscreenExit } from '../shared/tem
   ): Promise<void> {
     if (!(this instanceof HTMLVideoElement)
         || this.getAttribute('data-anime4k-auto-fullscreen') !== 'true') {
-      return Reflect.apply(nativeRequestFullscreen, this, [options]) as Promise<void>;
+      const result: unknown = Reflect.apply(nativeRequestFullscreen, this, [options]);
+      return result as Promise<void>;
     }
     const selected = choosePlayerSurface(this, null);
     const surface = selected === this ? createTemporaryPlayerSurface(this) : null;
     const target = surface?.root ?? selected;
     const watch = surface ? watchFullscreenExit(target, () => surface.restore()) : null;
     try {
-      const request = Reflect.apply(nativeRequestFullscreen, target, [options]) as Promise<void>;
+      const requestValue: unknown = Reflect.apply(nativeRequestFullscreen, target, [options]);
+      const request = requestValue as Promise<void>;
       return request.then(() => {
         watch?.confirmEntry();
       }, error => {

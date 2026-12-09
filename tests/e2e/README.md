@@ -15,7 +15,13 @@ npm run test:e2e
 `test:e2e:install` stores Playwright Chromium and Firefox under the ignored
 `.tmp/ms-playwright` directory. This is intentional: current branded Chrome
 releases may reject the command-line flags used to side-load unpacked
-extensions, while Playwright's Chromium build supports them.
+extensions, while Playwright's Chromium build supports them. Playwright has no
+Firefox extension loading API, so the Firefox spec passes
+`--start-debugger-server=<port>` as a launch argument and installs
+`dist-firefox` as a temporary add-on over the DevTools remote debugging
+protocol, the same `installTemporaryAddon` request `web-ext` sends. The launch
+sets `devtools.debugger.prompt-connection=false` so Firefox does not prompt
+for remote debugging connections.
 
 Run one browser only with:
 
@@ -29,11 +35,13 @@ those cases. Set `ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to fail instead of
 skipping when a required capability is missing. CI sets both flags. Set `E2E_CHROMIUM_BINARY` or
 `FIREFOX_BINARY` to use explicit browser executables. A missing Firefox is a
 test failure so cross-browser acceptance cannot silently lose half its scope.
-Firefox runs headed by default because its Windows headless mode currently
-exposes `navigator.gpu` without returning a GPU adapter. Set
-`E2E_FIREFOX_HEADLESS=1` only for injection diagnostics; live WebGPU checks are
-then cover the source-visibility fallback and report GPU output as skipped.
-Set `ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to reject that incomplete GPU coverage.
+Firefox runs headless by default. Headless Firefox may expose `navigator.gpu`
+without returning a GPU adapter, so the live WebGPU output check then reports
+as skipped and the source-visibility fallback is checked instead. Set
+`E2E_FIREFOX_HEADLESS=0` to run Firefox headed when a real GPU adapter is
+needed. On Linux, run headed under `xvfb-run` or set `E2E_USE_XVFB=1` so the
+sandbox wrapper provides a display. Set
+`ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to reject skipped GPU coverage.
 
 ## Coverage
 
@@ -51,9 +59,9 @@ Set `ANIME4K_REQUIRE_E2E_CAPABILITIES=1` to reject that incomplete GPU coverage.
 The local suite deliberately does not pretend to validate Widevine/Crunchyroll,
 Windows Graphics Capture, D3D11 output, monitor switching, audio/video sync over
 ten minutes, or black-frame behavior. Those require the native package, a real
-protected stream, and manual/hardware acceptance runs. Firefox uses Mozilla's
-`web-ext` temporary-addon mechanism and reports results back to the fixture
-server; it does not rely on Playwright's unsupported Firefox extension loading.
+protected stream, and manual/hardware acceptance runs. Firefox installs the
+extension as a temporary add-on over RDP from the Playwright worker fixture
+and the spec reads the self-test results from the fixture page itself.
 The localhost command bridge used by the Firefox self-test is compile-time
 gated by `ANIME4K_E2E=1`; normal development and release builds do not contain
 that bridge.

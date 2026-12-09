@@ -4,7 +4,7 @@ import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/qualit
 import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
-import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
+import { createGeneratedPipelineClass } from '../../src/shared/anime4k-pipelines';
 import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
 import type { Anime4KMode, QualityTier } from '../../src/types';

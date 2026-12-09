@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import '../common-vars.css';
 import '../form-controls.css';
 import './options.css';
@@ -14,7 +15,7 @@ import {
 import { themeManager, type ThemeMode } from '../theme-manager';
 import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
 import { refreshModeUi } from '../mode-ui';
-import { createSettingsController, syncRenderSettings, type SettingsController } from '../settings-controller';
+import { createSettingsController, syncRenderSettings } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
 import { log } from '../../utils/logger';
 
@@ -24,6 +25,7 @@ import { renderSystemStatus, runWebGpuTestRender, copyText, setBadge, type Capab
 import { buildDiagnosticsText, collectVideoDiagnostics } from './diagnostics';
 import { parseHttpOrigin } from '../../shared/runtime-messages';
 import type { NativeHostKind } from './diagnostics';
+import { requestNativeMessagingPermission } from '../../native/client';
 
 
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -65,7 +67,6 @@ async function initOptions(): Promise<void> {
   const resetSettings = document.getElementById('reset-settings') as HTMLButtonElement;
   const testRender = document.getElementById('test-render') as HTMLButtonElement;
   const copyDiagnostics = document.getElementById('copy-diagnostics') as HTMLButtonElement;
-  let settingsController: SettingsController;
   let webgpuStatus: 'available' | 'unavailable' = 'unavailable';
   let nativeStatus: CapabilityStatus = 'unavailable';
   let nativeKind: NativeHostKind = 'unavailable';
@@ -155,7 +156,7 @@ async function initOptions(): Promise<void> {
     compatibilityHint,
     });
   };
-  settingsController = createSettingsController({
+  const settingsController = createSettingsController({
     controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
     additionalControls: [verboseLogging],
     getLocalSettings: () => ({ verboseLogging: verboseLogging.checked }),
@@ -174,6 +175,17 @@ async function initOptions(): Promise<void> {
     'Frame generation increases GPU memory use and processing load.',
   );
   updateModeUi();
+
+  backend.addEventListener('change', () => {
+    if (backend.value !== 'native') return;
+    void requestNativeMessagingPermission().then(granted => {
+      if (!granted) return;
+      void renderSystemStatus().then(systemStatus => {
+        nativeStatus = systemStatus.native;
+        nativeKind = systemStatus.nativeKind;
+      });
+    });
+  });
 
   const refreshLocalizedContent = (): void => {
     localizeDocument();
@@ -197,7 +209,7 @@ async function initOptions(): Promise<void> {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    const renderChanged = containsRenderSettingChange(changes as Record<string, unknown>);
+    const renderChanged = containsRenderSettingChange(changes);
     if (syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { verboseLogging })) updateModeUi();
     else if (renderChanged) updateModeUi();
     if (isThemeMode(changes.theme?.newValue)
@@ -324,6 +336,6 @@ async function initOptions(): Promise<void> {
 document.addEventListener('DOMContentLoaded', () => {
   initOptions().catch(error => {
     log.error('[Anime4K] options init failed:', error);
-    showStatus(`Init failed: ${error instanceof Error ? error.message : String(error)}`);
+    showStatus(`Init failed: ${errorMessage(error)}`);
   });
 });

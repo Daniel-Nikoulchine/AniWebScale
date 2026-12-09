@@ -2,11 +2,11 @@ import './setup-worker-stub';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
 import {
-  featherRamp,
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/worker/realesrgan-inference-worker.js';
+import { cachedFeatherRamp } from '../src/shared/realesrgan-compose-kernels';
+import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/worker/realesrgan-inference-worker';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
@@ -153,9 +153,9 @@ describe('readback — plan / unpack', () => {
   });
 });
 
-describe('featherRamp (reused in compose inner loop)', () => {
-  bench('2048 window 48', () => { void featherRamp(2048, 48); });
-  bench('1024 window 48', () => { void featherRamp(1024, 48); });
+describe('cachedFeatherRamp (reused in compose inner loop)', () => {
+  bench('2048 window 48', () => { void cachedFeatherRamp(2048, 48); });
+  bench('1024 window 48', () => { void cachedFeatherRamp(1024, 48); });
 });
 
 describe('downscaleRgba8Box (worker JS path)', () => {

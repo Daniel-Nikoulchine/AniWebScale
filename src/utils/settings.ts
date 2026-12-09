@@ -31,9 +31,9 @@ export const SETTINGS_SCHEMA: {
   readonly [K in keyof Anime4KWebExtSettings]: SettingField<Anime4KWebExtSettings[K]>;
 } = {
   extensionEnabled: { default: true, is: isBoolean },
-  mode: { default: 'A' as EnhancementMode, is: isEnhancementMode },
-  quality: { default: 'M' as QualityTier, is: isQualityTier },
-  backend: { default: 'auto' as RenderBackend, is: isBackend },
+  mode: { default: 'A', is: isEnhancementMode },
+  quality: { default: 'M', is: isQualityTier },
+  backend: { default: 'auto', is: isBackend },
   statsEnabled: { default: false, is: isBoolean },
   frameGenerationEnabled: { default: false, is: isBoolean },
   realesrganCapHeight: { default: DEFAULT_REALESRGAN_CAP_HEIGHT, is: isRealEsrganCapHeight },
@@ -110,7 +110,7 @@ function storageSet(area: chrome.storage.StorageArea, values: Record<string, unk
 }
 
 export async function saveLocalSettings(settings: Partial<LocalSettings>): Promise<void> {
-  await storageSet(chrome.storage.local, settings as Record<string, unknown>);
+  await storageSet(chrome.storage.local, settings);
 }
 
 export async function saveSettings(settings: Partial<Anime4KWebExtSettings>): Promise<void> {

@@ -12,8 +12,8 @@ interface CatalogEntry {
 type Catalog = Record<string, CatalogEntry>;
 
 const CATALOGS: Record<'en' | 'de', Catalog> = {
-  en: enCatalogJson as unknown as Catalog,
-  de: deCatalogJson as unknown as Catalog,
+  en: enCatalogJson,
+  de: deCatalogJson,
 };
 
 const STORAGE_KEY = 'uiLanguage';

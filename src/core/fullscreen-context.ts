@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 import {
   fullscreenContainsVideo,
   getAuthoritativeFullscreenElement,
@@ -78,7 +79,7 @@ export class FullscreenContext {
         window.top.addEventListener('fullscreenchange', this.change);
         window.top.addEventListener('webkitfullscreenchange', this.change);
       }
-    } catch { void 0; }
+    } catch (error) { log.debug('[FullscreenContext] Top-frame listener install failed', error); }
   }
 
   private uninstallFullscreenChangeListeners(): void {
@@ -89,7 +90,7 @@ export class FullscreenContext {
         window.top.removeEventListener('fullscreenchange', this.change);
         window.top.removeEventListener('webkitfullscreenchange', this.change);
       }
-    } catch { void 0; }
+    } catch (error) { log.debug('[FullscreenContext] Top-frame listener uninstall failed', error); }
   }
 
   subscribe(listener: () => void): () => void {

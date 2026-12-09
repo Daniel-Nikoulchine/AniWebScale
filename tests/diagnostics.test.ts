@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderSystemStatus } from '../src/ui/options/diagnostics';
 import { NATIVE_PROTOCOL_VERSION } from '../src/native/protocol';

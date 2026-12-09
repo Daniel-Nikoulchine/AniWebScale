@@ -16,12 +16,15 @@ describe('runtime asset paths are pinned to webpack CopyPlugin entries', () => {
     expect(config).toContain(`to: '${REALESRGAN_PIXELS_WASM_CHUNK}'`);
   });
 
-  it('the inference worker ships via the chunk glob its client resolves', () => {
-    expect(config).toContain("{ from: 'src/worker/*.js', to: 'chunks/[name][ext]' }");
-    expect(existsSync(resolve(repoRoot, 'src/worker/realesrgan-inference-worker.js'))).toBe(true);
+  it('the inference worker ships via the entry its client resolves', () => {
+    expect(config).toContain("filename: 'chunks/realesrgan-inference-worker.js'");
+    expect(config).toContain("'./src/worker/realesrgan-inference-worker.ts'");
+    expect(existsSync(resolve(repoRoot, 'src/worker/realesrgan-inference-worker.ts'))).toBe(true);
   });
 
-  it('the model asset directory the Modell-Auswahl resolves is copied', () => {
-    expect(config).toContain("{ from: 'models', to: 'models'");
+  it('the model assets the registry resolves are copied explicitly, not as a whole directory', () => {
+    expect(config).toContain('modelCopyPatterns');
+    expect(config).toContain('models/realesrgan/${file}');
+    expect(config).not.toContain("{ from: 'models', to: 'models'");
   });
 });

@@ -81,7 +81,7 @@ export type SettingsApplyResult = 'applied' | 'saved-not-applied' | 'failed';
 export type SettingsUpdate = Partial<Anime4KWebExtSettings>;
 
 interface SettingsApplyOptions {
-  local?: Partial<LocalSettings>;
+  local?: Partial<LocalSettings> | undefined;
 }
 
 const runSerialized = createAsyncSerializer();
@@ -110,7 +110,7 @@ async function applySettingsNow(
 
 async function notifySettingsApplied(): Promise<SettingsApplyResult> {
   try {
-    const response = await chrome.runtime.sendMessage(settingsUpdatedMessage());
+    const response: unknown = await chrome.runtime.sendMessage(settingsUpdatedMessage());
     const status = parseSettingsUpdatedResponse(response);
     return status.ok && status.applied === true ? 'applied' : 'saved-not-applied';
   } catch {

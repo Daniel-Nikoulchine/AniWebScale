@@ -144,7 +144,7 @@ export interface NativeStatusEvent {
   message?: string;
 }
 
-export interface NativeMetricsEvent {
+interface NativeMetricsEvent {
   type: 'metrics';
   protocolVersion: number;
   sessionId: string;

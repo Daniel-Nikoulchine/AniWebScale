@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import {
   ANIME4K_APPLIED_ATTR,
   ANIME4K_FULLSCREEN_AUTO_ATTR,
@@ -32,19 +33,18 @@ import { pipelineSettingsChanged } from '../utils/settings-change';
 import { OverlayManager, showEnhancementNotification } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
 import { EnhancerTransition } from './enhancer-transition';
+import { EnhancerStatsConsumer } from './enhancer-stats-consumer';
 import { EventScope } from '../shared/event-scope';
 import type { Renderer } from './renderer';
 import { blocksNativeRetry } from '../shared/native-retry';
-import { matchesExpectedNativeEvent } from '../background/session-recovery';
-import { RealEsrganAutoCap, type RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
-import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
+import { matchesExpectedNativeEvent } from '../shared/native-session-recovery';
+import type { RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { OverloadTracker } from './render-stats';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import type { VideoDiagnostics } from '../shared/video-diagnostics';
 import { log } from '../utils/logger';
 
 import {
-  AUTO_TARGET_REFRESH_DELAY_MS,
   FULLSCREEN_RECONCILE_DELAY_MS,
   FULLSCREEN_RECONCILE_IMMEDIATE_MS,
   FULLSCREEN_RECONCILE_RETRY_MS,
@@ -53,6 +53,16 @@ import {
 } from './video-enhancer-shared';
 
 export { shouldMarkAutoFullscreen };
+
+function createVideoId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 export class VideoEnhancer {
   private lastError: string | null = null;
@@ -70,20 +80,18 @@ export class VideoEnhancer {
   private destroyed = false;
   private lastEncryptedHandlingAt = 0;
   private readonly targetResizeObserver: ResizeObserver;
-  private firstFrameWatchdogTimer?: number;
+  private firstFrameWatchdogTimer?: number | undefined;
   private firstFrameWatchdogFired = false;
   private readonly events = new EventScope();
   private videoEvents = new EventScope();
-  private reconcileDebounceTimer?: number;
+  private reconcileDebounceTimer?: number | undefined;
   private automaticSession = false;
   private nativeRetryBlocked = false;
   private nativeSessionId: string | null = null;
-  private nativePlaybackTimer?: number;
+  private nativePlaybackTimer?: number | undefined;
   private readonly nativeOverloadTracker = new OverloadTracker();
   private lastDroppedFrames = 0;
-  private autoCap: RealEsrganAutoCap | null = null;
-  private targetUpdateTimer?: number;
-  private lastStats: RenderStats | null = null;
+  private enhancerStats: EnhancerStatsConsumer | null = null;
 
   private readonly targetChangeHandler = () => {
     this.scheduleAutoTargetUpdate();
@@ -117,14 +125,15 @@ export class VideoEnhancer {
 
   private handleNativeSessionEnded(ended: NativeSessionEnded): void {
     if (ended.message) this.lastError = ended.message;
-    void this.transition(async revision => {
-      if (!this.isTransitionCurrent(revision)) return;
+    void this.transition(revision => {
+      if (!this.isTransitionCurrent(revision)) return Promise.resolve();
       this.resetEnhancementState();
       this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
       this.fullscreenLayout.exit();
       this.releaseActiveEnhancer();
       void this.native.release(this.videoId);
       if (ended.message !== null) showEnhancementNotification(ended.message);
+      return Promise.resolve();
     });
   }
 
@@ -141,7 +150,7 @@ export class VideoEnhancer {
 
   private constructor(video: HTMLVideoElement, private readonly native: NativeSessionClient) {
     this.video = video;
-    this.videoId = crypto.randomUUID?.() ?? `anime4k-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    this.videoId = createVideoId();
     this.video.dataset.anime4kVideoId = this.videoId;
     this.video.addEventListener('encrypted', this.encryptedHandler);
     this.events.on(window, 'anime4k-protected-playback', this.pageProtectedPlaybackHandler);
@@ -164,7 +173,7 @@ export class VideoEnhancer {
       this.applyAutoFullscreenMarker(settings);
       this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
     }).catch(error => {
-      log.info('[Anime4K] Could not initialize fullscreen automation:', error instanceof Error ? error.message : String(error));
+      log.info('[Anime4K] Could not initialize fullscreen automation:', errorMessage(error));
     });
   }
 
@@ -263,7 +272,7 @@ export class VideoEnhancer {
       this.armFirstFrameWatchdog();
     } catch (error) {
       if (!this.isTransitionCurrent(revision)) return;
-      this.lastError = error instanceof Error ? error.message : String(error);
+      this.lastError = errorMessage(error);
       log.info('[Anime4K] Enhancement could not be started:', this.lastError);
       await this.stopEnhancement({ stopNative: false });
       if (!this.destroyed) {
@@ -279,61 +288,20 @@ export class VideoEnhancer {
     await waitForVideoMetadata(this.video);
     if (!this.isTransitionCurrent(revision)) return false;
 
-    let rendererVideo = this.video;
-    let rendererTargetDimensions = calculateAutoTargetDimensions(rendererVideo);
+    const rendererVideo = this.video;
+    const rendererTargetDimensions = calculateAutoTargetDimensions(rendererVideo);
     this.overlay.sizeCanvas(rendererTargetDimensions.width, rendererTargetDimensions.height);
     const effects = getEffectsForPreset(settings.mode, settings.quality, settings.realesrganCapHeight);
     this.currentModeId = MODE_TO_ID[settings.mode];
 
-    let createdRenderer: Renderer | null = null;
+    const createdRef: { renderer: Renderer | null } = { renderer: null };
     try {
-      const { Renderer: WebGPURenderer } = await import('./renderer');
-      if (!this.isTransitionCurrent(revision)) return false;
-      const ownsRenderer = (source?: HTMLVideoElement) => !this.destroyed && (
-        this.isTransitionCurrent(revision)
-          && (!source || source === this.video)
-          && createdRenderer !== null
-          && this.renderer === createdRenderer
+      const renderer = await this.createEnhancerRenderer(
+        settings, revision, effects, rendererTargetDimensions, rendererVideo,
+        candidate => { createdRef.renderer = candidate; },
       );
-      const renderer = await WebGPURenderer.create({
-        video: rendererVideo,
-        canvas: this.overlay.getCanvas(),
-        effects,
-        targetDimensions: rendererTargetDimensions,
-        frameGenerationEnabled: settings.frameGenerationEnabled,
-        onFirstFrameRendered: source => {
-          if (ownsRenderer(source)) this.overlay.showCanvas();
-        },
-        onStats: stats => {
-          if (ownsRenderer()) this.handleStats(stats);
-        },
-        onError: error => {
-          if (ownsRenderer()) void this.handleRendererError(error);
-        },
-      });
-      createdRenderer = renderer;
-      if (!this.isTransitionCurrent(revision)) {
-        renderer.destroy();
-        return false;
-      }
-      while (rendererVideo !== this.video && this.isTransitionCurrent(revision)) {
-        const nextVideo = this.video;
-        await renderer.updateVideoSource(nextVideo);
-        rendererVideo = nextVideo;
-        const nextTarget = calculateAutoTargetDimensions(nextVideo);
-        if (nextTarget.width !== rendererTargetDimensions.width
-            || nextTarget.height !== rendererTargetDimensions.height) {
-          await renderer.updateConfiguration({
-            effects,
-            targetDimensions: nextTarget,
-            frameGenerationEnabled: settings.frameGenerationEnabled,
-          });
-          rendererTargetDimensions = nextTarget;
-          this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
-        }
-      }
-      if (!this.isTransitionCurrent(revision)) {
-        renderer.destroy();
+      if (!renderer) return false;
+      if (!await this.awaitRendererVideoSettled(renderer, settings, effects, rendererVideo, rendererTargetDimensions, revision)) {
         return false;
       }
       this.renderer = renderer;
@@ -341,12 +309,87 @@ export class VideoEnhancer {
       if (renderer.hasRenderedCurrentSource()) this.overlay.showCanvas();
       return true;
     } catch (error) {
-      if (createdRenderer && this.renderer !== createdRenderer) createdRenderer.destroy();
+      if (createdRef.renderer && this.renderer !== createdRef.renderer) createdRef.renderer.destroy();
       if (!this.isTransitionCurrent(revision)) return false;
       if (!allowsNativeFallback(settings.backend)) throw error;
       const reason = classifyFallbackReason(error);
       return this.requestNativeFallback(reason, settings, revision);
     }
+  }
+
+  private async createEnhancerRenderer(
+    settings: Anime4KWebExtSettings,
+    revision: number,
+    effects: ReturnType<typeof getEffectsForPreset>,
+    targetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
+    video: HTMLVideoElement,
+    onCreated: (renderer: Renderer) => void,
+  ): Promise<Renderer | null> {
+    const { Renderer: WebGPURenderer } = await import('./renderer');
+    if (!this.isTransitionCurrent(revision)) return null;
+    let created: Renderer | null = null;
+    const ownsRenderer = (source?: HTMLVideoElement) => !this.destroyed && (
+      this.isTransitionCurrent(revision)
+        && (!source || source === this.video)
+        && created !== null
+        && this.renderer === created
+    );
+    const renderer = await WebGPURenderer.create({
+      video,
+      canvas: this.overlay.getCanvas(),
+      effects,
+      targetDimensions,
+      frameGenerationEnabled: settings.frameGenerationEnabled,
+      onFirstFrameRendered: source => {
+        if (ownsRenderer(source)) this.overlay.showCanvas();
+      },
+      onStats: stats => {
+        if (ownsRenderer()) this.handleStats(stats);
+      },
+      onError: error => {
+        if (ownsRenderer()) void this.handleRendererError(error);
+      },
+    });
+    created = renderer;
+    onCreated(renderer);
+    if (!this.isTransitionCurrent(revision)) {
+      renderer.destroy();
+      return null;
+    }
+    return renderer;
+  }
+
+  private async awaitRendererVideoSettled(
+    renderer: Renderer,
+    settings: Anime4KWebExtSettings,
+    effects: ReturnType<typeof getEffectsForPreset>,
+    initialVideo: HTMLVideoElement,
+    initialTargetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
+    revision: number,
+  ): Promise<boolean> {
+    let rendererVideo = initialVideo;
+    let rendererTargetDimensions = initialTargetDimensions;
+    while (rendererVideo !== this.video && this.isTransitionCurrent(revision)) {
+      const nextVideo = this.video;
+      await renderer.updateVideoSource(nextVideo);
+      rendererVideo = nextVideo;
+      const nextTarget = calculateAutoTargetDimensions(nextVideo);
+      if (nextTarget.width !== rendererTargetDimensions.width
+          || nextTarget.height !== rendererTargetDimensions.height) {
+        await renderer.updateConfiguration({
+          effects,
+          targetDimensions: nextTarget,
+          frameGenerationEnabled: settings.frameGenerationEnabled,
+        });
+        rendererTargetDimensions = nextTarget;
+        this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
+      }
+    }
+    if (!this.isTransitionCurrent(revision)) {
+      renderer.destroy();
+      return false;
+    }
+    return true;
   }
 
   private async requestNativeFallback(
@@ -463,20 +506,40 @@ export class VideoEnhancer {
     });
   }
 
+  private statsConsumer(): EnhancerStatsConsumer {
+    this.enhancerStats ??= new EnhancerStatsConsumer({
+      settings: () => this.currentSettings,
+      renderer: () => this.renderer,
+      video: () => this.video,
+      isDestroyed: () => this.destroyed,
+      isWebGPUActive: () => this.transitions.isWebGPUActive,
+      setOverlayStats: stats => this.overlay.setStats(stats),
+      sizeCanvas: (width, height) => this.overlay.sizeCanvas(width, height),
+      enqueue: operation => this.transitions.enqueue(operation),
+      onRendererError: error => this.handleRendererError(error),
+    });
+    return this.enhancerStats;
+  }
+
+  private get lastStats(): RenderStats | null {
+    return this.statsConsumer().lastStats;
+  }
+
+  private set lastStats(value: RenderStats | null) {
+    this.statsConsumer().lastStats = value;
+  }
+
   private handleStats(stats: RenderStats): void {
-    this.lastStats = stats;
-    if (this.currentSettings?.statsEnabled) this.overlay.setStats(stats);
-    else this.overlay.setStats(null);
-    this.feedAutoCap(stats);
+    this.statsConsumer().handleStats(stats);
   }
 
   private get effectiveAutoCap(): RealEsrganCapHeight | null {
-    return this.autoCap?.effectiveCap ?? null;
+    return this.statsConsumer().effectiveAutoCap;
   }
 
   public updateSettings(newSettings: Anime4KWebExtSettings): Promise<void> {
     return this.transitions.enqueue(() => this.applySettings(newSettings)).catch((error: unknown) => {
-      this.lastError = error instanceof Error ? error.message : String(error);
+      this.lastError = errorMessage(error);
       throw error;
     });
   }
@@ -844,7 +907,7 @@ export class VideoEnhancer {
     try {
       settings = this.currentSettings ?? await getSettings();
     } catch (error) {
-      log.info('[Anime4K] Could not load settings for fullscreen reconcile:', error instanceof Error ? error.message : String(error));
+      log.info('[Anime4K] Could not load settings for fullscreen reconcile:', errorMessage(error));
       return;
     }
     if (this.destroyed || !this.transitions.isReconcileCurrent(revision)) return;
@@ -977,87 +1040,21 @@ export class VideoEnhancer {
   }
 
   private applyStatsSettings(settings: Anime4KWebExtSettings, previous: Anime4KWebExtSettings | null = null): void {
-    this.overlay.setStats(settings.statsEnabled ? this.lastStats : null);
-    if (pipelineSettingsChanged(previous, settings)) {
-      if (settings.mode === 'REALESRGAN') this.autoCap?.reset(settings.realesrganCapHeight, performance.now());
-      else this.autoCap = null;
-    }
+    this.statsConsumer().applyStatsSettings(settings, previous);
   }
 
   private scheduleAutoTargetUpdate(): void {
-    if (this.renderer === null || this.destroyed) return;
-    if (this.targetUpdateTimer) window.clearTimeout(this.targetUpdateTimer);
-    this.targetUpdateTimer = window.setTimeout(() => void this.refreshAutoTarget(), AUTO_TARGET_REFRESH_DELAY_MS);
+    this.statsConsumer().scheduleAutoTargetUpdate();
   }
 
   private clearAutoTargetUpdate(): void {
-    if (this.targetUpdateTimer) {
-      window.clearTimeout(this.targetUpdateTimer);
-      this.targetUpdateTimer = undefined;
-    }
-  }
-
-  private feedAutoCap(stats: RenderStats): void {
-    const settings = this.currentSettings;
-    if (settings?.mode !== 'REALESRGAN' || this.renderer === null || !this.transitions.isWebGPUActive) return;
-    this.autoCap ??= new RealEsrganAutoCap(settings.realesrganCapHeight);
-    const step = this.autoCap.onStats({
-      warning: stats.warning,
-      inferMs: stats.realesrgan?.inferMs ?? null,
-      frameBudgetMs: stats.frameBudgetMs ?? null,
-      now: performance.now(),
-    });
-    if (step !== null) void this.transitions.enqueue(() => this.applyAutoCapStep(step));
-  }
-
-  private async applyAutoCapStep(cap: RealEsrganCapHeight): Promise<void> {
-    const renderer = this.renderer;
-    const settings = this.currentSettings;
-    if (this.destroyed || !renderer || !settings || settings.mode !== 'REALESRGAN') return;
-    if (!this.autoCap || this.autoCap.effectiveCap !== cap) return;
-    const targetDimensions = calculateAutoTargetDimensions(this.video);
-    this.overlay.sizeCanvas(targetDimensions.width, targetDimensions.height);
-    try {
-      await renderer.updateConfiguration({
-        effects: getEffectsForPreset(settings.mode, settings.quality, cap),
-        targetDimensions,
-        frameGenerationEnabled: settings.frameGenerationEnabled,
-      });
-    } catch (error) {
-      this.autoCap?.reset(settings.realesrganCapHeight, performance.now());
-      if (!this.destroyed && this.renderer === renderer) {
-        await this.handleRendererError(error as Error);
-      }
-      return;
-    }
-    log.info(formatRealEsrganError(REALESRGAN_ERROR_CODES.AUTO_CAP_STEP,
-      `RealESRGAN auto-cap -> ${cap}p (sustained ${cap < settings.realesrganCapHeight ? 'overload' : 'headroom'})`));
-  }
-
-  private async refreshAutoTarget(): Promise<void> {
-    const renderer = this.renderer;
-    const settings = this.currentSettings;
-    if (!renderer || !settings || this.destroyed) return;
-    const targetDimensions = calculateAutoTargetDimensions(this.video);
-    if (!this.overlay.sizeCanvas(targetDimensions.width, targetDimensions.height)) return;
-    try {
-      await renderer.updateConfiguration({
-        effects: getEffectsForPreset(settings.mode, settings.quality, this.effectiveAutoCap ?? settings.realesrganCapHeight),
-        targetDimensions,
-        frameGenerationEnabled: settings.frameGenerationEnabled,
-      });
-    } catch (error) {
-      if (!this.destroyed && this.renderer === renderer) {
-        await this.handleRendererError(error as Error);
-      }
-    }
+    this.statsConsumer().clearAutoTargetUpdate();
   }
 
   private releaseWebGPUResources(): void {
     const renderer = this.renderer;
     this.renderer = null;
-    this.autoCap = null;
-    this.lastStats = null;
+    this.statsConsumer().release();
     renderer?.destroy();
   }
 

@@ -3,7 +3,7 @@ import {
   matchesExpectedNativeEvent,
   matchesExpectedNativeSession,
   selectRecoveredSessionTab,
-} from '../src/background/session-recovery';
+} from '../src/shared/native-session-recovery';
 
 const nonce = '0123456789abcdef0123456789abcdef';
 

@@ -46,7 +46,7 @@ export class RealEsrganRunnerGuard {
       }
       try {
         await this.events.warmFallback?.();
-      } catch { void 0; }
+      } catch (error) { log.debug('[RealESRGAN] Fallback warmup failed', error); }
       throw error;
     }
   }

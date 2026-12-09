@@ -5,6 +5,7 @@ export interface WorkerInitMessage {
   ortUrl: string;
   wasmDir: string;
   pixelsUrl?: string;
+  verbose?: boolean;
 }
 
 export interface WorkerInferMessage {
@@ -21,14 +22,14 @@ export interface WorkerInferMessage {
   returnTiles?: boolean;
 }
 
-export interface WorkerTileRect {
+interface WorkerTileRect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export interface WorkerInitReply {
+interface WorkerInitReply {
   type: 'init';
   ok: boolean;
   error?: string;
@@ -50,7 +51,7 @@ export interface WorkerInferReply {
   error?: string;
 }
 
-export type WorkerReply = WorkerInitReply | WorkerInferReply;
+type WorkerReply = WorkerInitReply | WorkerInferReply;
 
 export function isWorkerReply(value: unknown): value is WorkerReply {
   return typeof value === 'object' && value !== null
@@ -66,10 +67,12 @@ export function buildWorkerInitMessage(init: {
   ortUrl: string;
   wasmDir: string;
   pixelsUrl?: string;
+  verbose?: boolean;
 }): WorkerInitMessage {
-  const { ortUrl, wasmDir, pixelsUrl } = init;
+  const { ortUrl, wasmDir, pixelsUrl, verbose } = init;
   const message: WorkerInitMessage = { type: 'init', ortUrl, wasmDir };
   if (typeof pixelsUrl === 'string' && pixelsUrl) message.pixelsUrl = pixelsUrl;
+  if (verbose === true) message.verbose = true;
   return message;
 }
 

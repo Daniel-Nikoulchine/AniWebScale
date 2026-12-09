@@ -1,21 +1,26 @@
 
 
-export function rewriteF16Bitcast(code) {
+import type { InferenceSession, Tensor } from 'onnxruntime-web';
+import type { ComposedGeometryTile } from '../shared/realesrgan-compose-kernels';
+import type { GeometryTile } from '../shared/realesrgan-tile-geometry';
+import type { WorkerInferMessage, WorkerInitMessage } from '../shared/realesrgan-worker-protocol';
+
+export function rewriteF16Bitcast(code: string): string {
   if (typeof code !== 'string' || code.indexOf('bitcast<vec2<f16>>') === -1) return code;
   return code.replace(
     /bitcast<vec2<f16>>\(([^)]+)\)\[(\d)\]/g,
-    (match, expr, idx) => `f16(unpack2x16float(${expr})[${idx}])`,
+    (_match, expr, idx) => `f16(unpack2x16float(${expr})[${idx}])`,
   );
 }
 
-function installF16RewriteHook(gpu = (typeof navigator === 'undefined' ? undefined : navigator.gpu)) {
+function installF16RewriteHook(gpu: GPU | undefined = typeof navigator === 'undefined' ? undefined : navigator.gpu) {
   if (!gpu) return;
   const origRequestAdapter = gpu.requestAdapter.bind(gpu);
-  gpu.requestAdapter = async (...args) => {
+  gpu.requestAdapter = async (...args: Parameters<GPU['requestAdapter']>) => {
     const adapter = await origRequestAdapter(...args);
     if (!adapter) return adapter;
     const origRequestDevice = adapter.requestDevice.bind(adapter);
-    adapter.requestDevice = async (...deviceArgs) => {
+    adapter.requestDevice = async (...deviceArgs: Parameters<GPUAdapter['requestDevice']>) => {
       const device = await origRequestDevice(...deviceArgs);
       const origCreateShaderModule = device.createShaderModule.bind(device);
       device.createShaderModule = descriptor => {
@@ -31,10 +36,10 @@ function installF16RewriteHook(gpu = (typeof navigator === 'undefined' ? undefin
 installF16RewriteHook();
 
 export const generatedTileGeometryBegin = 'generated-tile-geometry-begin';
-export function tileAxis(size, maxTile, overlap) {
+export function tileAxis(size: number, maxTile: number, overlap: number): number[] {
   if (size <= maxTile) return [0];
   const stride = maxTile - overlap;
-  const positions = [];
+  const positions: number[] = [];
   let position = 0;
   while (position + maxTile < size) {
     positions.push(position);
@@ -44,26 +49,26 @@ export function tileAxis(size, maxTile, overlap) {
   return positions;
 }
 
-export function defaultSingleTileMaxHeight(width, height, maxTileSize) {
+export function defaultSingleTileMaxHeight(width: number, height: number, maxTileSize: number): number {
   if (maxTileSize >= 512 && width * height <= 1024 * 576) return 576;
   return Math.min(576, maxTileSize);
 }
 
-export function defaultOverlapFor(maxTileSize) {
+export function defaultOverlapFor(maxTileSize: number): number {
   return Math.min(24, Math.floor(maxTileSize / 16));
 }
 
-export function featherWindowForOverlap(overlap) {
+export function featherWindowForOverlap(overlap: number): number {
   return Math.max(1, overlap * 2);
 }
 
 export function planUniformTiles(
-  width,
-  height,
-  maxTileSize,
-  overlap,
-  singleTileMaxHeight,
-) {
+  width: number,
+  height: number,
+  maxTileSize: number,
+  overlap: number,
+  singleTileMaxHeight: number,
+): GeometryTile[] {
   if (!Number.isInteger(width) || width <= 0) {
     throw new Error(`Invalid source width: ${width}`);
   }
@@ -82,8 +87,8 @@ export function planUniformTiles(
   if (height <= singleTileMaxHeight) {
     return [{ x: 0, y: 0, width, height }];
   }
-  const positions = (size) => tileAxis(size, maxTileSize, overlap);
-  const tiles = [];
+  const positions = (size: number): number[] => tileAxis(size, maxTileSize, overlap);
+  const tiles: GeometryTile[] = [];
   for (const y of positions(height)) {
     for (const x of positions(width)) {
       tiles.push({
@@ -97,7 +102,15 @@ export function planUniformTiles(
   return tiles;
 }
 
-export function planWorkerFrame(width, height) {
+interface WorkerFrameGeometry {
+  maxTileSize: number;
+  overlap: number;
+  singleTileMaxHeight: number;
+  tiles: GeometryTile[];
+  featherWindow: number;
+}
+
+export function planWorkerFrame(width: number, height: number): WorkerFrameGeometry {
   const maxTileSize = width * height >= 1920 * 1080 ? 384 : 512;
   const overlap = defaultOverlapFor(maxTileSize);
   const singleTileMaxHeight = defaultSingleTileMaxHeight(width, height, maxTileSize);
@@ -113,7 +126,25 @@ export const generatedTileGeometryEnd = 'generated-tile-geometry-end';
 
 export const generatedOrtShapePinningBegin = 'generated-ort-shape-pinning-begin';
 
-export function buildFreeDimensionOverrides(options) {
+type FreeDimensionOverrides = {
+  batch_size: number;
+  height: number;
+  width: number;
+  out_batch_size: number;
+  out_height: number;
+  out_width: number;
+  readonly [dimensionName: string]: number;
+};
+
+interface OrtShapeSpec {
+  batchSize: number;
+  height: number;
+  width: number;
+  outHeight: number;
+  outWidth: number;
+}
+
+export function buildFreeDimensionOverrides(options: OrtShapeSpec): FreeDimensionOverrides {
   return {
     batch_size: options.batchSize,
     height: options.height,
@@ -126,8 +157,8 @@ export function buildFreeDimensionOverrides(options) {
 export const generatedOrtShapePinningEnd = 'generated-ort-shape-pinning-end';
 
 export const generatedPixelsBegin = 'generated-pixels-begin';
-let byteToF32Table = null;
-export function ensureByteToF32() {
+let byteToF32Table: Float32Array | null = null;
+export function ensureByteToF32(): Float32Array {
   if (!byteToF32Table) {
     const table = new Float32Array(256);
     for (let i = 0; i < 256; i += 1) table[i] = i / 255;
@@ -136,7 +167,7 @@ export function ensureByteToF32() {
   return byteToF32Table;
 }
 
-export const isLittleEndian = (() => {
+export const isLittleEndian = ((): boolean => {
   try {
     const probe = new ArrayBuffer(2);
     new DataView(probe).setUint16(0, 1, true);
@@ -146,7 +177,7 @@ export const isLittleEndian = (() => {
   }
 })();
 
-export function packedRgbaView(bytes, length) {
+export function packedRgbaView(bytes: Uint8Array, length?: number): Uint32Array | null {
   try {
     if (!isLittleEndian || bytes.byteOffset % 4 !== 0) return null;
     if (length === undefined) {
@@ -159,22 +190,22 @@ export function packedRgbaView(bytes, length) {
   }
 }
 
-export function packRgbaWord(r, g, b) {
+export function packRgbaWord(r: number, g: number, b: number): number {
   return (r | (g << 8) | (b << 16) | 0xff000000) >>> 0;
 }
 export const generatedPixelsEnd = 'generated-pixels-end';
 
 export const generatedComposeKernelsBegin = 'generated-compose-kernels-begin';
 export function extractTilePlanar(
-  inputRgb,
-  sourceWidth,
-  sourceHeight,
-  x,
-  y,
-  tileWidth,
-  tileHeight,
-  outBuffer,
-) {
+  inputRgb: Float32Array,
+  sourceWidth: number,
+  sourceHeight: number,
+  x: number,
+  y: number,
+  tileWidth: number,
+  tileHeight: number,
+  outBuffer?: Float32Array,
+): Float32Array {
   const sourcePixels = sourceWidth * sourceHeight;
   const tilePixels = tileWidth * tileHeight;
   const out = outBuffer ?? new Float32Array(3 * tilePixels);
@@ -193,17 +224,17 @@ export function extractTilePlanar(
 }
 
 export function stackTilesToBatch(
-  inputRgb,
-  sourceWidth,
-  sourceHeight,
-  tiles,
-  outBuffer,
-) {
+  inputRgb: Float32Array,
+  sourceWidth: number,
+  sourceHeight: number,
+  tiles: ReadonlyArray<GeometryTile>,
+  outBuffer?: Float32Array,
+): Float32Array {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(inputRgb instanceof Float32Array) || inputRgb.length !== 3 * sourceWidth * sourceHeight) {
     throw new Error('Invalid planar input for tile batching.');
   }
-  const tile = tiles[0];
+  const tile = tiles[0]!;
   const tilePixels = tile.width * tile.height;
   const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
   if (batch.length !== tiles.length * 3 * tilePixels) {
@@ -211,7 +242,7 @@ export function stackTilesToBatch(
   }
   const sourcePixels = sourceWidth * sourceHeight;
   for (let b = 0; b < tiles.length; b += 1) {
-    const t = tiles[b];
+    const t = tiles[b]!;
     const base = b * 3 * tilePixels;
     for (let c = 0; c < 3; c += 1) {
       const srcPlaneOffset = c * sourcePixels;
@@ -226,17 +257,17 @@ export function stackTilesToBatch(
 }
 
 export function unpackRgbaToTileBatch(
-  rgba,
-  sourceWidth,
-  sourceHeight,
-  tiles,
-  outBuffer,
-) {
+  rgba: Uint8Array,
+  sourceWidth: number,
+  sourceHeight: number,
+  tiles: ReadonlyArray<GeometryTile>,
+  outBuffer?: Float32Array,
+): Float32Array {
   if (!tiles.length) throw new Error('Cannot batch an empty tile list.');
   if (!(rgba instanceof Uint8Array) || rgba.length !== 4 * sourceWidth * sourceHeight) {
     throw new Error('Invalid RGBA input for tile batching.');
   }
-  const tile = tiles[0];
+  const tile = tiles[0]!;
   const tilePixels = tile.width * tile.height;
   const batch = outBuffer ?? new Float32Array(tiles.length * 3 * tilePixels);
   if (batch.length !== tiles.length * 3 * tilePixels) {
@@ -244,7 +275,7 @@ export function unpackRgbaToTileBatch(
   }
   const lut = ensureByteToF32();
   for (let b = 0; b < tiles.length; b += 1) {
-    const t = tiles[b];
+    const t = tiles[b]!;
     const base = b * 3 * tilePixels;
     for (let row = 0; row < tile.height; row += 1) {
       const srcRow = ((t.y + row) * sourceWidth + t.x) * 4;
@@ -252,9 +283,9 @@ export function unpackRgbaToTileBatch(
       for (let col = 0; col < tile.width; col += 1) {
         const src = srcRow + col * 4;
         const dst = dstRow + col;
-        batch[base + dst] = lut[rgba[src]];
-        batch[base + tilePixels + dst] = lut[rgba[src + 1]];
-        batch[base + 2 * tilePixels + dst] = lut[rgba[src + 2]];
+        batch[base + dst] = lut[rgba[src]!]!;
+        batch[base + tilePixels + dst] = lut[rgba[src + 1]!]!;
+        batch[base + 2 * tilePixels + dst] = lut[rgba[src + 2]!]!;
       }
     }
   }
@@ -262,14 +293,14 @@ export function unpackRgbaToTileBatch(
 }
 
 export function extractTileRgba(
-  rgba,
-  sourceWidth,
-  x,
-  y,
-  tileWidth,
-  tileHeight,
-  outBuffer,
-) {
+  rgba: Uint8Array,
+  sourceWidth: number,
+  x: number,
+  y: number,
+  tileWidth: number,
+  tileHeight: number,
+  outBuffer?: Float32Array,
+): Float32Array {
   const tilePixels = tileWidth * tileHeight;
   const out = outBuffer ?? new Float32Array(3 * tilePixels);
   if (out.length !== 3 * tilePixels) {
@@ -282,25 +313,25 @@ export function extractTileRgba(
     for (let col = 0; col < tileWidth; col += 1) {
       const src = srcRow + col * 4;
       const dst = dstRow + col;
-      out[dst] = lut[rgba[src]];
-      out[tilePixels + dst] = lut[rgba[src + 1]];
-      out[2 * tilePixels + dst] = lut[rgba[src + 2]];
+      out[dst] = lut[rgba[src]!]!;
+      out[tilePixels + dst] = lut[rgba[src + 1]!]!;
+      out[2 * tilePixels + dst] = lut[rgba[src + 2]!]!;
     }
   }
   return out;
 }
 
 export function composeTilesToRgba8(
-  tiles,
-  outWidth,
-  outHeight,
-  featherWindow,
-) {
+  tiles: ReadonlyArray<ComposedGeometryTile>,
+  outWidth: number,
+  outHeight: number,
+  featherWindow: number,
+): Uint8Array {
   const outPixels = outWidth * outHeight;
   const acc = new Float32Array(3 * outPixels);
   const weights = new Float32Array(outPixels);
   const rgba = new Uint8Array(4 * outPixels);
-  const ramp = (length) => cachedFeatherRamp(length, featherWindow);
+  const ramp = (length: number): Float32Array => cachedFeatherRamp(length, featherWindow);
   for (const tile of tiles) {
     const upW = tile.width * 4;
     const upH = tile.height * 4;
@@ -311,17 +342,17 @@ export function composeTilesToRgba8(
     const tilePixels = upW * upH;
     const rgb = tile.rgb;
     for (let row = 0; row < upH; row += 1) {
-      const wy = fy[row];
+      const wy = fy[row]!;
       const srcRow = row * upW;
       const outRowBase = (baseY + row) * outWidth + baseX;
       for (let col = 0; col < upW; col += 1) {
-        const weight = Math.min(fx[col], wy);
+        const weight = Math.min(fx[col]!, wy);
         const srcIndex = srcRow + col;
         const outIndex = outRowBase + col;
-        acc[outIndex] = acc[outIndex] + rgb[srcIndex] * weight;
-        acc[outPixels + outIndex] = acc[outPixels + outIndex] + rgb[tilePixels + srcIndex] * weight;
-        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex] + rgb[2 * tilePixels + srcIndex] * weight;
-        weights[outIndex] = weights[outIndex] + weight;
+        acc[outIndex] = acc[outIndex]! + rgb[srcIndex]! * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + rgb[tilePixels + srcIndex]! * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + rgb[2 * tilePixels + srcIndex]! * weight;
+        weights[outIndex] = weights[outIndex]! + weight;
       }
     }
   }
@@ -329,9 +360,9 @@ export function composeTilesToRgba8(
   if (words) {
     for (let i = 0; i < outPixels; i += 1) {
       const w = weights[i] || 1;
-      const vr = acc[i] / w;
-      const vg = acc[outPixels + i] / w;
-      const vb = acc[2 * outPixels + i] / w;
+      const vr = acc[i]! / w;
+      const vg = acc[outPixels + i]! / w;
+      const vb = acc[2 * outPixels + i]! / w;
       words[i] = packRgbaWord(
         ((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0,
         ((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0,
@@ -342,9 +373,9 @@ export function composeTilesToRgba8(
   }
   for (let i = 0; i < outPixels; i += 1) {
     const w = weights[i] || 1;
-    const vr = acc[i] / w;
-    const vg = acc[outPixels + i] / w;
-    const vb = acc[2 * outPixels + i] / w;
+    const vr = acc[i]! / w;
+    const vg = acc[outPixels + i]! / w;
+    const vb = acc[2 * outPixels + i]! / w;
     rgba[i * 4] = ((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0;
     rgba[i * 4 + 1] = ((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0;
     rgba[i * 4 + 2] = ((vb <= 0 ? 0 : vb >= 1 ? 1 : vb) * 255 + 0.5) | 0;
@@ -353,8 +384,8 @@ export function composeTilesToRgba8(
   return rgba;
 }
 
-const featherRampCache = new Map();
-export function cachedFeatherRamp(length, featherWindow) {
+const featherRampCache = new Map<number, Float32Array>();
+export function cachedFeatherRamp(length: number, featherWindow: number): Float32Array {
   const key = length * 4096 + featherWindow;
   const hit = featherRampCache.get(key);
   if (hit) return hit;
@@ -368,17 +399,17 @@ export function cachedFeatherRamp(length, featherWindow) {
 }
 
 export function splitBatchedOutput(
-  batched,
-  tiles,
-) {
-  const upPixels = (tiles[0].width * 4) * (tiles[0].height * 4);
+  batched: Float32Array,
+  tiles: ReadonlyArray<GeometryTile>,
+): ComposedGeometryTile[] {
+  const upPixels = (tiles[0]!.width * 4) * (tiles[0]!.height * 4);
   return tiles.map((tile, b) => ({
     ...tile,
     rgb: batched.subarray(b * 3 * upPixels, (b + 1) * 3 * upPixels),
   }));
 }
 
-export function composeSingleTileToRgba8(rgb, width, height) {
+export function composeSingleTileToRgba8(rgb: Float32Array, width: number, height: number): Uint8Array {
   const pixels = width * height;
   if (!(rgb instanceof Float32Array) || rgb.length !== 3 * pixels) {
     throw new Error(`Invalid single-tile planar input: expected ${3 * pixels} floats.`);
@@ -387,9 +418,9 @@ export function composeSingleTileToRgba8(rgb, width, height) {
   const words = packedRgbaView(rgba, pixels);
   if (words) {
     for (let i = 0; i < pixels; i += 1) {
-      const vr = rgb[i];
-      const vg = rgb[i + pixels];
-      const vb = rgb[i + 2 * pixels];
+      const vr = rgb[i]!;
+      const vg = rgb[i + pixels]!;
+      const vb = rgb[i + 2 * pixels]!;
       words[i] = packRgbaWord(
         ((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0,
         ((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0,
@@ -399,9 +430,9 @@ export function composeSingleTileToRgba8(rgb, width, height) {
     return rgba;
   }
   for (let i = 0; i < pixels; i += 1) {
-    const vr = rgb[i];
-    const vg = rgb[i + pixels];
-    const vb = rgb[i + 2 * pixels];
+    const vr = rgb[i]!;
+    const vg = rgb[i + pixels]!;
+    const vb = rgb[i + 2 * pixels]!;
     rgba[i * 4] = ((vr <= 0 ? 0 : vr >= 1 ? 1 : vr) * 255 + 0.5) | 0;
     rgba[i * 4 + 1] = ((vg <= 0 ? 0 : vg >= 1 ? 1 : vg) * 255 + 0.5) | 0;
     rgba[i * 4 + 2] = ((vb <= 0 ? 0 : vb >= 1 ? 1 : vb) * 255 + 0.5) | 0;
@@ -411,14 +442,14 @@ export function composeSingleTileToRgba8(rgb, width, height) {
 }
 
 export function downscaleRgba8Box(
-  rgba,
-  srcWidth,
-  srcHeight,
-  dstWidth,
-  dstHeight,
-) {
+  rgba: Uint8Array,
+  srcWidth: number,
+  srcHeight: number,
+  dstWidth: number,
+  dstHeight: number,
+): Uint8Array {
   const out = new Uint8Array(dstWidth * dstHeight * 4);
-  const isPow2 = (v) => v > 0 && (v & (v - 1)) === 0;
+  const isPow2 = (v: number): boolean => v > 0 && (v & (v - 1)) === 0;
   if (srcWidth % dstWidth === 0 && srcHeight % dstHeight === 0
       && isPow2(srcWidth / dstWidth) && isPow2(srcHeight / dstHeight)) {
     const fx = srcWidth / dstWidth;
@@ -435,9 +466,9 @@ export function downscaleRgba8Box(
         for (let sy = 0; sy < fy; sy += 1, srcOffset += srcWidth * 4) {
           let o = srcOffset;
           for (let sx = 0; sx < fx; sx += 1, o += 4) {
-            r += rgba[o];
-            g += rgba[o + 1];
-            b += rgba[o + 2];
+            r += rgba[o]!;
+            g += rgba[o + 1]!;
+            b += rgba[o + 2]!;
           }
         }
         const dstOffset = (dy * dstWidth + dx) * 4;
@@ -462,8 +493,8 @@ export function downscaleRgba8Box(
     const yStart = (dy * srcHeight) / dstHeight;
     const yEnd = ((dy + 1) * srcHeight) / dstHeight;
     for (let dx = 0; dx < dstWidth; dx += 1) {
-      const xStart = colStarts[dx];
-      const xEnd = colEnds[dx];
+      const xStart = colStarts[dx]!;
+      const xEnd = colEnds[dx]!;
       let r = 0;
       let g = 0;
       let b = 0;
@@ -471,13 +502,13 @@ export function downscaleRgba8Box(
       for (let sy = Math.floor(yStart); sy < yEnd && sy < srcHeight; sy += 1) {
         const yOverlap = Math.min(sy + 1, yEnd) - Math.max(sy, yStart);
         const rowOffset = sy * srcWidth;
-        for (let sx = colFirst[dx]; sx < xEnd && sx < srcWidth; sx += 1) {
+        for (let sx = colFirst[dx]!; sx < xEnd && sx < srcWidth; sx += 1) {
           const xOverlap = Math.min(sx + 1, xEnd) - Math.max(sx, xStart);
           const weight = xOverlap * yOverlap;
           const srcOffset = (rowOffset + sx) * 4;
-          r += rgba[srcOffset] * weight;
-          g += rgba[srcOffset + 1] * weight;
-          b += rgba[srcOffset + 2] * weight;
+          r += rgba[srcOffset]! * weight;
+          g += rgba[srcOffset + 1]! * weight;
+          b += rgba[srcOffset + 2]! * weight;
           area += weight;
         }
       }
@@ -492,19 +523,53 @@ export function downscaleRgba8Box(
 }
 export const generatedComposeKernelsEnd = 'generated-compose-kernels-end';
 
-async function tensorFloats(tensor) {
-  if (typeof tensor.download === 'function') {
-    return await tensor.download();
+type OrtModule = typeof import('onnxruntime-web');
+
+interface SessionCacheEntry {
+  session: InferenceSession;
+  ep: string;
+  preferGpuOutputs: boolean;
+  url: string;
+  lastUsed?: number;
+}
+
+interface WorkerPixelsModule {
+  memory: WebAssembly.Memory;
+  stage_ptr: (kind: number, lenBytes: number) => number;
+  compose_exec: (
+    outW: number, outH: number, feather: number, ntiles: number, tileOutW: number, tileOutH: number,
+  ) => void;
+  compose_single_exec: (pixels: number) => void;
+  compose_output_ptr: () => number;
+  compose_output_len: () => number;
+  downscale_exec?: (srcW: number, srcH: number, dstW: number, dstH: number) => void;
+  downscale_output_ptr?: () => number;
+  downscale_output_len?: () => number;
+}
+
+type WorkerError = Error & { replyCode: string };
+
+interface WorkerScope {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+}
+
+const workerScope = self as unknown as WorkerScope;
+
+async function tensorFloats(tensor: Tensor): Promise<Float32Array> {
+  const download = (tensor as Tensor & { download?: unknown }).download;
+  if (typeof download === 'function') {
+    return await (download as (this: Tensor) => Promise<Float32Array>).call(tensor);
   }
-  return tensor.data;
+  return tensor.data as Float32Array;
 }
 
 
-let ort = null;
-const sessions = new Map();
+let ort: OrtModule | null = null;
+const sessions = new Map<string, SessionCacheEntry>();
 const MAX_CACHED_SESSIONS = 16;
 const SESSION_IDLE_TTL_MS = 5 * 60 * 1000;
-function cacheSession(cacheKey, entry) {
+function cacheSession(cacheKey: string, entry: SessionCacheEntry): void {
   entry.lastUsed = Date.now();
   if (sessions.has(cacheKey)) sessions.delete(cacheKey);
   sessions.set(cacheKey, entry);
@@ -515,14 +580,14 @@ function cacheSession(cacheKey, entry) {
   }
 }
 
-export function purgeModelSessions(modelUrl) {
+export function purgeModelSessions(modelUrl: string): void {
   const prefix = `${modelUrl}|`;
   for (const key of [...sessions.keys()]) {
     if (key === modelUrl || key.startsWith(prefix)) sessions.delete(key);
   }
 }
 
-function purgeSessionsResolvedTo(url) {
+function purgeSessionsResolvedTo(url: string): void {
   for (const [key, entry] of sessions) {
     if (entry.url === url) sessions.delete(key);
   }
@@ -534,27 +599,36 @@ let sessionCreateTimeoutMs = 30000;
 const WORKER_REPLY_TIMEOUT = 'worker-timeout';
 const WORKER_REPLY_FAILED = 'worker-failed';
 
-function workerError(code, message) {
-  const error = new Error(message);
+function workerError(code: string, message: string): WorkerError {
+  const error = new Error(message) as WorkerError;
   error.replyCode = code;
   return error;
 }
 
-export function __setSessionCreateTimeoutForTests(ms) {
+export function __setSessionCreateTimeoutForTests(ms: number): void {
   sessionCreateTimeoutMs = ms;
 }
 
-let ortLoader = null;
-export function __setOrtLoaderForTests(loader) {
+let ortLoader: ((url: string) => Promise<unknown>) | null = null;
+export function __setOrtLoaderForTests(loader: ((url: string) => Promise<unknown>) | null): void {
   ortLoader = loader;
 }
 
-function importOrt(url) {
-  if (ortLoader) return ortLoader(url);
-  return import( url);
+function importOrt(url: string): Promise<OrtModule> {
+  if (ortLoader) return ortLoader(url) as Promise<OrtModule>;
+  return import(/* webpackIgnore: true */ url) as Promise<OrtModule>;
 }
 
-export async function getSession(modelUrl, modelUrlFp16, inputBatch, inputHeight, inputWidth, outputHeight, outputWidth, wantGpuBuffer = true) {
+export async function getSession(
+  modelUrl: string,
+  modelUrlFp16: string | null,
+  inputBatch: number,
+  inputHeight: number,
+  inputWidth: number,
+  outputHeight: number,
+  outputWidth: number,
+  wantGpuBuffer = true,
+): Promise<SessionCacheEntry> {
   const cacheKey = [
     modelUrl,
     modelUrlFp16 ?? '',
@@ -575,7 +649,7 @@ export async function getSession(modelUrl, modelUrlFp16, inputBatch, inputHeight
   }
   if (!ort) throw new Error('worker not initialised');
 
-  const attempts = [];
+  const attempts: Array<{ url: string; useGpuBuffer: boolean }> = [];
   if (wantGpuBuffer) {
     if (!fp16Disabled && modelUrlFp16 && modelUrlFp16 !== modelUrl) {
       attempts.push({ url: modelUrlFp16, useGpuBuffer: true });
@@ -590,7 +664,7 @@ export async function getSession(modelUrl, modelUrlFp16, inputBatch, inputHeight
     attempts.push({ url: modelUrl, useGpuBuffer: false });
   }
 
-  let lastError = null;
+  let lastError: unknown = null;
   for (const attempt of attempts) {
     if (fp16Disabled && modelUrlFp16 && attempt.url === modelUrlFp16) continue;
     try {
@@ -619,10 +693,10 @@ export async function getSession(modelUrl, modelUrlFp16, inputBatch, inputHeight
         },
         () => {},
       );
-      let timer;
-      let session;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let session: InferenceSession;
       try {
-        session = await Promise.race([
+        session = await Promise.race<InferenceSession>([
           pendingCreate,
           new Promise((_, reject) => {
             timer = setTimeout(() => {
@@ -651,10 +725,13 @@ export async function getSession(modelUrl, modelUrlFp16, inputBatch, inputHeight
       lastError = error;
     }
   }
-  throw lastError ?? new Error('RealESRGAN session creation failed.');
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(typeof lastError === 'string' && lastError ? lastError : 'RealESRGAN session creation failed.');
 }
 
-export async function handleInit(message) {
+export async function handleInit(message: WorkerInitMessage): Promise<void> {
+  workerVerbose = message.verbose === true;
   try {
     ort = await importOrt(message.ortUrl);
     ort.env.wasm.wasmPaths = message.wasmDir;
@@ -663,24 +740,30 @@ export async function handleInit(message) {
     if (typeof message.pixelsUrl === 'string' && message.pixelsUrl) {
       pixelsWasmUrl = message.pixelsUrl;
     }
-    self.postMessage({ type: 'init', ok: true });
+    workerScope.postMessage({ type: 'init', ok: true });
   } catch (error) {
-    self.postMessage({ type: 'init', ok: false, error: String(error) });
+    workerScope.postMessage({ type: 'init', ok: false, error: String(error) });
   }
 }
 
 const RUN_TIMEOUT_MS = 8000;
 
-function isShapePinnedBufferError(error) {
+function isShapePinnedBufferError(error: unknown): boolean {
   if (/Shape mismatch attempting to re-use buffer/i.test(String(error))) return true;
-  const message = error && typeof error.message === 'string' ? error.message : '';
-  return message.includes(`timed out after ${RUN_TIMEOUT_MS}ms`);
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && message.includes(`timed out after ${RUN_TIMEOUT_MS}ms`);
 }
 
-async function runShapePinned(session, inputName, tensor, outputName, rebuildSession) {
-  const runWithTimeout = (sess) => {
-    let timer;
-    const result = Promise.race([
+async function runShapePinned(
+  session: InferenceSession,
+  inputName: string,
+  tensor: Tensor,
+  _outputName: string,
+  rebuildSession: () => Promise<SessionCacheEntry>,
+): Promise<Record<string, Tensor>> {
+  const runWithTimeout = (sess: InferenceSession): Promise<Record<string, Tensor>> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = Promise.race<Record<string, Tensor>>([
       sess.run({ [inputName]: tensor }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(workerError(WORKER_REPLY_TIMEOUT, `RealESRGAN session.run timed out after ${RUN_TIMEOUT_MS}ms`)), RUN_TIMEOUT_MS);
@@ -698,7 +781,7 @@ async function runShapePinned(session, inputName, tensor, outputName, rebuildSes
   }
 }
 
-function isShaderCompileError(error) {
+function isShaderCompileError(error: unknown): boolean {
   return /Invalid ShaderModule|failed to create.*compute pipeline/i.test(String(error));
 }
 
@@ -707,38 +790,39 @@ let batchedDowngradeLogged = false;
 let batchedTimeoutStreak = 0;
 const BATCHED_TIMEOUT_STRIKES = 3;
 
-function isBatchTimeout(error) {
-  return !!error && error.replyCode === WORKER_REPLY_TIMEOUT;
+function isBatchTimeout(error: unknown): boolean {
+  return !!error && (error as { replyCode?: unknown }).replyCode === WORKER_REPLY_TIMEOUT;
 }
 
 
-let pixelsWasmUrl = null;
-let pixelsModule = null;
+let pixelsWasmUrl: string | null = null;
+let workerVerbose = false;
+let pixelsModule: WorkerPixelsModule | null = null;
 let pixelsDowngradeLogged = false;
-let pixelsLoader = null;
-let pixelsLoadPromise = null;
+let pixelsLoader: ((url: string) => Promise<unknown>) | null = null;
+let pixelsLoadPromise: Promise<WorkerPixelsModule | null> | null = null;
 let pixelsNextRetryAt = 0;
 const PIXELS_LOAD_RETRY_COOLDOWN_MS = 60_000;
 
-export function __setPixelsLoaderForTests(loader) {
+export function __setPixelsLoaderForTests(loader: ((url: string) => Promise<unknown>) | null): void {
   pixelsLoader = loader;
 }
 
-export function __setPixelsModuleForTests(mod) {
+export function __setPixelsModuleForTests(mod: WorkerPixelsModule | null): void {
   pixelsModule = mod;
 }
 
 const PIXELS_EXPORTS = ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len'];
 
-async function defaultPixelsLoader(url) {
+async function defaultPixelsLoader(url: string): Promise<WorkerPixelsModule> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`pixels.wasm fetch failed: ${response.status}`);
   const bytes = await response.arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
-  return instance.exports;
+  return instance.exports as unknown as WorkerPixelsModule;
 }
 
-async function ensurePixelsModule() {
+async function ensurePixelsModule(): Promise<WorkerPixelsModule | null> {
   if (pixelsModule) return pixelsModule;
   if (pixelsLoadPromise) return pixelsLoadPromise;
   if (Date.now() < pixelsNextRetryAt) return null;
@@ -748,34 +832,36 @@ async function ensurePixelsModule() {
   return pixelsLoadPromise;
 }
 
-async function loadPixelsModule() {
+async function loadPixelsModule(): Promise<WorkerPixelsModule | null> {
   try {
     if (!pixelsWasmUrl) return null;
     const load = pixelsLoader ?? defaultPixelsLoader;
-    const mod = await load(pixelsWasmUrl);
+    const loaded: unknown = await load(pixelsWasmUrl);
     for (const name of PIXELS_EXPORTS) {
-      if (!mod || typeof mod[name] === 'undefined') throw new Error(`pixels.wasm missing export ${name}`);
+      if (!loaded || typeof (loaded as Record<string, unknown>)[name] === 'undefined') {
+        throw new Error(`pixels.wasm missing export ${name}`);
+      }
     }
-    pixelsModule = mod;
+    pixelsModule = loaded as WorkerPixelsModule;
   } catch (error) {
-    console.warn('[RealESRGAN worker] pixels.wasm unavailable; JS compose fallback', error);
+    if (workerVerbose) console.warn('[RealESRGAN worker] pixels.wasm unavailable; JS compose fallback', error);
     pixelsModule = null;
     pixelsNextRetryAt = Date.now() + PIXELS_LOAD_RETRY_COOLDOWN_MS;
   }
   return pixelsModule;
 }
 
-function disablePixelsModule(error) {
+function disablePixelsModule(error: unknown): void {
   if (pixelsModule !== null) {
     if (!pixelsDowngradeLogged) {
       pixelsDowngradeLogged = true;
-      console.warn('[RealESRGAN worker] pixels.wasm failed; JS compose fallback for this worker life', error);
+      if (workerVerbose) console.warn('[RealESRGAN worker] pixels.wasm failed; JS compose fallback for this worker life', error);
     }
     pixelsModule = null;
   }
 }
 
-function pixelsViews(mod) {
+function pixelsViews(mod: WorkerPixelsModule) {
   return {
     u8: () => new Uint8Array(mod.memory.buffer),
     f32: () => new Float32Array(mod.memory.buffer),
@@ -783,22 +869,33 @@ function pixelsViews(mod) {
   };
 }
 
-function takeDownscaled(mod, srcWidth, srcHeight, target) {
+function takeDownscaled(
+  mod: WorkerPixelsModule,
+  srcWidth: number,
+  srcHeight: number,
+  target: { width: number; height: number } | null,
+): Uint8Array | null {
 
 
   if (!target || typeof mod.downscale_exec !== 'function') return null;
   mod.downscale_exec(srcWidth, srcHeight, target.width, target.height);
-  const ptr = mod.downscale_output_ptr();
-  const len = mod.downscale_output_len();
+  const ptr = mod.downscale_output_ptr!();
+  const len = mod.downscale_output_len!();
   const expected = target.width * target.height * 4;
   if (len !== expected) throw new Error(`pixels.wasm downscale output ${len}, expected ${expected}.`);
   return pixelsViews(mod).u8().slice(ptr, ptr + len);
 }
 
-function composeSingleWasm(mod, rgb, width, height, downscaleTarget) {
+function composeSingleWasm(
+  mod: WorkerPixelsModule,
+  rgb: Float32Array,
+  width: number,
+  height: number,
+  downscaleTarget: { width: number; height: number } | null,
+): { rgba: Uint8Array; downscaled: boolean } {
   const views = pixelsViews(mod);
   const staged = mod.stage_ptr(0, rgb.byteLength);
-  views.u8().set(new Uint8Array(rgb.buffer, rgb.byteOffset, rgb.byteLength), staged);
+  views.u8().set(new Uint8Array(rgb.buffer as ArrayBuffer, rgb.byteOffset, rgb.byteLength), staged);
   mod.compose_single_exec(width * height);
   const downscaled = takeDownscaled(mod, width, height, downscaleTarget);
   if (downscaled) return { rgba: downscaled, downscaled: true };
@@ -808,7 +905,17 @@ function composeSingleWasm(mod, rgb, width, height, downscaleTarget) {
   return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
 }
 
-function composeMultiWasm(mod, batched, planTiles, tileOutW, tileOutH, outWidth, outHeight, featherWindow, downscaleTarget) {
+function composeMultiWasm(
+  mod: WorkerPixelsModule,
+  batched: Float32Array,
+  planTiles: ReadonlyArray<GeometryTile>,
+  tileOutW: number,
+  tileOutH: number,
+  outWidth: number,
+  outHeight: number,
+  featherWindow: number,
+  downscaleTarget: { width: number; height: number } | null,
+): { rgba: Uint8Array; downscaled: boolean } {
   const views = pixelsViews(mod);
   const batchOff = mod.stage_ptr(0, batched.byteLength);
   views.u8().set(new Uint8Array(batched.buffer, batched.byteOffset, batched.byteLength), batchOff);
@@ -830,10 +937,19 @@ function composeMultiWasm(mod, batched, planTiles, tileOutW, tileOutH, outWidth,
   return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
 }
 
-async function composeFrameOutput(inferred, planTiles, tileW, tileH, outWidth, outHeight, featherWindow, downscaleTarget) {
+async function composeFrameOutput(
+  inferred: { tiles: ComposedGeometryTile[]; batched: Float32Array | null },
+  planTiles: ReadonlyArray<GeometryTile>,
+  tileW: number,
+  tileH: number,
+  outWidth: number,
+  outHeight: number,
+  featherWindow: number,
+  downscaleTarget: { width: number; height: number } | null,
+): Promise<{ rgba: Uint8Array; path: string; downscaled: boolean }> {
   const mod = await ensurePixelsModule();
   if (planTiles.length === 1 && inferred.tiles.length === 1) {
-    const rgb = inferred.tiles[0].rgb;
+    const rgb = inferred.tiles[0]!.rgb;
     if (mod !== null) {
       try {
         const composed = composeSingleWasm(mod, rgb, outWidth, outHeight, downscaleTarget);
@@ -868,24 +984,31 @@ async function composeFrameOutput(inferred, planTiles, tileW, tileH, outWidth, o
 
 
 
-const floatBatchPool = [];
-function acquireFloatBatch(floats) {
+const floatBatchPool: Float32Array[] = [];
+function acquireFloatBatch(floats: number): Float32Array {
   for (let i = floatBatchPool.length - 1; i >= 0; i -= 1) {
-    if (floatBatchPool[i].length === floats) return floatBatchPool.splice(i, 1)[0];
+    if (floatBatchPool[i]!.length === floats) return floatBatchPool.splice(i, 1)[0]!;
   }
   return new Float32Array(floats);
 }
-function releaseFloatBatch(buffer) {
+function releaseFloatBatch(buffer: Float32Array): void {
   if (floatBatchPool.length < 4) floatBatchPool.push(buffer);
 }
 
-function isFullFrameTile(tiles, width, height) {
-  return tiles.length === 1
-    && tiles[0].x === 0 && tiles[0].y === 0
-    && tiles[0].width === width && tiles[0].height === height;
+function isFullFrameTile(tiles: ReadonlyArray<GeometryTile>, width: number, height: number): boolean {
+  const tile = tiles[0];
+  return tiles.length === 1 && tile !== undefined
+    && tile.x === 0 && tile.y === 0
+    && tile.width === width && tile.height === height;
 }
 
-async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
+async function runBatchedTiles(
+  message: WorkerInferMessage,
+  tiles: ReadonlyArray<GeometryTile>,
+  tileW: number,
+  tileH: number,
+  probe: { url: string | null },
+): Promise<{ tiles: ComposedGeometryTile[]; batched: Float32Array }> {
   const batchCount = tiles.length;
   const sessInfo = await getSession(
     message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, false,
@@ -897,14 +1020,14 @@ async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
   const pooled = message.rgbaInput === true || !isFullFrameTile(tiles, message.width, message.height);
   const batch = pooled
     ? acquireFloatBatch(tiles.length * 3 * tileW * tileH)
-    : message.data;
+    : message.data as Float32Array;
   try {
     if (message.rgbaInput === true) {
-      unpackRgbaToTileBatch(message.data, message.width, message.height, tiles, batch);
+      unpackRgbaToTileBatch(message.data as Uint8Array, message.width, message.height, tiles, batch);
     } else if (pooled) {
-      stackTilesToBatch(message.data, message.width, message.height, tiles, batch);
+      stackTilesToBatch(message.data as Float32Array, message.width, message.height, tiles, batch);
     }
-    const tensor = new ort.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
+    const tensor = new ort!.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
     const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
       purgeModelSessions(message.modelUrl);
       const fresh = await getSession(
@@ -922,7 +1045,13 @@ async function runBatchedTiles(message, tiles, tileW, tileH, probe) {
   }
 }
 
-async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
+async function runSequentialTiles(
+  message: WorkerInferMessage,
+  tiles: ReadonlyArray<GeometryTile>,
+  tileW: number,
+  tileH: number,
+  probe: { url: string | null },
+): Promise<ComposedGeometryTile[]> {
   const sessInfo = await getSession(
     message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, false,
   );
@@ -935,14 +1064,14 @@ async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
     const pooled = message.rgbaInput === true || !isFullFrameTile(tiles, message.width, message.height);
     const tileRgb = pooled
       ? acquireFloatBatch(3 * tile.width * tile.height)
-      : message.data;
+      : message.data as Float32Array;
     try {
       if (message.rgbaInput === true) {
-        extractTileRgba(message.data, message.width, tile.x, tile.y, tile.width, tile.height, tileRgb);
+        extractTileRgba(message.data as Uint8Array, message.width, tile.x, tile.y, tile.width, tile.height, tileRgb);
       } else if (pooled) {
-        extractTilePlanar(message.data, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
+        extractTilePlanar(message.data as Float32Array, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
       }
-      const tensor = new ort.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
+      const tensor = new ort!.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
       const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
         purgeModelSessions(message.modelUrl);
         const fresh = await getSession(
@@ -961,7 +1090,7 @@ async function runSequentialTiles(message, tiles, tileW, tileH, probe) {
   return composed;
 }
 
-export async function handleInfer(message) {
+export async function handleInfer(message: WorkerInferMessage): Promise<void> {
   try {
   if (!ort) throw new Error('worker not initialised');
   const width = message.width;
@@ -983,10 +1112,11 @@ export async function handleInfer(message) {
   }
   const outWidth = width * 4;
   const outHeight = height * 4;
-    const downscaleTarget = (() => {
+    const downscaleTarget: { width: number; height: number } | null = (() => {
       const targetWidth = message.targetWidth;
       const targetHeight = message.targetHeight;
-      if (Number.isInteger(targetWidth) && Number.isInteger(targetHeight)
+      if (targetWidth !== undefined && targetHeight !== undefined
+          && Number.isInteger(targetWidth) && Number.isInteger(targetHeight)
           && targetWidth > 0 && targetHeight > 0
           && targetWidth <= outWidth && targetHeight <= outHeight
           && (targetWidth !== outWidth || targetHeight !== outHeight)) {
@@ -995,8 +1125,8 @@ export async function handleInfer(message) {
       return null;
     })();
     const { tiles, featherWindow } = planWorkerFrame(width, height);
-    const tileH = tiles[0].height;
-    const tileW = tiles[0].width;
+    const tileH = tiles[0]!.height;
+    const tileW = tiles[0]!.width;
 
     let lastFramePath = 'cpu-tiles-gpu';
     let rgba = null;
@@ -1018,7 +1148,7 @@ export async function handleInfer(message) {
             } else {
               if (!batchedDowngradeLogged) {
                 batchedDowngradeLogged = true;
-                console.warn('[RealESRGAN worker] batched tiles failed; sequential fallback for this worker life', batchError);
+                if (workerVerbose) console.warn('[RealESRGAN worker] batched tiles failed; sequential fallback for this worker life', batchError);
               }
               batchedTilesDisabled = true;
               batchedTimeoutStreak = 0;
@@ -1081,7 +1211,7 @@ export async function handleInfer(message) {
           && probe.url === message.modelUrlFp16;
         if (fp16Fallback === 0 && ranFp16 && isShaderCompileError(error)) {
           fp16Disabled = true;
-          purgeSessionsResolvedTo(message.modelUrlFp16);
+          purgeSessionsResolvedTo(message.modelUrlFp16 as string);
           continue;
         }
         throw error;
@@ -1089,7 +1219,19 @@ export async function handleInfer(message) {
     }
 
     if (tileReply) {
-      const reply = {
+      const reply: {
+        type: string;
+        id: number;
+        ok: boolean;
+        width: number;
+        height: number;
+        tiles: Array<{ x: number; y: number; width: number; height: number }>;
+        featherWindow: number;
+        path: string;
+        fp16: boolean;
+        data?: Float32Array;
+        tileArrays?: Float32Array[];
+      } = {
         type: 'infer',
         id: message.id,
         ok: true,
@@ -1102,10 +1244,11 @@ export async function handleInfer(message) {
       };
       if (tileReply.data) reply.data = tileReply.data;
       if (tileReply.tileArrays) reply.tileArrays = tileReply.tileArrays;
-      self.postMessage(reply, tileReply.transfers);
+      workerScope.postMessage(reply, tileReply.transfers);
       return;
     }
 
+    if (!rgba) throw new Error('RealESRGAN worker produced no output.');
     let finalWidth = outWidth;
     let finalHeight = outHeight;
     if (downscaleTarget) {
@@ -1117,7 +1260,7 @@ export async function handleInfer(message) {
       lastFramePath = `${lastFramePath}-downscaled`;
     }
 
-    self.postMessage(
+    workerScope.postMessage(
       {
         type: 'infer',
         id: message.id,
@@ -1131,12 +1274,13 @@ export async function handleInfer(message) {
       [rgba.buffer],
     );
   } catch (error) {
-    const code = error && error.replyCode ? error.replyCode : WORKER_REPLY_FAILED;
-    self.postMessage({ type: 'infer', id: message.id, ok: false, code, error: String(error) });
+    const replyCode = (error as { replyCode?: unknown } | null)?.replyCode;
+    const code = typeof replyCode === 'string' && replyCode ? replyCode : WORKER_REPLY_FAILED;
+    workerScope.postMessage({ type: 'infer', id: message.id, ok: false, code, error: String(error) });
   }
 }
 
-export function resetWorkerStateForTests() {
+export function resetWorkerStateForTests(): void {
   ort = null;
   sessions.clear();
   floatBatchPool.length = 0;
@@ -1152,12 +1296,13 @@ export function resetWorkerStateForTests() {
   sessionCreateTimeoutMs = 30000;
 }
 
-self.onmessage = event => {
-  const message = event.data;
-  if (!message || typeof message !== 'object') return;
-  if (message.type === 'init') {
-    void handleInit(message);
-  } else if (message.type === 'infer') {
-    void handleInfer(message);
+workerScope.onmessage = event => {
+  const data: unknown = event.data;
+  if (!data || typeof data !== 'object') return;
+  const type = (data as { type?: unknown }).type;
+  if (type === 'init') {
+    void handleInit(data as WorkerInitMessage);
+  } else if (type === 'infer') {
+    void handleInfer(data as WorkerInferMessage);
   }
 };

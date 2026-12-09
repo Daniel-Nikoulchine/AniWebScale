@@ -1,3 +1,4 @@
+import { errorMessage } from '../../shared/error-message';
 import '../common-vars.css';
 import '../form-controls.css';
 import './popup.css';
@@ -15,6 +16,7 @@ import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
 import { collectRenderSettings, createSettingsController, syncRenderSettings } from '../settings-controller';
 import { log } from '../../utils/logger';
+import { requestNativeMessagingPermission } from '../../native/client';
 
 async function initPopup(): Promise<void> {
   await initI18n();
@@ -147,7 +149,8 @@ async function initPopup(): Promise<void> {
     const revision = ++refreshRevision;
     const settings = await getSettings();
     if (revision !== refreshRevision) return;
-    const changes = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, { newValue: value }]));
+    const changes: Record<string, chrome.storage.StorageChange> = {};
+    for (const [key, value] of Object.entries<unknown>(settings as unknown as Record<string, unknown>)) changes[key] = { newValue: value };
     syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { extensionEnabled });
     updateModeUi();
   }
@@ -193,6 +196,10 @@ async function initPopup(): Promise<void> {
     },
   });
 
+  backend.addEventListener('change', () => {
+    if (backend.value === 'native') void requestNativeMessagingPermission();
+  });
+
   openOptions.addEventListener('click', () => chrome.runtime.openOptionsPage());
 }
 
@@ -200,6 +207,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initPopup().catch(error => {
     log.error('[Anime4K] popup init failed:', error);
     const status = document.getElementById('status');
-    if (status) status.textContent = `Anime4K: ${error instanceof Error ? error.message : String(error)}`;
+    if (status) status.textContent = `Anime4K: ${errorMessage(error)}`;
   });
 });

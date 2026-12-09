@@ -6,7 +6,7 @@ import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
 import { GENERATED_ANIME4K_WEBGPU_MODELS } from '../../.tmp/anime4k-bench/generated-anime4k-webgpu-models';
-import { createGeneratedPipelineClass } from '../../src/shared/generated-pipelines';
+import { createGeneratedPipelineClass } from '../../src/shared/anime4k-pipelines';
 import { createAnime4kWebgpuPipelineClass } from './anime4k-webgpu-pipeline';
 import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';

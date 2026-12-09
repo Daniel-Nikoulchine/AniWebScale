@@ -10,7 +10,7 @@ import {
   defaultSingleTileMaxHeight,
   splitBatchedOutput,
   stackTilesToBatch,
-} from '../src/worker/realesrgan-inference-worker.js';
+} from '../src/worker/realesrgan-inference-worker';
 import {
   composeTileResults,
   type InferredTile,

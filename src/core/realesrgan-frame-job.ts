@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 import type { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
 
 interface RealEsrganFrameJob<TCapture, TResult> {
@@ -37,7 +38,7 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
         this.scheduler.markCompleted(frame);
         releaseClaim(claim);
       }
-    })().catch(() => undefined);
+    })().catch(error => { log.debug('[RealESRGAN] Frame job drain failed', error); });
     return true;
   }
 

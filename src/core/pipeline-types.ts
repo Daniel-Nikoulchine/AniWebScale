@@ -55,7 +55,7 @@ export type PipelineConstructor = new (options: {
   inputTexture: GPUTexture;
   nativeDimensions?: Dimensions;
   targetDimensions?: Dimensions;
-  params?: { [key: string]: unknown };
+  params?: { [key: string]: unknown } | undefined;
   onDeviceContextLost?: () => void;
   onFatalInferenceFailure?: () => void;
 }) => Anime4KPipeline;

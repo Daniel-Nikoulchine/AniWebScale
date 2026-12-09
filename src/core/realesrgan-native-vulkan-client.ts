@@ -127,7 +127,7 @@ async function queryBackgroundEndpoint(): Promise<HttpEndpointInfo | null> {
       return clean;
     }
     if (reply) {
-      log.info('[RealESRGAN] native Vulkan HTTP transport unavailable:', (reply as HttpEndpointFailure).message);
+      log.info('[RealESRGAN] native Vulkan HTTP transport unavailable:', (reply).message);
     } else {
       log.info('[RealESRGAN] native transport query returned no reply (background unreachable or not wired)');
     }
@@ -279,18 +279,19 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
     if (!endpoint) throw new Error('native host HTTP endpoint unavailable');
     try {
       runStage = 'fetch';
-      let query = `token=${encodeURIComponent(endpoint.token)}&w=${width}&h=${height}`;
+      let query = `w=${width}&h=${height}`;
       if (targetWidth > 0 && targetHeight > 0) {
         query += `&tw=${targetWidth}&th=${targetHeight}`;
       }
       if (this.engine === 'srvgg') query += '&engine=srvgg';
       const url = `http://127.0.0.1:${endpoint.port}/upscale?${query}`;
       const t0 = performance.now();
+      const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(FRAME_TIMEOUT_MS) : undefined;
       const response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
+        headers: { 'Content-Type': 'text/plain', 'X-AniWebScale-Token': endpoint.token },
         body: rgba,
-        signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(FRAME_TIMEOUT_MS) : undefined,
+        ...(signal ? { signal } : {}),
       }).catch(error => {
         this.invalidateEndpoint(endpoint);
         if (isFetchTimeoutError(error)) {

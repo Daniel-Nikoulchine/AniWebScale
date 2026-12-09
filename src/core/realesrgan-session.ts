@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import type { InferenceSession } from 'onnxruntime-web';
 import type { RealEsrganPrecision } from '../types';
 import {
@@ -41,12 +42,9 @@ function isInitWasmPoisoned(message: string): boolean {
 
 export function buildCascadeLevels(numThreads: number): CascadeLevel[] {
   const webgpu: ReadonlyArray<'webgpu' | 'wasm'> = ['webgpu', 'wasm'];
-  const wasmOnly: ReadonlyArray<'webgpu' | 'wasm'> = ['wasm'];
   const candidates: CascadeLevel[] = [
     { numThreads, executionProviders: webgpu },
     { numThreads: 1, executionProviders: webgpu },
-    { numThreads, executionProviders: wasmOnly },
-    { numThreads: 1, executionProviders: wasmOnly },
   ];
   const levels: CascadeLevel[] = [];
   for (const level of candidates) {
@@ -122,7 +120,7 @@ export class RealEsrganSessionFactory {
         : Math.min(this.workingLevelIndex, levels.length - 1);
       let lastError: unknown = null;
       for (let index = start; index < levels.length; index += 1) {
-        const level = levels[index];
+        const level = levels[index]!;
         if (level.numThreads > 1 && !sharedArrayBuffer) {
           log.warn(
             '[RealESRGAN] skip level %d (numThreads=%d): SharedArrayBuffer unavailable',
@@ -158,7 +156,7 @@ export class RealEsrganSessionFactory {
         } catch (error) {
           if (timedOut) throw timeoutError;
           lastError = error;
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           log.warn('[RealESRGAN] level %d failed: %s', index, message);
           if (isInitWasmPoisoned(message)) {
             log.error(

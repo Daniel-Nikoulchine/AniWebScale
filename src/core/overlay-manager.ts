@@ -23,7 +23,7 @@ export class OverlayManager {
   private readonly host: HTMLDivElement;
   private readonly shadowRoot: ShadowRoot;
   private readonly statsPanel: HTMLDivElement;
-  private canvas?: HTMLCanvasElement;
+  private canvas: HTMLCanvasElement | undefined;
   private canvasVisible = false;
   private opacitySnapshot: TemporaryInlineStyles = new Map();
   private opacityManaged = false;

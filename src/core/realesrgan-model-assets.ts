@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 import {
   REALESRGAN_CLASS_TO_MODEL_FILE,
   REALESRGAN_STATIC_SHAPES,
@@ -40,7 +41,7 @@ export async function loadRealEsrganModelAssets(
     try {
       const stored = await readStorageKey(E2E_MODEL_FILE_STORAGE_KEY);
       if (typeof stored === 'string' && stored) modelFile = stored;
-    } catch { void 0; }
+    } catch (error) { log.debug('[RealESRGAN] E2E model-file override read failed', error); }
   }
 
   const dynamicUrl = options.resolveUrl(`models/realesrgan/${modelFile}`);

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { NativeSession } from '../src/background/native-session';
 import type { NativeSessionRecord } from '../src/background-types';
-import { NATIVE_SESSION_VERSION } from '../src/background/session-recovery';
+import { NATIVE_SESSION_VERSION } from '../src/shared/native-session-recovery';
 import { NATIVE_PROTOCOL_VERSION } from '../src/native/protocol';
 import type { NativeEvent, NativeConfiguration } from '../src/native/protocol';
 import type { NativeMessagingClient } from '../src/native/client';

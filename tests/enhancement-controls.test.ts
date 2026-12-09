@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { renderEnhancementSelects } from '../src/ui/enhancement-controls';
 import { collectRenderSettings } from '../src/ui/settings-controller';

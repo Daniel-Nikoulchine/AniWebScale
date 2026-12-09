@@ -256,9 +256,9 @@ export class RealEsrganPipelineOutput {
         for (let x = 0; x < outW; x += 1) {
           const srcX = Math.min(width - 1, (x * sxScale) | 0);
           const srcIdx = srcRow + srcX;
-          const r = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx])) * 255);
-          const g = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + srcPixels])) * 255);
-          const b = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + 2 * srcPixels])) * 255);
+          const r = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx]!)) * 255);
+          const g = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + srcPixels]!)) * 255);
+          const b = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + 2 * srcPixels]!)) * 255);
           const o = dstOff + x * 4;
           padded[o] = r; padded[o + 1] = g; padded[o + 2] = b; padded[o + 3] = 255;
         }

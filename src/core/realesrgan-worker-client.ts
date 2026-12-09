@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import { log } from '../utils/logger';
 export interface RealEsrganWorkerHandle {
   postMessage(message: unknown, transfer?: Transferable[]): void;
@@ -17,7 +18,7 @@ import {
   WORKER_REPLY_ERROR_CODES,
 } from '../shared/realesrgan-worker-protocol';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES, withRealEsrganCode } from '../shared/realesrgan-error-codes';
-import { splitBatchedOutputTiles } from '../shared/realesrgan-tensor';
+import { splitBatchedOutput } from '../shared/realesrgan-compose-kernels';
 import type { WorkerInferReply } from '../shared/realesrgan-worker-protocol';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
 
@@ -33,6 +34,7 @@ interface RealEsrganWorkerClientOptions {
   inferTimeoutMs?: number;
   maxConcurrentRequests?: number;
   pixelsWasmPath?: string;
+  verboseLogging?: boolean;
 }
 
 interface PendingInference {
@@ -64,7 +66,7 @@ function buildTiledFrameResult(value: WorkerInferReply): RealEsrganFrameResult |
   if (value.data instanceof Float32Array) {
     const upPixels = (rects[0]!.width * 4) * (rects[0]!.height * 4);
     if (value.data.length !== rects.length * 3 * upPixels) return null;
-    tiles = splitBatchedOutputTiles(value.data, rects);
+    tiles = splitBatchedOutput(value.data, rects);
   } else if (Array.isArray(value.tileArrays) && value.tileArrays.length === rects.length) {
     const arraysValid = value.tileArrays.every((rgb, index) => {
       const rect = rects[index]!;
@@ -140,7 +142,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
         revokeBlobUrl(blobUrl);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       const name = error instanceof Error ? error.name : 'Error';
       log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_SPAWN_FAILED,
         `worker spawn failed (${name}: ${message}); falling back to main-thread session.`,
@@ -153,6 +155,7 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
       resolveUrl,
       initTimeoutMs,
       options.pixelsWasmPath ? resolveUrl(options.pixelsWasmPath) : undefined,
+      options.verboseLogging === true,
     );
     if (!initialised) {
       log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_INIT_TIMEOUT,
@@ -168,11 +171,13 @@ export class RealEsrganWorkerClient implements RealEsrganInferenceRunner {
     resolveUrl: (path: string) => string,
     timeoutMs: number,
     pixelsUrl?: string,
+    verbose = false,
   ): Promise<boolean> {
     const message: WorkerInitMessage = buildWorkerInitMessage({
       ortUrl: resolveUrl('ort/ort.webgpu.min.mjs'),
       wasmDir: resolveUrl('ort/'),
       ...(pixelsUrl ? { pixelsUrl } : {}),
+      ...(verbose ? { verbose: true } : {}),
     });
     return new Promise<boolean>(resolve => {
       const timer = setTimeout(() => {

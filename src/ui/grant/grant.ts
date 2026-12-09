@@ -2,7 +2,7 @@ import './grant.css';
 import '../common-vars.css';
 import '../theme-manager';
 import { sitePatternForUrl, injectSiteScripts } from '../../site-access';
-import { parseStatusResponse, siteAccessSyncMessage } from '../../shared/runtime-messages';
+import { hostnameForOrigin, parseStatusResponse, siteAccessSyncMessage } from '../../shared/runtime-messages';
 import { initI18n, localizeDocument, message } from '../i18n';
 import { log } from '../../utils/logger';
 
@@ -26,11 +26,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     status.dataset.tone = 'error';
     return;
   }
-  host.textContent = origin ? hostnameOf(origin) : origin;
+  host.textContent = origin ? hostnameForOrigin(origin) : origin;
 
   async function syncAndInject(): Promise<void> {
     try {
-      const response = await chrome.runtime.sendMessage(siteAccessSyncMessage());
+      const response: unknown = await chrome.runtime.sendMessage(siteAccessSyncMessage());
       const parsed = parseStatusResponse(response);
       if (!parsed.ok) throw new Error(parsed.message ?? 'Site access could not be applied.');
     } catch { void 0; }
@@ -85,10 +85,4 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 });
 
-function hostnameOf(origin: string): string {
-  try {
-    return new URL(origin).hostname;
-  } catch {
-    return origin;
-  }
-}
+

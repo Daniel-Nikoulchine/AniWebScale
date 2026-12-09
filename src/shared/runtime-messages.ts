@@ -117,11 +117,13 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
         ? { kind: 'message', message: { type, videoId } }
         : invalid(type, 'Missing video ID.');
     }
-    case 'ENHANCEMENT_RELEASE':
+    case 'ENHANCEMENT_RELEASE': {
+      const videoId = asString(value.videoId);
       return {
         kind: 'message',
-        message: { type, videoId: asString(value.videoId) },
+        message: { type, ...(videoId !== undefined ? { videoId } : {}) },
       };
+    }
     case 'NATIVE_FALLBACK_REQUEST':
       return isNativeFallbackRequest(value)
         ? { kind: 'message', message: value }
@@ -137,25 +139,30 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
       if (!isNativeConfiguration(configuration)) {
         return invalid(type, 'Invalid native enhancement configuration.');
       }
+      const sessionId = asString(value.sessionId);
+      const videoId = asString(value.videoId);
       return {
         kind: 'message',
         message: {
           type,
-          sessionId: asString(value.sessionId),
-          videoId: asString(value.videoId),
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(videoId !== undefined ? { videoId } : {}),
           configuration,
         },
       };
     }
-    case 'NATIVE_STOP':
+    case 'NATIVE_STOP': {
+      const sessionId = asString(value.sessionId);
+      const videoId = asString(value.videoId);
       return {
         kind: 'message',
         message: {
           type,
-          sessionId: asString(value.sessionId),
-          videoId: asString(value.videoId),
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(videoId !== undefined ? { videoId } : {}),
         },
       };
+    }
     case 'NATIVE_PLAYBACK_STATE': {
       const sessionId = asString(value.sessionId);
       const videoId = asString(value.videoId);
@@ -173,7 +180,7 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
     case 'NATIVE_RESET_CONSENT': {
       const origin = asString(value.origin);
       if (origin !== undefined && !isHttpOrigin(origin)) return invalid(type, 'Invalid consent origin.');
-      return { kind: 'message', message: { type, origin } };
+      return { kind: 'message', message: { type, ...(origin !== undefined ? { origin } : {}) } };
     }
     case 'SETTINGS_UPDATED':
       return { kind: 'message', message: { type } };
@@ -300,21 +307,31 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
       if (videoId === undefined) return frameInvalid(type, 'Force-stop without a video id.');
       return { kind: 'message', message: { type, videoId } };
     }
-    case 'NATIVE_CONSENT_REQUEST':
-      return { kind: 'message', message: { type, origin: asString(value.origin) } };
+    case 'NATIVE_CONSENT_REQUEST': {
+      const origin = asString(value.origin);
+      return { kind: 'message', message: { type, ...(origin !== undefined ? { origin } : {}) } };
+    }
     case 'NATIVE_PREPARE_FULLSCREEN': {
       const sessionId = asString(value.sessionId);
       const nonce = asString(value.nonce);
       if (sessionId === undefined || nonce === undefined) {
         return frameInvalid(type, 'Invalid native session.');
       }
-      return { kind: 'message', message: { type, sessionId, nonce, videoId: asString(value.videoId) } };
+      const videoId = asString(value.videoId);
+      return { kind: 'message', message: { type, sessionId, nonce, ...(videoId !== undefined ? { videoId } : {}) } };
     }
-    case 'NATIVE_MEASURE_FULLSCREEN':
+    case 'NATIVE_MEASURE_FULLSCREEN': {
+      const sessionId = asString(value.sessionId);
+      const videoId = asString(value.videoId);
       return {
         kind: 'message',
-        message: { type, sessionId: asString(value.sessionId), videoId: asString(value.videoId) },
+        message: {
+          type,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(videoId !== undefined ? { videoId } : {}),
+        },
       };
+    }
     case 'NATIVE_SET_TITLE_NONCE': {
       const sessionId = asString(value.sessionId);
       const nonce = asString(value.nonce);
@@ -323,26 +340,34 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
       }
       return { kind: 'message', message: { type, sessionId, nonce } };
     }
-    case 'NATIVE_RESTORE_SESSION':
+    case 'NATIVE_RESTORE_SESSION': {
+      const sessionId = asString(value.sessionId);
+      const nonce = asString(value.nonce);
+      const originalTitle = asString(value.originalTitle);
       return {
         kind: 'message',
         message: {
           type,
-          sessionId: asString(value.sessionId),
-          nonce: asString(value.nonce),
-          originalTitle: asString(value.originalTitle),
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(nonce !== undefined ? { nonce } : {}),
+          ...(originalTitle !== undefined ? { originalTitle } : {}),
         },
       };
-    case 'NATIVE_RESTORE_TITLE':
+    }
+    case 'NATIVE_RESTORE_TITLE': {
+      const sessionId = asString(value.sessionId);
+      const nonce = asString(value.nonce);
+      const originalTitle = asString(value.originalTitle);
       return {
         kind: 'message',
         message: {
           type,
-          sessionId: asString(value.sessionId),
-          nonce: asString(value.nonce),
-          originalTitle: asString(value.originalTitle),
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          ...(nonce !== undefined ? { nonce } : {}),
+          ...(originalTitle !== undefined ? { originalTitle } : {}),
         },
       };
+    }
     case 'NATIVE_POINTER_EVENT': {
       const payload = parseNativePointerPayload(value);
       return payload
@@ -351,12 +376,13 @@ export function parseFrameMessage(value: unknown): FrameMessageParseResult {
     }
     case 'NATIVE_MEDIA_COMMAND_EVENT': {
       if (!isNativeMediaCommandName(value.command)) return frameInvalid(type, 'Invalid media command.');
+      const mediaValue = asFiniteNumber(value.value);
       return {
         kind: 'message',
         message: {
           type,
           command: value.command,
-          value: asFiniteNumber(value.value),
+          ...(mediaValue !== undefined ? { value: mediaValue } : {}),
         },
       };
     }
@@ -589,8 +615,8 @@ interface NativeSessionIdentity {
 }
 
 interface NativeMessageSenderIdentity {
-  tabId?: number;
-  frameId?: number;
+  tabId?: number | undefined;
+  frameId?: number | undefined;
 }
 
 export interface NativeSessionControlMessage {
@@ -599,9 +625,9 @@ export interface NativeSessionControlMessage {
 }
 
 interface NativeMessageOriginSource {
-  origin?: string;
-  url?: string;
-  tabUrl?: string;
+  origin?: string | undefined;
+  url?: string | undefined;
+  tabUrl?: string | undefined;
 }
 
 export function parseNativeConsentResponse(value: unknown): boolean | null {
@@ -622,6 +648,14 @@ export function parseHttpOrigin(value: unknown): string | null {
 
 export function isHttpOrigin(value: unknown): value is string {
   return typeof value === 'string' && parseHttpOrigin(value) === value;
+}
+
+export function hostnameForOrigin(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return origin;
+  }
 }
 
 export function resolveNativeMessageOrigin(source: NativeMessageOriginSource): string | null {

@@ -1,8 +1,8 @@
+import { log } from '../utils/logger';
 import { walkTree } from './dom-tree-walker';
 import { clampNativePointerCoords } from '../native/protocol';
 import { resolveNativePointerGesture } from '../shared/native-gesture-resolution';
 import type { NativePointerPayload } from '../shared/runtime-messages';
-import type { DirectMediaCommand } from '../shared/pointer-fallback';
 import { fullscreenContainsVideo } from '../shared/fullscreen-video';
 import {
   choosePlayerSurface,
@@ -27,9 +27,9 @@ interface IsolationState {
   root: HTMLElement;
   video: HTMLVideoElement | null;
   markedHosts: HTMLElement[];
-  originalRootStyle?: string | null;
-  originalVideoStyle?: string | null;
-  captureStage?: IntrinsicCaptureStage;
+  originalRootStyle?: string | null | undefined;
+  originalVideoStyle?: string | null | undefined;
+  captureStage?: IntrinsicCaptureStage | undefined;
 }
 
 interface DirectTitleState {
@@ -239,11 +239,13 @@ export class NativeIsolationSession {
       this.isolation.nonce = nonce;
       this.isolation.captureStage = captureStage;
     }
+    const isolation = this.isolation;
+    if (!isolation) throw new Error('Native isolation state missing after activation.');
     this.ensureIsolationStyle(captureStage);
     document.documentElement.setAttribute(NATIVE_DOCUMENT_ATTRIBUTE, sessionId);
     root.setAttribute(NATIVE_ROOT_ATTRIBUTE, sessionId);
     video?.setAttribute(NATIVE_VIDEO_ATTRIBUTE, sessionId);
-    this.isolation.markedHosts.forEach(host => host.setAttribute(NATIVE_KEEP_ATTRIBUTE, sessionId));
+    isolation.markedHosts.forEach(host => host.setAttribute(NATIVE_KEEP_ATTRIBUTE, sessionId));
 
     if (root.getRootNode() instanceof ShadowRoot) {
       const geometry: Record<string, string> = captureStage
@@ -267,8 +269,8 @@ export class NativeIsolationSession {
       };
       Object.entries(videoStyle).forEach(([property, value]) => video.style.setProperty(property, value, 'important'));
     }
-    this.setNonceMarker(this.isolation);
-    return this.isolation;
+    this.setNonceMarker(isolation);
+    return isolation;
   }
 
   restore(sessionId?: string, originalTitle?: string): void {
@@ -401,7 +403,7 @@ export class NativeInputBridge {
     const interactiveTarget = semanticTarget.matches(INTERACTIVE_TARGET_SELECTOR);
 
     const resolution = resolveNativePointerGesture({
-      event: message.event as 'move' | 'down' | 'up' | 'wheel',
+      event: message.event,
       button: message.button ?? 0,
       buttons: message.buttons ?? 0,
       normalizedX,
@@ -457,7 +459,7 @@ export class NativeInputBridge {
         const command = fallback.command === 'toggleFullscreen' && document.fullscreenElement
           ? 'exitFullscreen'
           : fallback.command;
-        if (needsFallback) void this.runMediaCommand(command as DirectMediaCommand, fallback.value).catch(() => undefined);
+        if (needsFallback) void this.runMediaCommand(command, fallback.value).catch(error => { log.debug('[NativeIsolation] Media command fallback failed', error); });
       }, 200);
     };
 

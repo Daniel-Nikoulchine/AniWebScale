@@ -1,10 +1,7 @@
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
-import {
-  rgbPlanarToPaddedRgba,
-  extractTileRgb,
-  featherRamp,
-} from '../src/shared/realesrgan-tensor';
+import { rgbPlanarToPaddedRgba } from '../src/shared/realesrgan-tensor';
+import { cachedFeatherRamp, extractTilePlanar } from '../src/shared/realesrgan-compose-kernels';
 import { planReadback } from '../src/shared/realesrgan-readback';
 
 function makePlanar(w: number, h: number): Float32Array {
@@ -37,26 +34,26 @@ describe('rgbPlanarToPaddedRgba (fused pad)', () => {
   });
 });
 
-describe('extractTileRgb', () => {
+describe('extractTilePlanar', () => {
   bench('512x512 tile from 1280x720 @ 0,0', () => {
-    extractTileRgb(largePlanar720, 1280, 720, 0, 0, 512, 512);
+    extractTilePlanar(largePlanar720, 1280, 720, 0, 0, 512, 512);
   });
   bench('512x512 tile from 1280x720 @ 400,100', () => {
-    extractTileRgb(largePlanar720, 1280, 720, 400, 100, 512, 512);
+    extractTilePlanar(largePlanar720, 1280, 720, 400, 100, 512, 512);
   });
   bench('256x256 tile from 640x360', () => {
-    extractTileRgb(planar640, 640, 360, 64, 32, 256, 256);
+    extractTilePlanar(planar640, 640, 360, 64, 32, 256, 256);
   });
 });
 
-describe('featherRamp', () => {
+describe('cachedFeatherRamp', () => {
   bench('length 2048 window 48 (typical 512*4)', () => {
-    featherRamp(2048, 48);
+    cachedFeatherRamp(2048, 48);
   });
   bench('length 1536 window 48 (384*4)', () => {
-    featherRamp(1536, 48);
+    cachedFeatherRamp(1536, 48);
   });
   bench('length 256 window 8 (small tile)', () => {
-    featherRamp(256, 8);
+    cachedFeatherRamp(256, 8);
   });
 });

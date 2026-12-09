@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { choosePlayerSurface } from '../src/shared/player-surface';
 import { FullscreenLayoutManager, resetActiveFullscreenLayout } from '../src/core/fullscreen-layout-manager';

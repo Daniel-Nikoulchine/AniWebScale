@@ -1,15 +1,15 @@
+import { errorMessage } from '../shared/error-message';
 import { initializeOnPage, reapplySettings, getManagedEnhancers, getEnhancer } from './video-manager';
 import { NativeIsolationSession, NativeInputBridge, showNotice } from './native-isolation';
 import { installIframeSiteAccessProbe } from './iframe-site-access';
 import { isVideoInFullscreenContext } from '../shared/fullscreen-video';
 import { calculateRenderedVideoRect } from '../shared/video-content-rect';
-import { parseFrameMessage } from '../shared/runtime-messages';
+import { hostnameForOrigin, parseFrameMessage } from '../shared/runtime-messages';
 import { nativeStopMessage } from '../shared/runtime-messages';
 import { nativeConsentPrompt } from '../shared/native-consent';
 import { shouldApplySettingsChange } from '../utils/settings-change';
-import { initDebugLogging, setVerboseLogging } from '../utils/debug-log';
 import { installLogForwarder, installLocalE2ETestBridge } from './e2e-adapter';
-import { log } from '../utils/logger';
+import { initDebugLogging, log, setVerboseLogging } from '../utils/logger';
 
 const isolation = new NativeIsolationSession();
 const inputBridge = new NativeInputBridge(isolation);
@@ -127,7 +127,7 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
     }
 
     case 'SITE_ACCESS_RESULT': {
-      const host = displayHost(message.origin);
+      const host = hostnameForOrigin(message.origin);
       if (message.outcome === 'denied') {
         showNotice(`Access to ${host} was denied. You can allow it later from the AniWebScale popup.`, true);
       } else if (message.outcome === 'granted') {
@@ -142,14 +142,6 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
   }
 }
 
-function displayHost(origin: string): string {
-  try {
-    return new URL(origin).hostname;
-  } catch {
-    return origin;
-  }
-}
-
 export function initializePageSession(): void {
   let settingsApplyTimer: ReturnType<typeof setTimeout> | null = null;
   function scheduleSettingsApply(): void {
@@ -157,15 +149,19 @@ export function initializePageSession(): void {
     settingsApplyTimer = setTimeout(() => {
       settingsApplyTimer = null;
       void reapplySettings().catch(error => {
-        log.info('[AniWebScale] Could not apply changed fullscreen settings:', error instanceof Error ? error.message : String(error));
+        log.info('[AniWebScale] Could not apply changed fullscreen settings:', errorMessage(error));
       });
     }, 0);
   }
 
-  chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (typeof sender.id === 'string' && sender.id.length > 0 && sender.id !== chrome.runtime.id) {
+      sendResponse({ ok: false, message: 'Unknown sender.' });
+      return;
+    }
     void handleRuntimeMessage(request).then(sendResponse, error => {
       log.error('[AniWebScale] Content message handler failed.', error);
-      sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
+      sendResponse({ ok: false, message: errorMessage(error) });
     });
     return true;
   });
@@ -194,16 +190,16 @@ export function initializePageSession(): void {
   window.addEventListener('pagehide', () => {
     const isolationSessionId = isolation.isolationSessionId;
     if (isolationSessionId) {
-      void chrome.runtime.sendMessage(nativeStopMessage({ sessionId: isolationSessionId })).catch(() => undefined);
+      void chrome.runtime.sendMessage(nativeStopMessage({ sessionId: isolationSessionId })).catch(error => { log.debug('[AniWebScale] Native stop on pagehide failed', error); });
     }
     const directSessionId = isolation.directTitleSessionId;
     if (directSessionId) {
-      void chrome.runtime.sendMessage(nativeStopMessage({ sessionId: directSessionId })).catch(() => undefined);
+      void chrome.runtime.sendMessage(nativeStopMessage({ sessionId: directSessionId })).catch(error => { log.debug('[AniWebScale] Native stop on pagehide failed', error); });
     }
   });
 
   window.addEventListener('pageshow', event => {
-    if (!(event as PageTransitionEvent).persisted) return;
+    if (!(event).persisted) return;
     const isolationSessionId = isolation.isolationSessionId;
     if (isolationSessionId) isolation.restore(isolationSessionId);
     const directSessionId = isolation.directTitleSessionId;

@@ -71,9 +71,9 @@ describe('RealEsrganWorkerClient', () => {
     const handle = fakeWorker({
       respond: message => (message.type === 'init' ? { type: 'init', ok: true } : okFrameReply(message)),
     });
-    const client = await readyClient(handle);
+    const client = await readyClient(handle, { verboseLogging: true });
     expect(client).not.toBeNull();
-    expect(handle.sent[0]).toMatchObject({ type: 'init', ortUrl: 'ext://ort/ort.webgpu.min.mjs' });
+    expect(handle.sent[0]).toMatchObject({ type: 'init', ortUrl: 'ext://ort/ort.webgpu.min.mjs', verbose: true });
 
     const paths: string[] = [];
     client!.onFramePath = path => paths.push(path);

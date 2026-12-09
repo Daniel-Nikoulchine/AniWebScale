@@ -1,4 +1,4 @@
-import { createGeneratedPipelineClass } from '../shared/generated-pipelines';
+import { createGeneratedPipelineClass } from '../shared/anime4k-pipelines';
 import { REALESRGAN_CLASS_TO_MODEL_FILE } from '../shared/realesrgan-models';
 import { createRealEsrganPipelineClass } from './realesrgan-pipeline';
 import { setupRealEsrganBrowserRuntime } from './realesrgan-browser-setup';
@@ -46,7 +46,7 @@ const localLoaders: Record<string, ConstructorLoader> = {
   )),
 };
 
-export type PipelineLoader = (className: string) => Promise<PipelineConstructor | null>;
+type PipelineLoader = (className: string) => Promise<PipelineConstructor | null>;
 
 function createPipelineLoader(): PipelineLoader {
   const broker = createProductionBroker();
@@ -70,7 +70,7 @@ function createPipelineLoader(): PipelineLoader {
             modelAssets = loadRealEsrganModelAssets(className, {
               resolveUrl: path => chrome.runtime.getURL(path),
               readStorageKey: async (key: string) => {
-                const stored = await chrome.storage.local.get(key) as Record<string, unknown>;
+                const stored = await chrome.storage.local.get<Record<string, unknown>>(key);
                 return stored[key];
               },
             });

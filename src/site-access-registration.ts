@@ -1,4 +1,5 @@
-import { debug } from './utils/debug-log';
+import { errorMessage } from './shared/error-message';
+import { debug } from './utils/logger';
 
 const SITE_SCRIPTS = [
   {
@@ -80,7 +81,7 @@ export class SiteAccessRegistration {
         });
       }
       return true;
-    } catch { void 0; }
+    } catch (error) { debug('executeScript injection failed: %s', errorMessage(error)); }
 
     let frames: (chrome.webNavigation.GetAllFrameResultDetails & { url: string })[];
     try {
@@ -114,6 +115,3 @@ export class SiteAccessRegistration {
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

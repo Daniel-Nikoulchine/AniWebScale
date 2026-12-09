@@ -2,7 +2,7 @@ import type { ActiveEnhancementRecord, NativeSessionRecord } from '../background
 import {
   isNativeConfiguration,
 } from '../native/protocol';
-import { NATIVE_SESSION_VERSION } from './session-recovery';
+import { NATIVE_SESSION_VERSION } from '../shared/native-session-recovery';
 
 const SESSION_STORAGE_KEY = 'anime4kNativeSessionV1';
 const ACTIVE_ENHANCEMENT_KEY = 'anime4kActiveEnhancementV1';

@@ -15,6 +15,34 @@ function emit(level: LogLevel, args: unknown[]): void {
   globalThis.console[level](...args);
 }
 
+let verboseEnabled = false;
+let initialized = false;
+
+export async function initDebugLogging(): Promise<void> {
+  try {
+    const data = await chrome.storage.local.get('verboseLogging');
+    verboseEnabled = data.verboseLogging === true;
+  } catch {
+    verboseEnabled = false;
+  }
+  setEnabled(verboseEnabled);
+  initialized = true;
+}
+
+export function setVerboseLogging(enabled: boolean): void {
+  verboseEnabled = enabled;
+  setEnabled(enabled);
+  initialized = true;
+}
+
+export function debug(message: string, ...args: unknown[]): void {
+  if (!initialized) {
+    void initDebugLogging();
+  }
+  if (!verboseEnabled) return;
+  log.info(`[AniWebScale] ${message}`, ...args);
+}
+
 export const log = {
   debug(...args: unknown[]): void {
     emit('debug', args);

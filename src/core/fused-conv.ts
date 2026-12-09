@@ -1,12 +1,51 @@
 import type { Anime4KPipeline } from './pipeline-types';
 import { Anime4KComputePipeline, dispatchAnime4KCompute, fuseConvShaders } from '../shared/wgsl-rewrite';
 
-export class FusedConv2d implements Anime4KPipeline {
+function createFusedComputePipeline(options: {
+  device: GPUDevice;
+  name: string;
+  code: string;
+  layoutEntries: GPUBindGroupLayoutEntry[];
+  bindEntries: GPUBindGroupEntry[];
+}): { pipeline: Anime4KComputePipeline; bindGroup: GPUBindGroup } {
+  const module = options.device.createShaderModule({ label: `${options.name} module`, code: options.code });
+  const layout = options.device.createBindGroupLayout({ label: `${options.name} layout`, entries: options.layoutEntries });
+  const bindGroup = options.device.createBindGroup({
+    label: `${options.name} bind group`,
+    layout,
+    entries: options.bindEntries,
+  });
+  const pipeline = new Anime4KComputePipeline(options.device, {
+    label: `${options.name} pipeline`,
+    layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    compute: { module, entryPoint: 'computeMain' },
+  });
+  return { pipeline, bindGroup };
+}
+
+abstract class FusedConvPipelineBase implements Anime4KPipeline {
+  protected constructor(
+    private readonly pipeline: Anime4KComputePipeline,
+    private readonly bindGroup: GPUBindGroup,
+    private readonly width: number,
+    private readonly height: number,
+  ) {}
+
+  prepare(): Promise<void> {
+    return this.pipeline.prepare();
+  }
+
+  pass(encoder: GPUCommandEncoder): void {
+    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
+  }
+
+  abstract getOutputTexture(): GPUTexture;
+
+  abstract destroy(): void;
+}
+
+export class FusedConv2d extends FusedConvPipelineBase {
   readonly outputTextures: GPUTexture[];
-  private readonly pipeline: Anime4KComputePipeline;
-  private readonly bindGroup: GPUBindGroup;
-  private readonly width: number;
-  private readonly height: number;
 
   constructor(options: {
     device: GPUDevice;
@@ -18,54 +57,45 @@ export class FusedConv2d implements Anime4KPipeline {
     if (!fused) throw new Error('FusedConv2d: shaders cannot be fused');
     const name = options.name ?? 'fused conv2d';
     const inputTextures = [...options.inputTextures];
-    const width = inputTextures[0].width;
-    const height = inputTextures[0].height;
-    this.width = width;
-    this.height = height;
-    this.outputTextures = options.shaders.map((_, i) => options.device.createTexture({
+    const width = inputTextures[0]!.width;
+    const height = inputTextures[0]!.height;
+    const outputTextures = options.shaders.map((_, i) => options.device.createTexture({
       label: `${name}_${i}`,
       size: [width, height, 1],
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     }));
-    const module = options.device.createShaderModule({ label: `${name} module`, code: fused });
     const entries: GPUBindGroupLayoutEntry[] = [];
     inputTextures.forEach((_, i) => {
       entries.push({ binding: i, visibility: GPUShaderStage.COMPUTE, texture: {} });
     });
-    this.outputTextures.forEach((_, i) => {
+    outputTextures.forEach((_, i) => {
       entries.push({
         binding: inputTextures.length + i,
         visibility: GPUShaderStage.COMPUTE,
         storageTexture: { access: 'write-only', format: 'rgba16float' },
       });
     });
-    const layout = options.device.createBindGroupLayout({ label: `${name} layout`, entries });
     const bindEntries: GPUBindGroupEntry[] = inputTextures.map((texture, i) => ({
       binding: i,
       resource: texture.createView(),
     }));
-    this.outputTextures.forEach((texture, i) => {
+    outputTextures.forEach((texture, i) => {
       bindEntries.push({ binding: inputTextures.length + i, resource: texture.createView() });
     });
-    this.bindGroup = options.device.createBindGroup({ label: `${name} bind group`, layout, entries: bindEntries });
-    this.pipeline = new Anime4KComputePipeline(options.device, {
-      label: `${name} pipeline`,
-      layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module, entryPoint: 'computeMain' },
+    const { pipeline, bindGroup } = createFusedComputePipeline({
+      device: options.device,
+      name,
+      code: fused,
+      layoutEntries: entries,
+      bindEntries,
     });
-  }
-
-  prepare(): Promise<void> {
-    return this.pipeline.prepare();
-  }
-
-  pass(encoder: GPUCommandEncoder): void {
-    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
+    super(pipeline, bindGroup, width, height);
+    this.outputTextures = outputTextures;
   }
 
   getOutputTexture(): GPUTexture {
-    return this.outputTextures[this.outputTextures.length - 1];
+    return this.outputTextures[this.outputTextures.length - 1]!;
   }
 
   destroy(): void {
@@ -73,12 +103,8 @@ export class FusedConv2d implements Anime4KPipeline {
   }
 }
 
-export class FusedFinalDepthConv2d implements Anime4KPipeline {
+export class FusedFinalDepthConv2d extends FusedConvPipelineBase {
   readonly outputTexture: GPUTexture;
-  private readonly pipeline: Anime4KComputePipeline;
-  private readonly bindGroup: GPUBindGroup;
-  private readonly width: number;
-  private readonly height: number;
 
   constructor(options: {
     device: GPUDevice;
@@ -87,20 +113,16 @@ export class FusedFinalDepthConv2d implements Anime4KPipeline {
     shaderWGSL: string;
     name?: string;
   }) {
-    const fused = options.shaderWGSL;
     const name = options.name ?? 'fused final depth conv2d';
     const inputTextures = [...options.inputTextures];
-    const width = inputTextures[0].width;
-    const height = inputTextures[0].height;
-    this.width = width;
-    this.height = height;
-    this.outputTexture = options.device.createTexture({
+    const width = inputTextures[0]!.width;
+    const height = inputTextures[0]!.height;
+    const outputTexture = options.device.createTexture({
       label: `${name}_depth_texture`,
       size: [width * 2, height * 2, 1],
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
-    const module = options.device.createShaderModule({ label: `${name} module`, code: fused });
     const sampler = options.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     const entries: GPUBindGroupLayoutEntry[] = [];
     inputTextures.forEach((_, i) => {
@@ -113,28 +135,22 @@ export class FusedFinalDepthConv2d implements Anime4KPipeline {
       visibility: GPUShaderStage.COMPUTE,
       storageTexture: { access: 'write-only', format: 'rgba16float' },
     });
-    const layout = options.device.createBindGroupLayout({ label: `${name} layout`, entries });
     const bindEntries: GPUBindGroupEntry[] = inputTextures.map((texture, i) => ({
       binding: i,
       resource: texture.createView(),
     }));
     bindEntries.push({ binding: inputTextures.length, resource: sampler });
     bindEntries.push({ binding: inputTextures.length + 1, resource: options.originTexture.createView() });
-    bindEntries.push({ binding: inputTextures.length + 2, resource: this.outputTexture.createView() });
-    this.bindGroup = options.device.createBindGroup({ label: `${name} bind group`, layout, entries: bindEntries });
-    this.pipeline = new Anime4KComputePipeline(options.device, {
-      label: `${name} pipeline`,
-      layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module, entryPoint: 'computeMain' },
+    bindEntries.push({ binding: inputTextures.length + 2, resource: outputTexture.createView() });
+    const { pipeline, bindGroup } = createFusedComputePipeline({
+      device: options.device,
+      name,
+      code: options.shaderWGSL,
+      layoutEntries: entries,
+      bindEntries,
     });
-  }
-
-  prepare(): Promise<void> {
-    return this.pipeline.prepare();
-  }
-
-  pass(encoder: GPUCommandEncoder): void {
-    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
+    super(pipeline, bindGroup, width, height);
+    this.outputTexture = outputTexture;
   }
 
   getOutputTexture(): GPUTexture {
@@ -172,12 +188,8 @@ fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
 }
 `;
 
-export class FusedDepthOverlay implements Anime4KPipeline {
-  private readonly pipeline: Anime4KComputePipeline;
-  private readonly bindGroup: GPUBindGroup;
+export class FusedDepthOverlay extends FusedConvPipelineBase {
   private readonly outputTexture: GPUTexture;
-  private readonly width: number;
-  private readonly height: number;
 
   constructor(options: {
     device: GPUDevice;
@@ -187,19 +199,20 @@ export class FusedDepthOverlay implements Anime4KPipeline {
   }) {
     const name = options.name ?? 'fused depth overlay';
     if (options.diffTextures.length !== 3) throw new Error('FusedDepthOverlay: expect 3 diff textures');
-    this.width = options.diffTextures[0].width * 2;
-    this.height = options.diffTextures[0].height * 2;
-    this.outputTexture = options.device.createTexture({
+    const width = options.diffTextures[0]!.width * 2;
+    const height = options.diffTextures[0]!.height * 2;
+    const outputTexture = options.device.createTexture({
       label: `${name} output`,
-      size: [this.width, this.height, 1],
+      size: [width, height, 1],
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
-    const module = options.device.createShaderModule({ label: `${name} module`, code: FUSED_DEPTH_OVERLAY_WGSL });
     const sampler = options.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    const layout = options.device.createBindGroupLayout({
-      label: `${name} layout`,
-      entries: [
+    const { pipeline, bindGroup } = createFusedComputePipeline({
+      device: options.device,
+      name,
+      code: FUSED_DEPTH_OVERLAY_WGSL,
+      layoutEntries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: {} },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: {} },
         { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: {} },
@@ -211,32 +224,17 @@ export class FusedDepthOverlay implements Anime4KPipeline {
           storageTexture: { access: 'write-only', format: 'rgba16float' },
         },
       ],
-    });
-    this.bindGroup = options.device.createBindGroup({
-      label: `${name} bind group`,
-      layout,
-      entries: [
-        { binding: 0, resource: options.diffTextures[0].createView() },
-        { binding: 1, resource: options.diffTextures[1].createView() },
-        { binding: 2, resource: options.diffTextures[2].createView() },
+      bindEntries: [
+        { binding: 0, resource: options.diffTextures[0]!.createView() },
+        { binding: 1, resource: options.diffTextures[1]!.createView() },
+        { binding: 2, resource: options.diffTextures[2]!.createView() },
         { binding: 3, resource: sampler },
         { binding: 4, resource: options.originTexture.createView() },
-        { binding: 5, resource: this.outputTexture.createView() },
+        { binding: 5, resource: outputTexture.createView() },
       ],
     });
-    this.pipeline = new Anime4KComputePipeline(options.device, {
-      label: `${name} pipeline`,
-      layout: options.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      compute: { module, entryPoint: 'computeMain' },
-    });
-  }
-
-  prepare(): Promise<void> {
-    return this.pipeline.prepare();
-  }
-
-  pass(encoder: GPUCommandEncoder): void {
-    dispatchAnime4KCompute(encoder, this.pipeline.get(), this.bindGroup, this.width, this.height);
+    super(pipeline, bindGroup, width, height);
+    this.outputTexture = outputTexture;
   }
 
   getOutputTexture(): GPUTexture {

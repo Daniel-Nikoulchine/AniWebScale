@@ -1,8 +1,9 @@
 import { NATIVE_PROTOCOL_VERSION } from '../../native/protocol';
-import { NativeMessagingClient, createRequestId } from '../../native/client';
+import { hasNativeMessagingPermission, NativeMessagingClient, createRequestId } from '../../native/client';
 import { parseVideoDiagnosticsReply, type VideoDiagnostics } from '../../shared/video-diagnostics';
 import type { Anime4KWebExtSettings } from '../../types';
 import { message } from '../i18n';
+import { log } from '../../utils/logger';
 
 export type CapabilityStatus = 'available' | 'unavailable';
 
@@ -17,6 +18,7 @@ export function setBadge(el: HTMLElement, text: string, ok: boolean | null): voi
 export type NativeHostKind = 'windows-capture' | 'linux-vulkan' | 'unavailable';
 
 async function probeNativeHost(): Promise<NativeHostKind> {
+  if (!await hasNativeMessagingPermission()) return 'unavailable';
   const client = new NativeMessagingClient();
   const requestBase = () => ({ requestId: createRequestId(), protocolVersion: NATIVE_PROTOCOL_VERSION });
   try {
@@ -49,7 +51,7 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
   if (navigator.gpu) {
     try {
       webgpuOk = Boolean(await navigator.gpu.requestAdapter());
-    } catch { void 0; }
+    } catch (error) { log.debug('[Diagnostics] WebGPU adapter probe failed', error); }
   }
   setBadge(
     webgpuEl,
@@ -191,7 +193,7 @@ export function buildDiagnosticsText(info: DiagnosticsSnapshot): string {
 }
 
 export async function collectVideoDiagnostics(tabId: number): Promise<VideoDiagnostics[]> {
-  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(error => { log.debug('[Diagnostics] Frame enumeration failed', error); return null; });
   const frameIds = frames?.map(frame => frame.frameId) ?? [0];
   const replies = await Promise.all(frameIds.map(async frameId => {
     let timer: ReturnType<typeof setTimeout> | undefined;

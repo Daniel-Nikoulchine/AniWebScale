@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 import type { NativeConfiguration } from '../native/protocol';
 import type { NativeFallbackReason, NativeFallbackRequest } from '../shared/native-fallback-request';
 import {
@@ -52,7 +53,7 @@ export function createNativeSessionClient(send: Send = message => chrome.runtime
       return parseStatusResponse(await send(enhancementClaimMessage(videoId)));
     },
     async release(videoId) {
-      await send(enhancementReleaseMessage(videoId)).catch(() => undefined);
+      await send(enhancementReleaseMessage(videoId)).catch(error => { log.debug('[NativeSession] Release message failed', error); });
     },
     async requestFallback(input) {
       const pending = { stopRequested: false };
@@ -68,7 +69,7 @@ export function createNativeSessionClient(send: Send = message => chrome.runtime
         if (response.ok && pending.stopRequested) {
           if (response.sessionId !== undefined) {
             await send(nativeStopMessage({ sessionId: response.sessionId, videoId: input.videoId }))
-              .catch(() => undefined);
+              .catch(error => { log.debug('[NativeSession] Stop-after-fallback message failed', error); });
           }
           return {
             ok: false,
@@ -112,7 +113,7 @@ export function createNativeSessionClient(send: Send = message => chrome.runtime
       return parseStatusResponse(await send(nativeUpdateConfigurationMessage(input)));
     },
     async sendPlaybackState(input) {
-      await send(nativePlaybackStateMessage(input)).catch(() => undefined);
+      await send(nativePlaybackStateMessage(input)).catch(error => { log.debug('[NativeSession] Playback-state message failed', error); });
     },
   };
 }

@@ -17,7 +17,7 @@ import type {
 interface PipelineDescriptor {
   device: GPUDevice;
   inputTexture: GPUTexture;
-  params?: { [key: string]: unknown };
+  params?: { [key: string]: unknown } | undefined;
 }
 
 type OverlayKind = 'soft' | 'depth';
@@ -76,7 +76,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
   protected pipelines: Anime4KPipeline[] = [];
 
   public async prepare(): Promise<void> {
-    await Promise.all(this.pipelines.map(pipeline => pipeline.prepare?.()));
+    await Promise.all(this.pipelines.map(pipeline => pipeline.prepare?.() ?? Promise.resolve()));
   }
 
   public pass(encoder: GPUCommandEncoder): void {
@@ -84,7 +84,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
   }
 
   public getOutputTexture(): GPUTexture {
-    return this.pipelines[this.pipelines.length - 1].getOutputTexture();
+    return this.pipelines[this.pipelines.length - 1]!.getOutputTexture();
   }
 
   public destroy(): void {
@@ -125,11 +125,11 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
   ): void {
     const layers: GPUTexture[][] = [];
     for (let layer = 0; layer < topology.layers; layer += 1) {
-      const inputs = layer === 0 ? [inputTexture] : layers[layer - 1];
+      const inputs = layer === 0 ? [inputTexture] : layers[layer - 1]!;
       layers.push(this.convGroup(
         device,
         inputs,
-        layerKeys(topology, layer).map(key => kernels[key]),
+        layerKeys(topology, layer).map(key => kernels[key]!),
         `${topology.prefix}_conv_${layer}`,
       ));
     }
@@ -147,18 +147,18 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
       const outputs = this.convGroup(device, features, [optimized], `${topology.prefix}_output`);
       this.pipelines.push(new Overlay({
         device,
-        inputTextures: [inputTexture, outputs[0]],
+        inputTextures: [inputTexture, outputs[0]!],
         outputTextureSize: [inputTexture.width, inputTexture.height],
         name: `${topology.prefix}_overlay`,
       }));
       return;
     }
 
-    const finalShaders = finalKeys(topology).map(key => kernels[key]);
+    const finalShaders = finalKeys(topology).map(key => kernels[key]!);
     const expanded = finalShaders.length === 3
       ? fuseConvShaders(finalShaders, { expandDepth: true })
       : finalShaders.length === 1
-        ? expandSingleDepthConvShader(finalShaders[0])
+        ? expandSingleDepthConvShader(finalShaders[0]!)
         : null;
     if (expanded) {
       this.pipelines.push(new FusedFinalDepthConv2d({
@@ -173,7 +173,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     const outputs = this.convGroup(device, features, finalShaders, `${topology.prefix}_output`);
     this.pipelines.push(new FusedDepthOverlay({
       device,
-      diffTextures: outputs.length === 3 ? outputs : [outputs[0], outputs[0], outputs[0]],
+      diffTextures: outputs.length === 3 ? outputs : [outputs[0]!, outputs[0]!, outputs[0]!],
       originTexture: inputTexture,
       name: `${topology.prefix}_depth_overlay`,
     }));
@@ -196,5 +196,5 @@ export function createGeneratedPipelineClass(
   className: 'CNNSoftUL' | 'DenoiseCNNx2M' | 'DenoiseCNNx2UL',
   kernels: GeneratedKernelSet,
 ): PipelineConstructor {
-  return pipelineFromTopology(TOPOLOGIES[className], kernels);
+  return pipelineFromTopology(TOPOLOGIES[className]!, kernels);
 }

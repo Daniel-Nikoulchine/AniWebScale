@@ -35,7 +35,7 @@ export function withRealEsrganCode(error: Error, code: RealEsrganErrorCode): Rea
 
 export function realEsrganErrorCodeOf(error: unknown): RealEsrganErrorCode | null {
   if (!error || typeof error !== 'object' || !('code' in error)) return null;
-  const code = (error as { code: unknown }).code;
+  const code = (error).code;
   return typeof code === 'string'
     && (Object.values(REALESRGAN_ERROR_CODES) as string[]).includes(code)
     ? (code as RealEsrganErrorCode)

@@ -11,7 +11,7 @@ export interface PixelsWasmModule {
   acc_output_len: () => number;
 }
 
-export interface PixelsComposeTile {
+interface PixelsComposeTile {
   x: number;
   y: number;
   width: number;

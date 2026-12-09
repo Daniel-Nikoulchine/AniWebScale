@@ -1,6 +1,6 @@
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry';
 import { packedRgbaView } from './realesrgan-pixels';
-import { cachedFeatherRamp, extractTilePlanar, splitBatchedOutput } from './realesrgan-compose-kernels';
+import { extractTilePlanar } from './realesrgan-compose-kernels';
 import { composePlanarTilesWasm, readyPixelsModule } from './pixels-wasm';
 
 function packPlanarRgba(
@@ -98,22 +98,6 @@ interface ComposedResult {
   height: number;
 }
 
-export function extractTileRgb(
-  inputRgb: Float32Array,
-  sourceWidth: number,
-  sourceHeight: number,
-  x: number,
-  y: number,
-  tileWidth: number,
-  tileHeight: number,
-): Float32Array {
-  return extractTilePlanar(inputRgb, sourceWidth, sourceHeight, x, y, tileWidth, tileHeight);
-}
-
-export function featherRamp(length: number, featherWindow: number): Float32Array {
-  return cachedFeatherRamp(length, featherWindow);
-}
-
 export interface InferredTile {
   x: number;
   y: number;
@@ -140,7 +124,7 @@ export async function inferTiledResults(options: ComposeOptions): Promise<TiledI
   const featherWindow = featherWindowForOverlap(geometry.overlap);
   const tiles: InferredTile[] = [];
   for (const tile of plan.tiles) {
-    const tileRgb = extractTileRgb(inputRgb, width, height, tile.x, tile.y, tile.width, tile.height);
+    const tileRgb = extractTilePlanar(inputRgb, width, height, tile.x, tile.y, tile.width, tile.height);
     const rgb = await infer(tileRgb, tile.width, tile.height);
     tiles.push({ x: tile.x, y: tile.y, width: tile.width, height: tile.height, rgb });
   }
@@ -153,13 +137,6 @@ export function isSingleFullCoverTile(tiled: TiledInferenceResult): boolean {
   return tile.x === 0 && tile.y === 0
     && tile.width * 4 === tiled.outWidth && tile.height * 4 === tiled.outHeight
     && tile.rgb.length === 3 * tiled.outWidth * tiled.outHeight;
-}
-
-export function splitBatchedOutputTiles(
-  batched: Float32Array,
-  tiles: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
-): InferredTile[] {
-  return splitBatchedOutput(batched, tiles);
 }
 
 export function composeTileResults(

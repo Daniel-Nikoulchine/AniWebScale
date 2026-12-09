@@ -1,6 +1,6 @@
 export const ortShapePinningBegin = 'ort-shape-pinning-begin';
 
-export type FreeDimensionOverrides = {
+type FreeDimensionOverrides = {
   batch_size: number;
   height: number;
   width: number;
@@ -10,7 +10,7 @@ export type FreeDimensionOverrides = {
   readonly [dimensionName: string]: number;
 };
 
-export interface OrtShapeSpec {
+interface OrtShapeSpec {
   batchSize: number;
   height: number;
   width: number;

@@ -3,9 +3,8 @@ import { getSettings } from '../utils/settings';
 import { VideoEnhancer } from './video-enhancer';
 import { fullscreenContext } from './fullscreen-context';
 import { ANIME4K_APPLIED_ATTR } from '../constants';
-import { debug } from '../utils/debug-log';
 import { walkElementTree, walkTree } from './dom-tree-walker';
-import { log } from '../utils/logger';
+import { debug, log } from '../utils/logger';
 
 const mediaEventsToWatch = ['loadedmetadata', 'play', 'playing', 'canplay'] as const;
 
@@ -166,7 +165,7 @@ class VideoDiscovery {
     this.initializationPromise = operation;
     void operation.finally(() => {
       if (this.initializationPromise === operation) this.initializationPromise = null;
-    }).catch(() => undefined);
+    }).catch(error => { log.debug('Page initialization cleanup failed', error); });
     return operation;
   }
 
@@ -211,11 +210,10 @@ export async function reapplySettings(): Promise<SettingsReapplyResult> {
   for (const video of getAllManagedVideos()) {
     const enhancer = getEnhancer(video);
     if (!enhancer) continue;
-    const isActive = enhancer.isActive();
 
     try {
       await enhancer.updateSettings(newSettings);
-      if (isActive) updatedCount += 1;
+      updatedCount += 1;
     } catch (error) {
       log.error('[Anime4K] Failed to apply updated settings.', error);
       updateError = error instanceof Error ? error : new Error(String(error));
@@ -226,9 +224,9 @@ export async function reapplySettings(): Promise<SettingsReapplyResult> {
     return { status: 'ERROR', message: updateError.message };
   }
   if (updatedCount > 0) {
-    return { status: 'SUCCESS', message: `Updated ${updatedCount} active video(s).` };
+    return { status: 'SUCCESS', message: `Updated ${updatedCount} video(s).` };
   }
-  return { status: 'NO_ACTION', message: 'No active instance needed an update.' };
+  return { status: 'SUCCESS', message: 'Anime4K is enabled.' };
 }
 
 const enhancerMap = new Map<HTMLVideoElement, VideoEnhancer>();
@@ -302,7 +300,7 @@ export function stashEnhancer(enhancer: VideoEnhancer): boolean {
     const index = stash.indexOf(item);
     if (index !== -1) {
       const [stashed] = stash.splice(index, 1);
-      stashed.enhancer.destroy();
+      stashed?.enhancer.destroy();
     }
   }, STASH_TTL);
 
@@ -319,7 +317,7 @@ export function findAndUnstashEnhancer(video: HTMLVideoElement): VideoEnhancer |
     return null;
   }
 
-  const stashedItem = stash[index];
+  const stashedItem = stash[index]!;
   debug(`Found stashed enhancer for ${mediaKey}. Re-attaching.`);
   clearTimeout(stashedItem.cleanupTimer);
   stash.splice(index, 1);

@@ -55,7 +55,7 @@ export async function describeSiteAccess(input: string | undefined): Promise<Sit
 }
 
 async function synchronizeSiteAccess(): Promise<void> {
-  const response = await chrome.runtime.sendMessage(siteAccessSyncMessage());
+  const response: unknown = await chrome.runtime.sendMessage(siteAccessSyncMessage());
   const status = parseStatusResponse(response);
   if (!status.ok) throw new Error(status.message || 'Site access could not be applied.');
 }
@@ -174,7 +174,7 @@ export class IframeSiteAccessManager {
       if (tabId !== undefined) {
         try {
           await this.deps.inject(tabId);
-        } catch { void 0; }
+        } catch (error) { log.debug('[SiteAccess] Player-frame injection during access check failed', error); }
       }
       return { ok: true, outcome: 'injected' };
     }
@@ -260,9 +260,9 @@ export function createIframeSiteAccessManager(
     notify: (tabId, origin, outcome, applied) => {
       void chrome.tabs.sendMessage(
         tabId,
-        siteAccessResultMessage({ origin, outcome, applied }),
+        siteAccessResultMessage({ origin, outcome, ...(applied !== undefined ? { applied } : {}) }),
         { frameId: 0 },
-      ).catch(() => undefined);
+      ).catch(error => { log.debug('[SiteAccess] Player access notify failed', error); });
     },
     openGrantPage: (origin, tabId) => {
       setTimeout(() => {

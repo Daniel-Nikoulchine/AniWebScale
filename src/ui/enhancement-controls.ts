@@ -15,7 +15,7 @@ interface ToggleSpec {
   titleFallback: string;
   descriptionKey?: string;
   descriptionFallback?: string;
-  compact?: boolean;
+  compact?: boolean | undefined;
 }
 
 type SelectOption = { value: string; key: string; fallback: string };

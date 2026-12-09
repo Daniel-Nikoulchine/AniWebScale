@@ -72,7 +72,7 @@ export function planUniformTiles(
   return tiles;
 }
 
-export interface WorkerFrameGeometry {
+interface WorkerFrameGeometry {
   maxTileSize: number;
   overlap: number;
   singleTileMaxHeight: number;
@@ -94,13 +94,13 @@ export function planWorkerFrame(width: number, height: number): WorkerFrameGeome
 }
 export const tileGeometryEnd = 'tile-geometry-end';
 
-export interface TilePlanOptions {
+interface TilePlanOptions {
   maxTileSize: number;
   overlap: number;
   singleTileMaxHeight: number;
 }
 
-export interface TilePlan {
+interface TilePlan {
   sourceWidth: number;
   sourceHeight: number;
   tiles: GeometryTile[];

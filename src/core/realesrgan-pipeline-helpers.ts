@@ -6,6 +6,7 @@ import type { ReadbackFormat } from '../shared/realesrgan-readback';
 import type { PipelineGpuDevice } from './pipeline-types';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganInferenceRunner } from './realesrgan-worker-client';
+import { fullscreenQuadWGSL } from './renderer-presentation';
 
 interface RealEsrganTilingConfig {
   maxTileSize: number;
@@ -22,18 +23,6 @@ export const DEFAULT_REALESRGAN_TILING: RealEsrganTilingConfig = {
 export const POOL_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 
 export const FATAL_INFERENCE_FAILURES = 4;
-
-export function errorMessage(error: unknown): string {
-  try {
-    const message = (error as { message?: unknown })?.message;
-    if (typeof message === 'string' && message) return message;
-  } catch { void 0; }
-  try {
-    return String(error);
-  } catch {
-    return '<unreadable cross-compartment error>';
-  }
-}
 
 export function errorStack(error: unknown): string {
   try {
@@ -80,27 +69,7 @@ export function loadOrtTensor(): Promise<OrtTensorConstructor> {
 }
 
 export const downscaleWGSL = `
-struct VertexOutput {
-  @builtin(position) position: vec4f,
-  @location(0) uv: vec2f,
-}
-
-@vertex
-fn vertexMain(@builtin(vertex_index) index: u32) -> VertexOutput {
-  const positions = array(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0)
-  );
-  const uvs = array(
-    vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0),
-    vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0)
-  );
-  var output: VertexOutput;
-  output.position = vec4f(positions[index], 0.0, 1.0);
-  output.uv = uvs[index];
-  return output;
-}
-
+${fullscreenQuadWGSL}
 @group(0) @binding(0) var sourceSampler: sampler;
 @group(0) @binding(1) var sourceTexture: texture_2d<f32>;
 
@@ -115,7 +84,7 @@ export interface PipelineDescriptor {
   inputTexture: GPUTexture;
   nativeDimensions?: { width: number; height: number };
   targetDimensions?: { width: number; height: number };
-  params?: { [key: string]: unknown };
+  params?: { [key: string]: unknown } | undefined;
   onDeviceContextLost?: () => void;
   onFatalInferenceFailure?: () => void;
 }

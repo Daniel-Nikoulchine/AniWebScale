@@ -1,5 +1,6 @@
+import { errorMessage } from './shared/error-message';
 import { createAsyncSerializer, fireAndForget } from './shared/async-serializer';
-import { parseRuntimeRequest } from './shared/runtime-messages';
+import { parseHttpOrigin, parseRuntimeRequest } from './shared/runtime-messages';
 import {
   requestNativeConsent,
   resetNativeConsent,
@@ -57,7 +58,7 @@ async function sendToFrame<T = unknown>(
   frameId: number,
   message: unknown,
 ): Promise<T> {
-  return chrome.tabs.sendMessage(tabId, message, { frameId }) as Promise<T>;
+  return chrome.tabs.sendMessage<unknown, T>(tabId, message, { frameId });
 }
 
 async function requestOriginConsent(tabId: number, origin: string): Promise<boolean> {
@@ -66,11 +67,35 @@ async function requestOriginConsent(tabId: number, origin: string): Promise<bool
 
 const iframeSiteAccess = createIframeSiteAccessManager(() => updateSiteAccess());
 
-function requestFrameSiteAccess(
+function isOwnSender(sender: chrome.runtime.MessageSender): boolean {
+  return typeof sender.id === 'string'
+    && sender.id.length > 0
+    && sender.id === chrome.runtime.id;
+}
+
+function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
+  return isOwnSender(sender)
+    && typeof sender.url === 'string'
+    && sender.url.startsWith(chrome.runtime.getURL(''));
+}
+
+async function requestFrameSiteAccess(
   origin: string,
   sender: chrome.runtime.MessageSender,
 ): Promise<FrameAccessReply> {
-  return iframeSiteAccess.handle(origin, sender.tab?.id);
+  const tabId = sender.tab?.id;
+  const requestedOrigin = parseHttpOrigin(origin);
+  if (tabId === undefined || (sender.frameId ?? 0) !== 0 || !isOwnSender(sender) || !requestedOrigin) {
+    return { ok: false, message: 'Player origin is not a frame of this tab.' };
+  }
+  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(error => { log.debug('[Background] Frame enumeration failed', error); return null; });
+  const frameOrigins = (frames ?? [])
+    .map(frame => parseHttpOrigin(frame.url))
+    .filter((candidate): candidate is string => candidate !== null);
+  if (!frameOrigins.includes(requestedOrigin)) {
+    return { ok: false, message: 'Player origin is not a frame of this tab.' };
+  }
+  return iframeSiteAccess.handle(origin, tabId);
 }
 
 async function checkOnboarding(): Promise<void> {
@@ -116,7 +141,7 @@ export async function handleBackgroundMessage(
         await nativeSession.updateConfigurationFromControlMessage(message, sender);
         return { ok: true };
       } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+        return { ok: false, message: errorMessage(error) };
       }
     }
 
@@ -127,10 +152,16 @@ export async function handleBackgroundMessage(
       return nativeSession.playbackStateFromControlMessage(message, sender);
 
     case 'NATIVE_RESET_CONSENT':
+      if (!isExtensionPageSender(sender)) {
+        return { ok: false, message: 'Only extension pages may reset native consent.' };
+      }
       await resetNativeConsent(message.origin);
       return { ok: true };
 
     case 'SETTINGS_UPDATED': {
+      if (!isExtensionPageSender(sender)) {
+        return { ok: false, applied: false, message: 'Only extension pages may update settings.' };
+      }
       const extensionEnabled = await isExtensionEnabled();
       if (!extensionEnabled) {
         await nativeSession.disableForSettings();
@@ -145,21 +176,32 @@ export async function handleBackgroundMessage(
     }
 
     case 'SITE_ACCESS_SYNC':
+      if (!isExtensionPageSender(sender)) {
+        return { ok: false, message: 'Only extension pages may synchronize site access.' };
+      }
       await updateSiteAccess();
       return { ok: true };
 
     case 'SITE_ACCESS_IFRAME_REQUEST':
       return requestFrameSiteAccess(message.origin, sender);
 
-    case 'REALESRGAN_HTTP_INFO':
+    case 'REALESRGAN_HTTP_INFO': {
+      const senderOrigin = parseHttpOrigin(sender.origin ?? sender.url);
+      if (!isOwnSender(sender) || sender.tab?.id === undefined || !senderOrigin) {
+        return { ok: false, message: 'HTTP endpoint info is only available to granted content scripts.' };
+      }
+      if (!await isExtensionEnabled()) {
+        return { ok: false, message: 'AniWebScale is disabled.' };
+      }
       return realEsrganHttpInfo();
+    }
   }
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   void handleBackgroundMessage(request, sender).then(sendResponse, error => {
     log.error('[Background] Message handler failed.', error);
-    sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
+    sendResponse({ ok: false, message: errorMessage(error) });
   });
   return true;
 });

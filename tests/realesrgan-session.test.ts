@@ -6,15 +6,12 @@ describe('buildCascadeLevels', () => {
     expect(buildCascadeLevels(8)).toEqual([
       { numThreads: 8, executionProviders: ['webgpu', 'wasm'] },
       { numThreads: 1, executionProviders: ['webgpu', 'wasm'] },
-      { numThreads: 8, executionProviders: ['wasm'] },
-      { numThreads: 1, executionProviders: ['wasm'] },
     ]);
   });
 
   it('collapses duplicate levels when already single-threaded', () => {
     expect(buildCascadeLevels(1)).toEqual([
       { numThreads: 1, executionProviders: ['webgpu', 'wasm'] },
-      { numThreads: 1, executionProviders: ['wasm'] },
     ]);
   });
 });

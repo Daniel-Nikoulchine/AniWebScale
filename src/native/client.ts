@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import {
   isNativeEvent,
   NativeErrorEvent,
@@ -43,6 +44,24 @@ class NativeRequestError extends Error {
   }
 }
 
+export async function hasNativeMessagingPermission(): Promise<boolean> {
+  if (typeof chrome.permissions?.contains !== 'function') return true;
+  try {
+    return await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
+  } catch {
+    return false;
+  }
+}
+
+export async function requestNativeMessagingPermission(): Promise<boolean> {
+  if (typeof chrome.permissions?.request !== 'function') return false;
+  try {
+    return await chrome.permissions.request({ permissions: ['nativeMessaging'] });
+  } catch {
+    return false;
+  }
+}
+
 export class NativeMessagingClient {
   private port: chrome.runtime.Port | null = null;
   private readonly pending = new Map<string, PendingRequest>();
@@ -61,7 +80,7 @@ export class NativeMessagingClient {
       this.port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
     } catch (error) {
       this.port = null;
-      throw new NativeHostUnavailableError(error instanceof Error ? error.message : String(error));
+      throw new NativeHostUnavailableError(errorMessage(error));
     }
 
     this.port.onMessage.addListener(this.handleMessage);
@@ -97,7 +116,7 @@ export class NativeMessagingClient {
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(request.requestId);
-        reject(new NativeHostUnavailableError(error instanceof Error ? error.message : String(error)));
+        reject(new NativeHostUnavailableError(errorMessage(error)));
       }
     });
   }
@@ -128,7 +147,7 @@ export class NativeMessagingClient {
       return;
     }
 
-    const nativeError = message.type === 'error' ? message as NativeErrorEvent : null;
+    const nativeError = message.type === 'error' ? message : null;
     const requestId = 'requestId' in message ? message.requestId : undefined;
     if (requestId) {
       const pending = this.pending.get(requestId);

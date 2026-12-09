@@ -1,3 +1,4 @@
+import { log } from '../utils/logger';
 import { getFullscreenElement } from '../shared/fullscreen-video';
 import {
   parseSiteAccessIframeResponse,
@@ -69,11 +70,11 @@ function requestPlayerFrameAccess(origin: string): void {
       const parsed = parseSiteAccessIframeResponse(response);
       if (parsed.ok && parsed.outcome === 'prompting' && isIframeElement(getFullscreenElement())) {
         try {
-          document.exitFullscreen()?.catch(() => undefined);
-        } catch { void 0; }
+          document.exitFullscreen()?.catch(error => { log.debug('[SiteAccess] exitFullscreen failed', error); });
+        } catch (error) { log.debug('[SiteAccess] exitFullscreen failed', error); }
       }
     })
-    .catch(() => undefined);
+    .catch(error => { log.debug('[SiteAccess] Iframe access probe failed', error); });
 }
 
 function installEmbeddedPlayerObserver(): void {

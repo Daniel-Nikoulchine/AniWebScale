@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGeneratedPipelineClass } from '../src/shared/generated-pipelines';
+import { createGeneratedPipelineClass } from '../src/shared/anime4k-pipelines';
 import type { GeneratedKernelSet } from '../src/core/pipeline-types';
 
 function gpuTexture(width: number, height: number): GPUTexture {

@@ -39,21 +39,21 @@ declare module 'anime4k-webgpu/core' {
 }
 
 declare module 'anime4k-webgpu/quality-m' {
-  export const CNNM: unknown;
-  export const CNNSoftM: unknown;
-  export const CNNx2M: unknown;
+  export const CNNM: import('./core/pipeline-types').PipelineConstructor;
+  export const CNNSoftM: import('./core/pipeline-types').PipelineConstructor;
+  export const CNNx2M: import('./core/pipeline-types').PipelineConstructor;
 }
 
 declare module 'anime4k-webgpu/quality-vl' {
-  export const CNNVL: unknown;
-  export const CNNSoftVL: unknown;
-  export const CNNx2VL: unknown;
-  export const DenoiseCNNx2VL: unknown;
+  export const CNNVL: import('./core/pipeline-types').PipelineConstructor;
+  export const CNNSoftVL: import('./core/pipeline-types').PipelineConstructor;
+  export const CNNx2VL: import('./core/pipeline-types').PipelineConstructor;
+  export const DenoiseCNNx2VL: import('./core/pipeline-types').PipelineConstructor;
 }
 
 declare module 'anime4k-webgpu/quality-ul' {
-  export const CNNUL: unknown;
-  export const CNNx2UL: unknown;
+  export const CNNUL: import('./core/pipeline-types').PipelineConstructor;
+  export const CNNx2UL: import('./core/pipeline-types').PipelineConstructor;
 }
 
 declare module 'anime4k-model/cnn-soft-ul' {

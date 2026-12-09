@@ -16,11 +16,10 @@ import {
   pipelineAfterSubmit,
   pipelineDestroy,
   pipelineOutputDimensions,
-  pipelinePhaseStats,
-  pipelineSkippedFrames,
 } from './pipeline-types';
-import { OverloadTracker } from './render-stats';
 import type { FrameGenerationHistory } from './frame-generation';
+import { FrameStatsRecorder } from './frame-stats';
+import { PresentationHistory } from './presentation-history';
 import { EventScope } from '../shared/event-scope';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import { log } from '../utils/logger';
@@ -38,7 +37,7 @@ import {
 } from './renderer-device';
 export { PRESENT_CURRENT_FRAME, PRESENT_INTERMEDIATE_FRAME, PRESENT_PREVIOUS_FRAME };
 
-export interface RendererGpuProvider {
+interface RendererGpuProvider {
   requestAdapter(options?: GPURequestAdapterOptions): Promise<GPUAdapter | null>;
   getPreferredCanvasFormat?(): GPUTextureFormat;
   requestDevice?(adapter: GPUAdapter): Promise<GPUDevice>;
@@ -63,8 +62,8 @@ export class Renderer {
   private effects: EnhancementEffect[];
   private targetDimensions: Dimensions;
   private frameGenerationEnabled: boolean;
-  private readonly onError?: (error: Error) => void;
-  private readonly onFirstFrameRendered?: (source: HTMLVideoElement) => void;
+  private readonly onError?: ((error: Error) => void) | undefined;
+  private readonly onFirstFrameRendered?: ((source: HTMLVideoElement) => void) | undefined;
   private readonly onStats?: RendererOptions['onStats'];
 
   private device!: GPUDevice;
@@ -81,9 +80,7 @@ export class Renderer {
   private presentationSampler: GPUSampler | null = null;
   private presentationUniform: GPUBuffer | null = null;
   private presentationFinalTexture: GPUTexture | null = null;
-  private presentationHistoryTextures: [GPUTexture, GPUTexture] | null = null;
-  private presentationHistoryBindGroups: [GPUBindGroup, GPUBindGroup] | null = null;
-  private presentationHistoryIndex = 0;
+  private presentationHistory: PresentationHistory | null = null;
   private frameGenerationHistory: FrameGenerationHistory | null = null;
   private frameGenerationHistoryReady = false;
   private generatedFrameAnimationId: number | null = null;
@@ -115,15 +112,34 @@ export class Renderer {
   private readonly playbackStoppedHandler = () => this.handlePlaybackStopped();
   private readonly videoEvents = new EventScope();
 
-  private renderedSinceSample = 0;
-  private statsWindowStarted = performance.now();
-  private smoothedRenderMs = 0;
-  private droppedFrames = 0;
-  private realesrganSkippedHighWater = 0;
-  private lastStatsEmit = 0;
   private lastCallbackMediaTime: number | null = null;
-  private frameBudgetMs = 1000 / 24;
-  private readonly overloadTracker = new OverloadTracker();
+  private frameStats: FrameStatsRecorder | null = null;
+
+  private get statsRecorder(): FrameStatsRecorder {
+    return this.frameStats ??= new FrameStatsRecorder({
+      pipelines: () => this.pipelines,
+      finalTexture: () => this.finalTexture,
+      onStats: () => this.onStats,
+      phaseStats: () => this.collectRealesrganPhaseStats(),
+      skippedFrames: () => this.collectRealesrganSkipped(),
+    });
+  }
+
+  private get droppedFrames(): number {
+    return this.statsRecorder.droppedFrames;
+  }
+
+  private set droppedFrames(value: number) {
+    this.statsRecorder.droppedFrames = value;
+  }
+
+  private get frameBudgetMs(): number {
+    return this.statsRecorder.frameBudgetMs;
+  }
+
+  private set frameBudgetMs(value: number) {
+    this.statsRecorder.frameBudgetMs = value;
+  }
 
   private constructor(options: RendererOptions) {
     this.video = options.video;
@@ -238,7 +254,7 @@ export class Renderer {
   private createSourceTexture(): void {
     try {
       this.videoFrameTexture?.destroy();
-    } catch { void 0; }
+    } catch (error) { log.debug('[Renderer] Previous source texture destroy failed', error); }
     this.videoFrameTexture = this.device.createTexture({
       label: 'Anime4K video frame',
       size: [Math.max(1, this.video.videoWidth), Math.max(1, this.video.videoHeight), 1],
@@ -251,19 +267,19 @@ export class Renderer {
     this.sourceFormatStale = false;
   }
 
-  private async detectSourceTextureFormat(): Promise<GPUTextureFormat> {
-    if (this.video.readyState < this.video.HAVE_CURRENT_DATA) return this.sourceTextureFormat;
+  private detectSourceTextureFormat(): Promise<GPUTextureFormat> {
+    if (this.video.readyState < this.video.HAVE_CURRENT_DATA) return Promise.resolve(this.sourceTextureFormat);
     try {
       const frame = this.gpu.createVideoFrame
         ? this.gpu.createVideoFrame(this.video)
         : new VideoFrame(this.video);
       try {
-        return isHighBitVideoFrameFormat(frame.format) ? 'rgba16float' : 'rgba8unorm';
+        return Promise.resolve(isHighBitVideoFrameFormat(frame.format) ? 'rgba16float' : 'rgba8unorm');
       } finally {
         frame.close();
       }
     } catch {
-      return 'rgba8unorm';
+      return Promise.resolve('rgba8unorm');
     }
   }
 
@@ -293,7 +309,7 @@ export class Renderer {
     this.buildingPipelineTextures = pipelineTextures;
     try {
       for (let index = 0; index < scheduled.effects.length; index += 1) {
-        const effect = scheduled.effects[index];
+        const effect = scheduled.effects[index]!;
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (this.destroyed) throw new Error('Renderer was destroyed while compiling enhancement shaders.');
         const Constructor = await loadPipelineConstructor(effect.className);
@@ -343,7 +359,7 @@ export class Renderer {
     this.pipelines.forEach(pipeline => {
       try {
         pipelineDestroy(pipeline);
-      } catch { void 0; }
+      } catch (error) { log.debug('[Renderer] Pipeline destroy failed', error); }
     });
     this.destroyPipelineTextures(this.pipelineTextures);
     this.pipelineTextures = pipelineTextures;
@@ -360,7 +376,7 @@ export class Renderer {
     for (const texture of textures) {
       try {
         texture.destroy();
-      } catch { void 0; }
+      } catch (error) { log.debug('[Renderer] Pipeline texture destroy failed', error); }
     }
     textures.clear();
   }
@@ -478,50 +494,7 @@ export class Renderer {
   }
 
   private recordStats(renderMs: number): void {
-    const now = performance.now();
-    this.smoothedRenderMs = this.smoothedRenderMs === 0
-      ? renderMs
-      : this.smoothedRenderMs * 0.8 + renderMs * 0.2;
-    this.renderedSinceSample += 1;
-
-    if (now - this.lastStatsEmit >= 500) {
-      const elapsed = Math.max(1, now - this.statsWindowStarted);
-      const presentationFps = this.renderedSinceSample * 1000 / elapsed;
-      const realesrgan = this.collectRealesrganPhaseStats();
-      const skippedTotal = this.collectRealesrganSkipped();
-      let warning: boolean;
-
-      if (realesrgan && realesrgan.count > 0) {
-        realesrgan.enhancedFps = realesrgan.count * 1000 / elapsed;
-        warning = this.overloadTracker.recordSample(
-          realesrgan.inferMs > this.frameBudgetMs || realesrgan.enhancedFps < presentationFps * 0.7,
-          now,
-        );
-        this.onStats?.({
-          fps: presentationFps,
-          renderMs: this.smoothedRenderMs,
-          droppedFrames: this.droppedFrames + skippedTotal,
-          warning,
-          realesrgan,
-          frameBudgetMs: this.frameBudgetMs,
-        });
-      } else {
-        warning = this.overloadTracker.recordSample(
-          this.smoothedRenderMs > this.frameBudgetMs,
-          now,
-        );
-        this.onStats?.({
-          fps: presentationFps,
-          renderMs: this.smoothedRenderMs,
-          droppedFrames: this.droppedFrames,
-          warning,
-          frameBudgetMs: this.frameBudgetMs,
-        });
-      }
-      this.lastStatsEmit = now;
-      this.statsWindowStarted = now;
-      this.renderedSinceSample = 0;
-    }
+    this.statsRecorder.record(renderMs);
   }
 
   private runAfterSubmit(): void {
@@ -529,23 +502,11 @@ export class Renderer {
   }
 
   private collectRealesrganPhaseStats(): RealEsrganPhaseStats | null {
-    let firstReported: RealEsrganPhaseStats | null = null;
-    for (const pipeline of this.pipelines) {
-      const stats = pipelinePhaseStats(pipeline);
-      if (!stats) continue;
-      if (pipeline.getOutputTexture() === this.finalTexture) return stats;
-      firstReported ??= stats;
-    }
-    return firstReported;
+    return this.statsRecorder.collectRealesrganPhaseStats();
   }
 
   private collectRealesrganSkipped(): number {
-    let total = 0;
-    for (const pipeline of this.pipelines) {
-      total += pipelineSkippedFrames(pipeline);
-    }
-    if (total > this.realesrganSkippedHighWater) this.realesrganSkippedHighWater = total;
-    return this.realesrganSkippedHighWater;
+    return this.statsRecorder.collectRealesrganSkipped();
   }
 
   private startFrameCallbacks(): void {
@@ -649,7 +610,7 @@ export class Renderer {
         this.device.queue.onSubmittedWorkDone(),
         new Promise<void>(resolve => setTimeout(resolve, timeoutMs)),
       ]);
-    } catch { void 0; }
+    } catch (error) { log.debug('[Renderer] Queue idle wait failed', error); }
   }
 
   private enqueueStateUpdate(operation: () => Promise<void>): Promise<void> {
@@ -702,74 +663,28 @@ export class Renderer {
 
   private ensurePresentationHistory(enabled: boolean): FrameGenerationHistory | null {
     if (!enabled || !this.presentationFinalTexture) return null;
-    this.releasePresentationHistory();
-    const descriptor: GPUTextureDescriptor = {
-      label: 'Frame generation history',
-      size: [this.presentationFinalTexture.width, this.presentationFinalTexture.height, 1],
-      format: this.presentationFinalTexture.format,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    };
-    const first = this.device.createTexture(descriptor);
-    const second = this.device.createTexture(descriptor);
-    this.presentationHistoryTextures = [first, second];
-    this.presentationHistoryBindGroups = [
-      this.createPresentationHistoryBindGroup(first, second),
-      this.createPresentationHistoryBindGroup(second, first),
-    ];
-    this.presentationHistoryIndex = 0;
-    this.bindCurrentPresentation();
-    const thisRef = this;
-    return {
-      seed: encoder => {
-        thisRef.copyPresentationTextureTo(encoder, first);
-        thisRef.copyPresentationTextureTo(encoder, second);
-      },
-      capture: encoder => {
-        const textures = thisRef.presentationHistoryTextures;
-        if (!textures) return;
-        thisRef.copyPresentationTextureTo(encoder, thisRef.presentationHistoryIndex === 0 ? textures[1] : textures[0]);
-      },
-      swap: () => {
-        thisRef.presentationHistoryIndex = thisRef.presentationHistoryIndex === 0 ? 1 : 0;
-        thisRef.bindCurrentPresentation();
-      },
-    };
+    const history = this.presentationHistory ??= new PresentationHistory({
+      device: this.device,
+      sourceTexture: () => this.presentationFinalTexture,
+      presentationResources: () => (this.presentationBindGroupLayout && this.presentationSampler && this.presentationUniform)
+        ? {
+            layout: this.presentationBindGroupLayout,
+            sampler: this.presentationSampler,
+            uniform: this.presentationUniform,
+          }
+        : null,
+      onBind: () => this.bindCurrentPresentation(),
+    });
+    return history.ensure(this.presentationFinalTexture);
   }
 
   private releasePresentationHistory(): void {
-    for (const texture of this.presentationHistoryTextures ?? []) {
-      try {
-        texture.destroy();
-      } catch { void 0; }
-    }
-    this.presentationHistoryTextures = null;
-    this.presentationHistoryBindGroups = null;
-    this.presentationHistoryIndex = 0;
-  }
-
-  private createPresentationHistoryBindGroup(previous: GPUTexture, current: GPUTexture): GPUBindGroup {
-    return this.device.createBindGroup({
-      layout: this.presentationBindGroupLayout as GPUBindGroupLayout,
-      entries: [
-        { binding: 0, resource: this.presentationSampler as GPUSampler },
-        { binding: 1, resource: previous.createView() },
-        { binding: 2, resource: current.createView() },
-        { binding: 3, resource: { buffer: this.presentationUniform as GPUBuffer } },
-      ],
-    });
-  }
-
-  private copyPresentationTextureTo(encoder: GPUCommandEncoder, target: GPUTexture): void {
-    const source = this.presentationFinalTexture as GPUTexture;
-    encoder.copyTextureToTexture(
-      { texture: source },
-      { texture: target },
-      [source.width, source.height, 1],
-    );
+    this.presentationHistory?.release();
+    this.presentationHistory = null;
   }
 
   private bindCurrentPresentation(): void {
-    const history = this.presentationHistoryBindGroups?.[this.presentationHistoryIndex] ?? null;
+    const history = this.presentationHistory?.currentBindGroup() ?? null;
     if (history) {
       this.presentationBindGroup = history;
       return;
@@ -821,7 +736,7 @@ export class Renderer {
     this.releasePresentationHistory();
     try {
       this.presentationUniform?.destroy();
-    } catch { void 0; }
+    } catch (error) { log.debug('[Renderer] Presentation uniform destroy failed', error); }
     this.presentationUniform = null;
     this.presentationBindGroup = null;
   }

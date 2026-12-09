@@ -1,7 +1,8 @@
 import { log } from '../utils/logger';
 function moveNode(parent: Node, node: Node, before: Node | null): void {
-  if ('moveBefore' in parent && typeof parent.moveBefore === 'function' && node.isConnected) {
-    parent.moveBefore(node, before);
+  const moveBefore = (parent as { moveBefore?: unknown }).moveBefore;
+  if (typeof moveBefore === 'function' && node.isConnected) {
+    Reflect.apply(moveBefore, parent, [node, before]);
     return;
   }
   if (typeof HTMLVideoElement !== 'undefined' && node instanceof HTMLVideoElement && node.isConnected) {
@@ -54,7 +55,8 @@ function ensureExitHook(): void {
   Object.defineProperty(Document.prototype, 'exitFullscreen', {
     ...descriptor,
     value(this: Document): Promise<void> {
-      const result = Reflect.apply(native, this, []) as Promise<void>;
+      const resultValue: unknown = Reflect.apply(native, this, []);
+      const result = resultValue as Promise<void>;
       void Promise.resolve(result).then(() => {
         for (const listener of [...exitListeners]) {
           try {

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANIME4K_APPLIED_ATTR } from '../src/constants';
 import { initializeOnPage, reapplySettings } from '../src/core/video-manager';

@@ -1,4 +1,4 @@
-import { NativeMessagingClient } from '../native/client';
+import { hasNativeMessagingPermission, NativeMessagingClient, NativeHostUnavailableError } from '../native/client';
 import {
   type NativeCapabilitiesEvent,
   type NativeConfiguration,
@@ -34,6 +34,9 @@ export class NativeBridge {
     this.client = client;
     client.onEvent(event => onEvent(event, client));
     try {
+      if (!await hasNativeMessagingPermission()) {
+        throw new NativeHostUnavailableError('Native messaging permission has not been granted. Enable the native backend in the options page to grant it.');
+      }
       client.connect();
 
       const ready = await client.request({

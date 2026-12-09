@@ -24,6 +24,10 @@ export function resetActiveFullscreenLayout(): void {
   activeManager = null;
 }
 
+function claimActiveManager(manager: FullscreenLayoutManager): void {
+  activeManager = manager;
+}
+
 interface LayoutState {
   root: HTMLElement;
   video: HTMLVideoElement;
@@ -31,7 +35,7 @@ interface LayoutState {
   fullscreen: Element;
   rootStyles?: TemporaryInlineStyles;
   videoStyles?: TemporaryInlineStyles;
-  restoreSurface?: () => void;
+  restoreSurface?: (() => void) | undefined;
 }
 
 export class FullscreenLayoutManager {
@@ -64,7 +68,7 @@ export class FullscreenLayoutManager {
     const ancestors = playerAncestorPath(root, fullscreen);
     const state: LayoutState = { root, video: this.video, ancestors, fullscreen, restoreSurface: surface?.restore };
     this.state = state;
-    activeManager = this;
+    claimActiveManager(this);
     this.installStyle();
     document.documentElement?.setAttribute(ANIME4K_FULLSCREEN_DOCUMENT_ATTR, 'true');
     root.setAttribute(ANIME4K_FULLSCREEN_ROOT_ATTR, 'true');

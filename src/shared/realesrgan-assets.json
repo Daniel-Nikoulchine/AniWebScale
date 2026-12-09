@@ -3,9 +3,6 @@
   "classToModelFile": {
     "RealEsrganX4": "RealESR-AnimeVideo-v3_x4.onnx"
   },
-  "classToFp16ModelFile": {
-    "RealEsrganX4": "RealESR-AnimeVideo-v3_x4.fp16.onnx"
-  },
   "classToInt8ModelFile": {
     "RealEsrganX4": "RealESR-AnimeVideo-v3_x4.int8.static.onnx"
   },

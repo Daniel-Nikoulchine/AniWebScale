@@ -78,11 +78,18 @@ vi.mock('../src/site-access', () => ({
 function installChrome() {
   vi.stubGlobal('chrome', {
     runtime: {
+      id: 'test-extension-id',
       onMessage: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
       onInstalled: { addListener: vi.fn() },
-      getURL: (path: string) => path,
+      getURL: (path: string) => `chrome-extension://test-extension-id/${path}`,
       lastError: undefined,
+    },
+    webNavigation: {
+      getAllFrames: vi.fn(async () => [
+        { frameId: 0, url: 'https://a.example/watch' },
+        { frameId: 1, url: 'https://voe.sx/embed/abc' },
+      ]),
     },
     tabs: {
       onUpdated: { addListener: vi.fn() },
@@ -134,6 +141,9 @@ beforeEach(() => {
 });
 
 const senderFrom = (): chrome.runtime.MessageSender => ({
+  id: 'test-extension-id',
+  url: 'chrome-extension://test-extension-id/options.html',
+  origin: 'https://a.example',
   tab: { id: SESSION.tabId },
   frameId: SESSION.frameId,
 } as unknown as chrome.runtime.MessageSender);
@@ -283,5 +293,41 @@ describe('background message handler', () => {
       origin: 'chrome://settings',
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'Invalid player origin.' });
     expect(mocks.frameAccess.handle).not.toHaveBeenCalled();
+  });
+
+  it('denies extension-page-only messages from a content-script sender', async () => {
+    const contentSender = {
+      id: 'test-extension-id',
+      url: 'https://a.example/watch',
+      origin: 'https://a.example',
+      tab: { id: SESSION.tabId },
+      frameId: 0,
+    } as unknown as chrome.runtime.MessageSender;
+
+    await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, contentSender))
+      .resolves.toMatchObject({ ok: false, applied: false });
+    await expect(handleBackgroundMessage({ type: 'NATIVE_RESET_CONSENT', origin: 'https://a.example' }, contentSender))
+      .resolves.toMatchObject({ ok: false });
+    await expect(handleBackgroundMessage({ type: 'SITE_ACCESS_SYNC' }, contentSender))
+      .resolves.toMatchObject({ ok: false });
+    expect(mocks.resetConsent).not.toHaveBeenCalled();
+    expect(mocks.session.disableForSettings).not.toHaveBeenCalled();
+  });
+
+  it('denies player access requests for origins that are not frames of the tab', async () => {
+    await expect(handleBackgroundMessage({
+      type: 'SITE_ACCESS_IFRAME_REQUEST',
+      origin: 'https://not-a-frame.example',
+    }, senderFrom())).resolves.toEqual({
+      ok: false,
+      message: 'Player origin is not a frame of this tab.',
+    });
+    expect(mocks.frameAccess.handle).not.toHaveBeenCalled();
+  });
+
+  it('denies HTTP endpoint info without a granted content-script sender', async () => {
+    const outsider = { tab: { id: 99 }, frameId: 0 } as unknown as chrome.runtime.MessageSender;
+    await expect(handleBackgroundMessage({ type: 'REALESRGAN_HTTP_INFO' }, outsider))
+      .resolves.toMatchObject({ ok: false });
   });
 });

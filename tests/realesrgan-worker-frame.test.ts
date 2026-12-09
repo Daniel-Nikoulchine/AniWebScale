@@ -8,7 +8,7 @@ vi.hoisted(() => {
     __replies: replies,
   };
 });
-import * as workerNamespace from '../src/worker/realesrgan-inference-worker.js';
+import * as workerNamespace from '../src/worker/realesrgan-inference-worker';
 import type {
   WorkerInferMessage,
   WorkerInitMessage,

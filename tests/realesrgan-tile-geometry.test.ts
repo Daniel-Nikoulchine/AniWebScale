@@ -14,7 +14,7 @@ import {
 import {
   planUniformTiles as planWorkerTiles,
   defaultSingleTileMaxHeight as workerSingleTileMaxHeight,
-} from '../src/worker/realesrgan-inference-worker.js';
+} from '../src/worker/realesrgan-inference-worker';
 
 const GEOMETRIES: Array<[number, number]> = [
   [640, 360],

@@ -42,7 +42,7 @@ export class RealEsrganStagingSlots {
       if (!this.busy[candidate]) {
         this.busy[candidate] = true;
         this.cursor = (candidate + 1) % count;
-        return this.claims[candidate];
+        return this.claims[candidate]!;
       }
     }
     return null;

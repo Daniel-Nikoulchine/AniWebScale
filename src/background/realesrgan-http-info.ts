@@ -1,4 +1,6 @@
 
+import { errorMessage } from '../shared/error-message';
+import { hasNativeMessagingPermission } from '../native/client';
 import { NATIVE_HOST_NAME, NATIVE_PROTOCOL_VERSION } from '../native/protocol';
 import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesrgan-error-codes';
 
@@ -88,7 +90,7 @@ export class RealEsrganHttpInfoBroker {
       try {
         port = this.options.connectNative();
       } catch (error) {
-        resolve({ ok: false, message: error instanceof Error ? error.message : String(error) });
+        resolve({ ok: false, message: errorMessage(error) });
         return;
       }
       port.onDisconnect.addListener(() => {
@@ -152,7 +154,7 @@ export class RealEsrganHttpInfoBroker {
         });
       } catch (error) {
         cleanup();
-        resolve({ ok: false, message: error instanceof Error ? error.message : String(error) });
+        resolve({ ok: false, message: errorMessage(error) });
       }
     });
   }
@@ -160,7 +162,12 @@ export class RealEsrganHttpInfoBroker {
 
 export function createRealEsrganHttpInfoHandler(): () => Promise<RealEsrganHttpEndpoint> {
   const broker = new RealEsrganHttpInfoBroker({
-    connectNative: () => chrome.runtime.connectNative(NATIVE_HOST_NAME) as unknown as PortLike,
+    connectNative: () => chrome.runtime.connectNative(NATIVE_HOST_NAME),
   });
-  return () => broker.get();
+  return async () => {
+    if (!await hasNativeMessagingPermission()) {
+      return { ok: false, message: 'Native messaging permission has not been granted.' };
+    }
+    return broker.get();
+  };
 }

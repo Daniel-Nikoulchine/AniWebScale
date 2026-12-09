@@ -1,11 +1,11 @@
 import type {
   NativeConfiguration,
 } from './native/protocol';
-import { NATIVE_SESSION_VERSION } from './background/session-recovery';
+import { NATIVE_SESSION_VERSION } from './shared/native-session-recovery';
 
 export interface PreparedVideo {
   ok: boolean;
-  originalTitle?: string;
+  originalTitle?: string | undefined;
   intrinsicWidth?: number;
   intrinsicHeight?: number;
   targetWidth?: number;
@@ -30,7 +30,7 @@ export interface NativeSessionRecord {
   frameId: number;
   videoId: string;
   sourceWindowId?: number;
-  originalTitle?: string;
+  originalTitle?: string | undefined;
   configuration: NativeConfiguration;
 }
 

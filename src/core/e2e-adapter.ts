@@ -1,3 +1,5 @@
+import { log } from '../utils/logger';
+import { errorMessage } from '../shared/error-message';
 import { E2E_BRIDGE_ACTIONS, E2E_BRIDGE_MESSAGE, E2E_KNOBS, knobStorageFromBridge } from '../shared/realesrgan-e2e-knobs';
 import { getAllManagedVideos, getEnhancer } from './video-manager';
 import type { VideoEnhancer } from './video-enhancer';
@@ -5,18 +7,6 @@ import type { RenderStats } from '../types';
 
 const E2E_LOG_BUFFER: string[] = [];
 const E2E_LOG_BUFFER_CAP = 2000;
-
-function safeLogArg(value: unknown): string {
-  try {
-    const message = (value as { message?: unknown })?.message;
-    if (typeof message === 'string' && message.length > 0) return message;
-  } catch { void 0; }
-  try {
-    return String(value);
-  } catch {
-    return '<unreadable cross-compartment value>';
-  }
-}
 
 export function installLogForwarder(): void {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return;
@@ -27,7 +17,7 @@ export function installLogForwarder(): void {
         value: (...args: unknown[]) => {
           let text: string;
           try {
-            text = args.map(safeLogArg).join(' ');
+            text = args.map(errorMessage).join(' ');
           } catch {
             text = '<unreadable log args>';
           }
@@ -38,7 +28,7 @@ export function installLogForwarder(): void {
         writable: true,
         configurable: true,
       });
-    } catch { void 0; }
+    } catch (error) { log.debug('[E2E] Console patch failed', error); }
   }
 }
 
@@ -91,7 +81,7 @@ export function installLocalE2ETestBridge(): void {
           }
           Object.defineProperty(navigator.gpu, 'requestAdapter', {
             configurable: true,
-            value: async () => null,
+            value: () => Promise.resolve(null),
           });
         } else if (data.forceNoAdapter !== true && navigator.gpu) {
           const gpu = navigator.gpu as unknown as Record<string, unknown>;
@@ -138,7 +128,7 @@ export function installLocalE2ETestBridge(): void {
       result => window.postMessage({ type: E2E_BRIDGE_MESSAGE.RESPONSE, token, id: data.id, ok: true, ...result }, location.origin),
       error => window.postMessage({
         type: E2E_BRIDGE_MESSAGE.RESPONSE, token, id: data.id, ok: false,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       }, location.origin),
     );
   });

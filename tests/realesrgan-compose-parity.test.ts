@@ -8,7 +8,7 @@ import {
   composeSingleTileToRgba8,
   composeTilesToRgba8,
   downscaleRgba8Box,
-} from '../src/worker/realesrgan-inference-worker.js';
+} from '../src/worker/realesrgan-inference-worker';
 import {
   composeTileResults,
   rgbPlanarToPaddedRgba,

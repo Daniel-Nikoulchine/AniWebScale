@@ -1,3 +1,4 @@
+import { errorMessage } from '../shared/error-message';
 import {
   NativeHostUnavailableError,
   NativeMessagingClient,
@@ -30,8 +31,8 @@ import { calculateVideoCaptureRegion } from '../shared/popup-geometry';
 import {
   NATIVE_SESSION_VERSION,
   matchesExpectedNativeSession,
-  selectRecoveredSessionTab,
-} from './session-recovery';
+} from '../shared/native-session-recovery';
+import { NativeSessionRecovery } from './native-session-recovery';
 import {
   isNativePlaybackStateAuthorized,
   isNativeSessionControlAuthorized,
@@ -96,11 +97,21 @@ export class NativeSession {
   private fullscreenExitSessionId: string | null = null;
   private readonly playbackRequestIds = new Set<string>();
   private deps: SessionDependencies;
+  private readonly recovery: NativeSessionRecovery;
 
   constructor(deps: SessionDependencies) {
     this.store = new NativeSessionStore();
     this.bridge = deps.bridge ?? new NativeBridge();
     this.deps = deps;
+    this.recovery = new NativeSessionRecovery({
+      store: this.store,
+      bridge: this.bridge,
+      isExtensionEnabled: () => this.deps.isExtensionEnabled(),
+      onNativeEvent: this.onNativeEvent,
+      stopNativeSession: (reason, notifyHost, restoreBrowser) => (restoreBrowser === undefined
+        ? this.stopNativeSession(reason, notifyHost)
+        : this.stopNativeSession(reason, notifyHost, restoreBrowser)),
+    });
   }
 
   hasActiveSession(): boolean {
@@ -165,7 +176,7 @@ export class NativeSession {
         await this.stopNativeSession('Another video was selected.', true);
       } else {
         await this.deps.sendToFrame(previous.tabId, previous.frameId,
-          anime4kForceStopMessage(previous.videoId)).catch(() => undefined);
+          anime4kForceStopMessage(previous.videoId)).catch(error => { log.debug('[NativeSession] Force-stop message failed', error); });
       }
     }
     await this.store.persistActiveEnhancement(next);
@@ -251,7 +262,7 @@ export class NativeSession {
       return { ok: true, status: 'started', sessionId: session.sessionId };
     } catch (error) {
       const unavailable = error instanceof NativeHostUnavailableError;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       log.error('[NativeBridge] Failed to start the native renderer.', error);
       await this.stopNativeSession(message, true);
       return {
@@ -301,7 +312,7 @@ export class NativeSession {
     await new Promise<void>(resolve => setTimeout(resolve, 250));
     const captureMeasurement = asObjectReply<PopupMeasurement>(await this.deps.sendToFrame(
       session.tabId, session.frameId,
-      nativeMeasureFullscreenMessage({ sessionId: session.sessionId, videoId: session.videoId })).catch(() => null));
+      nativeMeasureFullscreenMessage({ sessionId: session.sessionId, videoId: session.videoId })).catch(error => { log.debug('[NativeSession] Fullscreen measurement failed', error); return null; }));
     if (!captureMeasurement?.ok || !captureMeasurement.videoRect) {
       throw new Error('Player fullscreen ended before native capture could start.');
     }
@@ -391,7 +402,7 @@ export class NativeSession {
           const targets = session.frameId === 0
             ? [0]
             : [session.frameId, 0];
-          await Promise.all(targets.map(frameId => this.deps.sendToFrame(session.tabId, frameId, message).catch(() => undefined)));
+          await Promise.all(targets.map(frameId => this.deps.sendToFrame(session.tabId, frameId, message).catch(error => { log.debug('[NativeSession] Broadcast message failed', error); })));
         }
       }
       return;
@@ -437,14 +448,14 @@ export class NativeSession {
           session.tabId,
           0,
           message,
-        ).catch(() => null);
+        ).catch(error => { log.debug('[NativeSession] Fullscreen-exit frame query failed', error); return null; });
         const sourceFrame = session.frameId === 0
           ? topFrame
           : await this.deps.sendToFrame<FullscreenExitFrameResponse>(
             session.tabId,
             session.frameId,
             message,
-          ).catch(() => null);
+          ).catch(error => { log.debug('[NativeSession] Fullscreen-exit frame query failed', error); return null; });
         const state = resolveFullscreenExitState(topFrame, sourceFrame);
         if (state === 'exited') {
           await this.runSerialized(() => this.stopNativeSession('Fullscreen exited.', true, true, session.sessionId));
@@ -460,7 +471,7 @@ export class NativeSession {
   private async sendSessionEvent(session: NativeSessionRecord, event: NativeEvent): Promise<void> {
     const scoped: SessionScopedNativeEvent = { ...event, sessionId: session.sessionId };
     await this.deps.sendToFrame(session.tabId, session.frameId,
-      nativeSessionEventMessage(scoped)).catch(() => undefined);
+      nativeSessionEventMessage(scoped)).catch(error => { log.debug('[NativeSession] Session event send failed', error); });
   }
 
   private async prepareDirectFullscreen(session: NativeSessionRecord): Promise<PreparedVideo> {
@@ -482,86 +493,18 @@ export class NativeSession {
     const restoreSession = nativeRestoreSessionMessage({
       sessionId: session.sessionId,
       nonce: session.nonce,
-      originalTitle: session.originalTitle,
+      ...(session.originalTitle !== undefined ? { originalTitle: session.originalTitle } : {}),
     });
-    await this.deps.sendToFrame(session.tabId, session.frameId, restoreSession).catch(() => undefined);
+    await this.deps.sendToFrame(session.tabId, session.frameId, restoreSession).catch(error => { log.debug('[NativeSession] Restore-session message failed', error); });
     await this.deps.sendToFrame(session.tabId, 0, nativeRestoreTitleMessage({
       sessionId: session.sessionId,
       nonce: session.nonce,
-      originalTitle: session.originalTitle,
-    })).catch(() => undefined);
-  }
-
-  private async findRecoveredSessionTab(session: NativeSessionRecord): Promise<chrome.tabs.Tab | null> {
-    const [tabs, windows] = await Promise.all([chrome.tabs.query({}), chrome.windows.getAll()]);
-    const windowTypes = new Map<number, string | undefined>();
-    for (const window of windows) {
-      if (window.id !== undefined) windowTypes.set(window.id, window.type);
-    }
-    const candidates = tabs
-      .filter((tab): tab is chrome.tabs.Tab & { id: number; windowId: number } => (
-        tab.id !== undefined && tab.windowId !== undefined
-      ))
-      .map(tab => ({
-        tab,
-        recovery: {
-          id: tab.id,
-          windowId: tab.windowId,
-          title: tab.title,
-          url: tab.url,
-          windowType: windowTypes.get(tab.windowId),
-        },
-      }));
-    const recovered = selectRecoveredSessionTab(
-      candidates.map(candidate => candidate.recovery),
-      session.nonce,
-    );
-    return recovered ? candidates.find(candidate => candidate.tab.id === recovered.id)?.tab ?? null : null;
+      ...(session.originalTitle !== undefined ? { originalTitle: session.originalTitle } : {}),
+    })).catch(error => { log.debug('[NativeSession] Restore-title message failed', error); });
   }
 
   async recoverPersistedSession(): Promise<void> {
-    const persisted = await this.store.loadPersistedSession();
-    if (!persisted) return;
-    await this.store.persistSession(persisted);
-    if (!await this.deps.isExtensionEnabled()) {
-      await this.stopNativeSession('AniWebScale was disabled.', true);
-      return;
-    }
-
-    const recoveredTab = await this.findRecoveredSessionTab(persisted);
-    if (!recoveredTab || recoveredTab.id === undefined) {
-      try {
-        await this.bridge.connectAndHandshake(this.onNativeEvent);
-      } catch { void 0; }
-      await this.stopNativeSession('Could not recover the saved native capture window.', true, false);
-      return;
-    }
-    persisted.tabId = recoveredTab.id;
-    persisted.sourceWindowId = recoveredTab.windowId;
-    await this.store.persistSession(persisted);
-
-    if (persisted.phase !== 'active') {
-      try {
-        await this.bridge.connectAndHandshake(this.onNativeEvent);
-      } catch { void 0; }
-      await this.stopNativeSession('Recovered an interrupted native startup.', true);
-      return;
-    }
-
-    try {
-      const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
-      const status = await client.request<NativeStatusEvent>({
-        ...nativeRequestBase(),
-        type: 'status',
-        sessionId: persisted.sessionId,
-      }, 5_000);
-      if (status.type === 'status' && (status.state === 'starting' || status.state === 'capturing')) {
-        return;
-      }
-    } catch (error) {
-      log.warn('[NativeBridge] Could not reconnect to the saved native session.', error);
-    }
-    await this.stopNativeSession('The saved native session is no longer running.', true);
+    return this.recovery.recoverPersistedSession();
   }
 
   async stopNativeSession(

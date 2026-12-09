@@ -23,7 +23,7 @@ interface NativeGestureInput {
 }
 
 type NativeGestureResolution =
-  | { kind: 'seek'; seekTime?: number; scrubbing: boolean }
+  | { kind: 'seek'; seekTime?: number | undefined; scrubbing: boolean }
   | { kind: 'suppress-fullscreen-control'; notify: boolean; scrubbing: boolean }
   | { kind: 'synthesize'; fallback: PointerFallbackCommand | null; scrubbing: boolean };
 

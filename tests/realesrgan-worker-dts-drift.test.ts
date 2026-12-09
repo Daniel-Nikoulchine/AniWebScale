@@ -5,8 +5,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const workerJs = readFileSync(join(here, '../src/worker/realesrgan-inference-worker.js'), 'utf8');
-const workerDts = readFileSync(join(here, '../src/worker/realesrgan-inference-worker.d.ts'), 'utf8');
+const workerTs = readFileSync(join(here, '../src/worker/realesrgan-inference-worker.ts'), 'utf8');
 
 const MIGRATED_MODULES = [
   'realesrgan-tile-geometry',
@@ -34,26 +33,19 @@ function workerExportNames(source: string): Set<string> {
   return names;
 }
 
-function declarationNames(source: string): Set<string> {
-  const names = new Set<string>();
-  for (const match of source.matchAll(/^export\s+declare\s+(?:function|const|let|class)\s+([A-Za-z0-9_$]+)/gm)) {
-    names.add(match[1]);
-  }
-  return names;
-}
+describe('worker TypeScript source', () => {
+  const exported = workerExportNames(workerTs);
 
-describe('worker .d.ts drift', () => {
-  const exported = workerExportNames(workerJs);
-  const declared = declarationNames(workerDts);
-
-  it('every worker export is declared', () => {
-    const missing = [...exported].filter(name => !declared.has(name)).sort();
-    expect(missing).toEqual([]);
+  it('is TypeScript with no JS or d.ts beside it', () => {
+    expect(existsSync(join(here, '../src/worker/realesrgan-inference-worker.ts'))).toBe(true);
+    expect(existsSync(join(here, '../src/worker/realesrgan-inference-worker.js'))).toBe(false);
+    expect(existsSync(join(here, '../src/worker/realesrgan-inference-worker.d.ts'))).toBe(false);
   });
 
-  it('every declaration names a real worker export', () => {
-    const stale = [...declared].filter(name => !exported.has(name)).sort();
-    expect(stale).toEqual([]);
+  it('exports the worker surface', () => {
+    for (const name of ['handleInit', 'handleInfer', 'getSession', 'purgeModelSessions']) {
+      expect(exported.has(name), name).toBe(true);
+    }
   });
 });
 

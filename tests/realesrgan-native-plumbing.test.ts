@@ -9,6 +9,7 @@ import {
 interface CapturedRequest {
   url: string;
   body: Uint8Array;
+  tokenHeader: string | string[] | undefined;
 }
 
 let server: Server;
@@ -31,7 +32,7 @@ function readBody(request: IncomingMessage): Promise<Uint8Array> {
 beforeAll(async () => {
   server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const body = await readBody(request);
-    lastRequest = { url: request.url ?? '', body: new Uint8Array(body) };
+    lastRequest = { url: request.url ?? '', body: new Uint8Array(body), tokenHeader: request.headers['x-aniwebscale-token'] };
     const width = respondWidth;
     const height = respondHeight;
     const payload = respondBody ?? new Uint8Array(width * height * 4).fill(7);
@@ -108,7 +109,8 @@ describe('native client RGBA fast path', () => {
     expect(result.data.length).toBe(width * 4 * (height * 4) * 4);
     expect(lastRequest).not.toBeNull();
     expect(lastRequest!.url).toContain(`w=${width}&h=${height}`);
-    expect(lastRequest!.url).toContain('token=test-token');
+    expect(lastRequest!.url).not.toContain('token=');
+    expect(lastRequest!.tokenHeader).toBe('test-token');
     expect(lastRequest!.url).not.toContain('engine=');
     expect(lastRequest!.body).toEqual(rgba);
   });

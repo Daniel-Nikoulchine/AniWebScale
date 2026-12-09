@@ -6,7 +6,7 @@ interface ModeUiElements {
   mode: HTMLSelectElement;
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
-  realesrganCap?: HTMLSelectElement;
+  realesrganCap?: HTMLSelectElement | undefined;
   frameGeneration: HTMLInputElement;
   description?: HTMLElement;
   nativeWarning?: HTMLElement;

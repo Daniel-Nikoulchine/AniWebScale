@@ -142,9 +142,22 @@ void parse_query(const std::string& query, std::string& token, int& w, int& h,
     }
 }
 
+bool is_extension_origin(const std::string& origin) {
+    const bool chrome = origin.rfind("chrome-extension://", 0) == 0;
+    const bool mozilla = origin.rfind("moz-extension://", 0) == 0;
+    if (!chrome && !mozilla) return false;
+    for (const char c : origin) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '-' || c == '.' || c == ':' || c == '/';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 void write_response(int fd, int status, const std::string& text,
                     const unsigned char* body, long long body_len,
-                    int out_w, int out_h, bool keep_alive) {
+                    int out_w, int out_h, bool keep_alive,
+                    const std::string& allow_origin) {
     const bool has_text = !text.empty() && status != 200 && status != 204;
     const char* content_type = status == 200 ? "application/octet-stream" : "text/plain";
     std::string reason;
@@ -162,7 +175,6 @@ void write_response(int fd, int status, const std::string& text,
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
         "Content-Length: %lld\r\n"
-        "Access-Control-Allow-Origin: *\r\n"
         "Access-Control-Allow-Headers: Content-Type, X-AniWebScale-Token, X-Frame-Width, X-Frame-Height\r\n"
         "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
         "Access-Control-Allow-Private-Network: true\r\n"
@@ -181,7 +193,13 @@ void write_response(int fd, int status, const std::string& text,
         send_all(fd, fallback, strlen(fallback));
         return;
     }
-    if (!send_all(fd, head, static_cast<size_t>(n))) return;
+    std::string head_text(head, static_cast<size_t>(n));
+    if (!allow_origin.empty()) {
+        const std::string line = "Access-Control-Allow-Origin: " + allow_origin + "\r\n";
+        const size_t terminator = head_text.rfind("\r\n\r\n");
+        if (terminator != std::string::npos) head_text.insert(terminator + 2, line);
+    }
+    if (!send_all(fd, head_text.data(), head_text.size())) return;
     if (body != nullptr && body_len > 0) send_all(fd, reinterpret_cast<const char*>(body), static_cast<size_t>(body_len));
     else if (has_text) send_all(fd, text.data(), text.size());
 }
@@ -223,6 +241,8 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         long long content_length = -1;
         int width = qwidth, height = qheight;
         bool keep_alive = true;
+        std::string header_token;
+        std::string allow_origin;
 
         std::string line;
         while (conn.read_line(line)) {
@@ -235,6 +255,8 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             while (vs < line.size() && line[vs] == ' ') ++vs;
             const std::string value = line.substr(vs);
             if (key == "content-length") content_length = atoll(value.c_str());
+            else if (key == "x-aniwebscale-token") header_token = value;
+            else if (key == "origin" && is_extension_origin(value)) allow_origin = value;
             else if (key == "x-frame-width" && width == 0) width = atoi(value.c_str());
             else if (key == "x-frame-height" && height == 0) height = atoi(value.c_str());
             else if (key == "connection") {
@@ -245,27 +267,28 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         }
 
         if (is_options) {
-            write_response(fd, 204, "", nullptr, 0, 0, 0, keep_alive);
+            write_response(fd, 204, "", nullptr, 0, 0, 0, keep_alive, allow_origin);
             if (!keep_alive) return;
             continue;
         }
 
         if (!is_post || path != "/upscale") {
-            write_response(fd, 404, "not found", nullptr, 0, 0, 0, false);
+            write_response(fd, 404, "not found", nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
-        if (!constant_time_equals(query_token, token)) {
-            write_response(fd, 403, "forbidden", nullptr, 0, 0, 0, false);
+        const std::string presented_token = header_token.empty() ? query_token : header_token;
+        if (!constant_time_equals(presented_token, token)) {
+            write_response(fd, 403, "forbidden", nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
         if (width <= 0 || height <= 0 || width > MAX_FRAME_DIM || height > MAX_FRAME_DIM
             || content_length != static_cast<long long>(width) * height * 4) {
             write_response(fd, 400, "bad request: width/height/content-length mismatch",
-                           nullptr, 0, 0, 0, false);
+                           nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
         if (content_length > MAX_BODY) {
-            write_response(fd, 413, "payload too large", nullptr, 0, 0, 0, false);
+            write_response(fd, 413, "payload too large", nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
 
@@ -281,11 +304,11 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             const std::string detail = err_stage.empty()
                 ? "upscale failed: " + err
                 : "upscale failed (" + err_stage + "): " + err;
-            write_response(fd, 500, detail, nullptr, 0, 0, 0, false);
+            write_response(fd, 500, detail, nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
         write_response(fd, 200, "", out.data(), static_cast<long long>(out.size()),
-                       out_w, out_h, keep_alive);
+                       out_w, out_h, keep_alive, allow_origin);
         if (!keep_alive) return;
     }
 }
@@ -343,8 +366,7 @@ bool HttpTransport::start(std::string& err) {
 
     stop_ = false;
     thread_ = std::thread([this] { accept_loop(); });
-    fprintf(stderr, "[http] loopback transport on 127.0.0.1:%u (token %s...)\n",
-            port_, token_.substr(0, 6).c_str());
+    fprintf(stderr, "[http] loopback transport on 127.0.0.1:%u\n", port_);
     return true;
 }
 

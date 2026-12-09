@@ -24,6 +24,32 @@ export function t(key, fallback = '', replacements = {}) {
   );
 }
 
+const ALLOWED_LOCALIZED_TAGS = new Set(['BR', 'EM', 'STRONG', 'B', 'I']);
+const DROPPED_LOCALIZED_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE']);
+
+function sanitizeLocalizedHtml(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const clean = node => {
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        clean(child);
+        if (DROPPED_LOCALIZED_TAGS.has(child.tagName)) {
+          child.remove();
+        } else if (!ALLOWED_LOCALIZED_TAGS.has(child.tagName)) {
+          child.replaceWith(...[...child.childNodes]);
+        } else {
+          for (const attribute of [...child.attributes]) child.removeAttribute(attribute.name);
+        }
+      } else if (child.nodeType !== Node.TEXT_NODE) {
+        child.remove();
+      }
+    }
+  };
+  clean(template.content);
+  return template.content;
+}
+
 export function setLanguage(lang) {
   try { localStorage.setItem(STORAGE_KEY, lang); } catch { void 0; }
   window.location.reload();
@@ -37,7 +63,7 @@ export async function loadLocalization(root = document) {
   root.documentElement.lang = language;
   root.querySelectorAll('[data-i18n]').forEach(element => {
     const translated = t(element.dataset.i18n);
-    if (translated) element.innerHTML = translated;
+    if (translated) element.replaceChildren(sanitizeLocalizedHtml(translated));
   });
   root.querySelectorAll('[data-i18n-aria-label]').forEach(element => {
     const translated = t(element.dataset.i18nAriaLabel);

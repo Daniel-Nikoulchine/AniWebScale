@@ -35,5 +35,6 @@ npm run check:locales                          # bidirectional en/de key parity
 ## Deployment
 
 Run `npm run build:client` first, then upload `public/` as-is to any static host
-(for example `npx --yes wrangler pages deploy public`). The site is committed to
-Cloudflare Pages but works with any static host.
+(for Cloudflare Pages: `npx wrangler pages deploy` — the pinned wrangler
+devDependency and `wrangler.toml` in this directory drive the deploy). The site
+is committed to Cloudflare Pages but works with any static host.

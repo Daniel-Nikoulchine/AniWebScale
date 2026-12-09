@@ -34,6 +34,10 @@ EOF
 }
 
 if [[ "${1:-}" == "--system" ]]; then
+  if [[ "$(id -u)" -ne 0 ]]; then
+    echo "error: --system writes to /usr/lib/mozilla and requires root; re-run with sudo or drop --system for a per-user install." >&2
+    exit 1
+  fi
   write_manifest "/usr/lib/mozilla/native-messaging-hosts"
 else
   write_manifest "$HOME/.mozilla/native-messaging-hosts"

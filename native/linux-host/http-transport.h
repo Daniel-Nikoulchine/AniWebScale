@@ -30,7 +30,8 @@ void parse_query(const std::string& query, std::string& token, int& w, int& h,
 
 void write_response(int fd, int status, const std::string& text,
                     const unsigned char* body, long long body_len,
-                    int out_w, int out_h, bool keep_alive);
+                    int out_w, int out_h, bool keep_alive,
+                    const std::string& allow_origin = "");
 
 void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token,
                  UpscaleHandler& handler);

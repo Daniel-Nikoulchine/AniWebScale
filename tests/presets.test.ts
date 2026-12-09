@@ -19,7 +19,7 @@ import {
 } from '../src/utils/effect-chain-templates';
 
 describe('official Anime4K presets', () => {
-  it('uses the official six processing graphs', () => {
+  it('uses the official nine processing graphs', () => {
     expect(OFFICIAL_PRESET_GRAPHS).toEqual({
       A: ['ClampHighlights', 'Restore', 'Upscale'],
       B: ['ClampHighlights', 'RestoreSoft', 'Upscale'],
@@ -27,21 +27,53 @@ describe('official Anime4K presets', () => {
       AA: ['ClampHighlights', 'Restore', 'Upscale', 'Restore', 'Upscale'],
       BB: ['ClampHighlights', 'RestoreSoft', 'Upscale', 'RestoreSoft', 'Upscale'],
       CA: ['ClampHighlights', 'DenoiseUpscale', 'Restore', 'Upscale'],
+      AA_FAST: ['ClampHighlights', 'Restore', 'Upscale', 'Restore', 'Upscale'],
+      BB_FAST: ['ClampHighlights', 'RestoreSoft', 'Upscale', 'RestoreSoft', 'Upscale'],
+      CA_FAST: ['ClampHighlights', 'DenoiseUpscale', 'Restore', 'Upscale'],
     });
   });
 
   it('resolves every graph at the explicitly selected quality', () => {
+    const lowerTier = { UL: 'VL', VL: 'M', M: 'M' } as const;
     for (const mode of ANIME4K_MODES) {
+      const steps = OFFICIAL_PRESET_GRAPHS[mode];
+      const firstUpscaleIndex = steps.findIndex(step => step === 'Upscale' || step === 'DenoiseUpscale');
       for (const quality of QUALITY_TIERS) {
         const effects = resolvePresetGraph(mode, quality);
-        expect(effects.length).toBe(OFFICIAL_PRESET_GRAPHS[mode].length);
-        for (const effect of effects) {
-          if (effect.className !== 'ClampHighlights') {
-            expect(effect.className.endsWith(quality)).toBe(true);
-          }
-        }
+        expect(effects.length).toBe(mode.endsWith('_FAST') ? steps.length + 1 : steps.length);
+        effects.forEach((effect, index) => {
+          if (effect.className === 'ClampHighlights' || effect.className === 'AutoDownscalePre') return;
+          const expectedQuality = mode.endsWith('_FAST') && index > firstUpscaleIndex
+            ? lowerTier[quality]
+            : quality;
+          expect(effect.className.endsWith(expectedQuality)).toBe(true);
+        });
       }
     }
+  });
+
+  it('resolves the fast variants with the second stage one tier lower', () => {
+    expect(resolvePresetGraph('AA_FAST', 'UL').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNUL', 'CNNx2UL', 'AutoDownscalePre', 'CNNVL', 'CNNx2VL',
+    ]);
+    expect(resolvePresetGraph('AA_FAST', 'VL').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNVL', 'CNNx2VL', 'AutoDownscalePre', 'CNNM', 'CNNx2M',
+    ]);
+    expect(resolvePresetGraph('BB_FAST', 'UL').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNSoftUL', 'CNNx2UL', 'AutoDownscalePre', 'CNNSoftVL', 'CNNx2VL',
+    ]);
+    expect(resolvePresetGraph('CA_FAST', 'UL').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'DenoiseCNNx2UL', 'AutoDownscalePre', 'CNNVL', 'CNNx2VL',
+    ]);
+    expect(resolvePresetGraph('CA_FAST', 'VL').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'DenoiseCNNx2VL', 'AutoDownscalePre', 'CNNM', 'CNNx2M',
+    ]);
+    expect(resolvePresetGraph('AA_FAST', 'M').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNM', 'CNNx2M', 'AutoDownscalePre', 'CNNM', 'CNNx2M',
+    ]);
+    expect(resolvePresetGraph('AA', 'M').map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNM', 'CNNx2M', 'CNNM', 'CNNx2M',
+    ]);
   });
 
   it('applies the official 1.2x upscale condition used by the native graph', () => {
@@ -60,6 +92,49 @@ describe('official Anime4K presets', () => {
     ).effects.map(effect => effect.className)).toEqual([
       'ClampHighlights', 'CNNM', 'CNNx2M', 'CNNM', 'CNNx2M',
     ]);
+  });
+
+  it('downscales to the target before the second restore in fast modes when overshot', () => {
+    const source = { width: 1280, height: 720 };
+    const fastEffects = resolvePresetGraph('AA_FAST', 'UL');
+    const to1080 = scheduleEffectsForTarget(fastEffects, source, { width: 1920, height: 1080 });
+    expect(to1080.effects.map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNUL', 'CNNx2UL', 'AutoDownscalePre', 'CNNVL',
+    ]);
+    expect(to1080.effects.find(effect => effect.className === 'AutoDownscalePre')?.params)
+      .toEqual({ width: 1920, height: 1080 });
+    expect(to1080.finalDimensions).toEqual({ width: 1920, height: 1080 });
+    expect(fastEffects.find(effect => effect.className === 'AutoDownscalePre')?.params).toBeUndefined();
+
+    const to4k = scheduleEffectsForTarget(fastEffects, source, { width: 3840, height: 2160 });
+    expect(to4k.effects.map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNUL', 'CNNx2UL', 'CNNVL', 'CNNx2VL',
+    ]);
+
+    const baseTo1080 = scheduleEffectsForTarget(
+      resolvePresetGraph('AA', 'UL'),
+      source,
+      { width: 1920, height: 1080 },
+    );
+    expect(baseTo1080.effects.map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNUL', 'CNNx2UL', 'CNNUL',
+    ]);
+    const baseTo4k = scheduleEffectsForTarget(
+      resolvePresetGraph('AA', 'UL'),
+      source,
+      { width: 3840, height: 2160 },
+    );
+    expect(baseTo4k.effects.map(effect => effect.className)).toEqual([
+      'ClampHighlights', 'CNNUL', 'CNNx2UL', 'CNNUL', 'CNNx2UL',
+    ]);
+  });
+
+  it('changes the pipeline key when the fast-mode resize target changes', () => {
+    const source = { width: 1280, height: 720 };
+    const effects = resolvePresetGraph('AA_FAST', 'UL');
+    const first = scheduledEffectPipelineKey(effects, source, { width: 1920, height: 1080 });
+    const second = scheduledEffectPipelineKey(effects, source, { width: 2400, height: 1350 });
+    expect(second).not.toBe(first);
   });
 
   it('reuses a compiled pipeline until the scheduled effect graph changes', () => {

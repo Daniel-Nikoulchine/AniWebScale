@@ -16,6 +16,9 @@ extension keys into the website catalog.
   (after a fresh clone, run `npm run generate:presets` once first)
 - Typecheck: `npx tsc --noEmit`; bench: `npx tsc --noEmit -p tsconfig.bench.json`
 - Lint: `npx eslint . --max-warnings 0`
+- Fast paths: `npm run typecheck:fast` and `npm run test:fast` skip
+  `generate:presets` and rely on the committed generated files, which
+  `npm run check:presets` verifies.
 - Generated-file parity: `npm run check:presets`
 - TypeScript dual setup: the `tsc` CLI is native TypeScript 7 via the
   `@typescript/native` alias package, while `require('typescript')`

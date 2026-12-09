@@ -1,3 +1,4 @@
+import { AutoDownscalePre } from '../../src/core/auto-downscale-pre';
 import { ClampHighlights } from '../../src/core/clamp-highlights';
 import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
 import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
@@ -74,7 +75,7 @@ async function runGolden(
   mode: Anime4KMode,
   quality: QualityTier,
   fixtureBase64: string,
-  targetScale: 2 | 4,
+  targetScale: number,
 ) {
   await initialize(fixtureBase64);
   const gpu = device as GPUDevice;
@@ -94,7 +95,7 @@ async function readGolden(
   gpu: GPUDevice,
   mode: Anime4KMode,
   quality: QualityTier,
-  targetScale: 2 | 4,
+  targetScale: number,
 ): Promise<{
   adapter: string;
   base64: string;
@@ -111,6 +112,7 @@ async function readGolden(
     { width: targetWidth, height: targetHeight },
   ).effects;
   const module = {
+    AutoDownscalePre,
     ClampHighlights,
     CNNM,
     CNNSoftM,
@@ -143,8 +145,8 @@ async function readGolden(
     });
     pipelines.push(pipeline);
     current = pipeline.getOutputTexture();
-    width *= effect.upscaleFactor ?? 1;
-    height *= effect.upscaleFactor ?? 1;
+    width = current.width;
+    height = current.height;
   }
   if (width !== targetWidth || height !== targetHeight) {
     throw new Error(`Unexpected WebGPU output size ${width}x${height}`);
@@ -159,7 +161,8 @@ async function readGolden(
     format: 'rgba16float',
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
   });
-  const bytesPerRow = width * 8;
+  const tightBytesPerRow = width * 8;
+  const bytesPerRow = Math.ceil(tightBytesPerRow / 256) * 256;
   const output = gpu.createBuffer({
     size: bytesPerRow * height,
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -184,7 +187,11 @@ async function readGolden(
   );
   gpu.queue.submit([encoder.finish()]);
   await output.mapAsync(GPUMapMode.READ);
-  const bytes = new Uint8Array(output.getMappedRange()).slice();
+  const mapped = new Uint8Array(output.getMappedRange()).slice();
+  const bytes = new Uint8Array(tightBytesPerRow * height);
+  for (let y = 0; y < height; y += 1) {
+    bytes.set(mapped.subarray(y * bytesPerRow, y * bytesPerRow + tightBytesPerRow), y * tightBytesPerRow);
+  }
   output.unmap();
   output.destroy();
   readable.destroy();

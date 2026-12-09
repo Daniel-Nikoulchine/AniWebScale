@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const graphPath = path.join(repositoryRoot, 'preset-graph.json');
 const outputPath = path.join(repositoryRoot, 'src', 'shared', 'generated-preset-graph.ts');
-const expectedModes = ['A', 'B', 'C', 'AA', 'BB', 'CA'];
+const expectedModes = ['A', 'B', 'C', 'AA', 'BB', 'CA', 'AA_FAST', 'BB_FAST', 'CA_FAST'];
 const expectedQualities = ['M', 'VL', 'UL'];
 const allowedSteps = ['ClampHighlights', 'Restore', 'RestoreSoft', 'Upscale', 'DenoiseUpscale'];
 

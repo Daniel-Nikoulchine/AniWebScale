@@ -50,7 +50,7 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
   let webgpuOk = false;
   if (navigator.gpu) {
     try {
-      webgpuOk = Boolean(await navigator.gpu.requestAdapter());
+      webgpuOk = Boolean(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }));
     } catch (error) { log.debug('[Diagnostics] WebGPU adapter probe failed', error); }
   }
   setBadge(
@@ -77,7 +77,7 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
 export async function runWebGpuTestRender(): Promise<boolean> {
   if (!navigator.gpu) return false;
   try {
-    const adapter = await navigator.gpu.requestAdapter();
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) return false;
     const device = await adapter.requestDevice();
     try {

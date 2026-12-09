@@ -4,6 +4,24 @@ import type { InferenceSession, Tensor } from 'onnxruntime-web';
 import type { ComposedGeometryTile } from '../shared/realesrgan-compose-kernels';
 import type { GeometryTile } from '../shared/realesrgan-tile-geometry';
 import type { WorkerInferMessage, WorkerInitMessage } from '../shared/realesrgan-worker-protocol';
+import { workerPixels, type WorkerPixelsModule } from './realesrgan-worker-pixels';
+import {
+  createFloatTensor,
+  getOrt,
+  getSession,
+  isShaderCompileError,
+  loadOrt,
+  purgeModelSessions,
+  purgeSessionsResolvedTo,
+  resetSessionsForTests,
+  setFp16Disabled,
+  setOrtLoader,
+  setSessionCreateTimeout,
+  workerError,
+  type SessionCacheEntry,
+} from './realesrgan-worker-sessions';
+
+export { getSession, purgeModelSessions };
 
 export function rewriteF16Bitcast(code: string): string {
   if (typeof code !== 'string' || code.indexOf('bitcast<vec2<f16>>') === -1) return code;
@@ -523,32 +541,6 @@ export function downscaleRgba8Box(
 }
 export const generatedComposeKernelsEnd = 'generated-compose-kernels-end';
 
-type OrtModule = typeof import('onnxruntime-web');
-
-interface SessionCacheEntry {
-  session: InferenceSession;
-  ep: string;
-  preferGpuOutputs: boolean;
-  url: string;
-  lastUsed?: number;
-}
-
-interface WorkerPixelsModule {
-  memory: WebAssembly.Memory;
-  stage_ptr: (kind: number, lenBytes: number) => number;
-  compose_exec: (
-    outW: number, outH: number, feather: number, ntiles: number, tileOutW: number, tileOutH: number,
-  ) => void;
-  compose_single_exec: (pixels: number) => void;
-  compose_output_ptr: () => number;
-  compose_output_len: () => number;
-  downscale_exec?: (srcW: number, srcH: number, dstW: number, dstH: number) => void;
-  downscale_output_ptr?: () => number;
-  downscale_output_len?: () => number;
-}
-
-type WorkerError = Error & { replyCode: string };
-
 interface WorkerScope {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   onmessage: ((event: MessageEvent) => void) | null;
@@ -564,182 +556,22 @@ async function tensorFloats(tensor: Tensor): Promise<Float32Array> {
   return tensor.data as Float32Array;
 }
 
-
-let ort: OrtModule | null = null;
-const sessions = new Map<string, SessionCacheEntry>();
-const MAX_CACHED_SESSIONS = 16;
-const SESSION_IDLE_TTL_MS = 5 * 60 * 1000;
-function cacheSession(cacheKey: string, entry: SessionCacheEntry): void {
-  entry.lastUsed = Date.now();
-  if (sessions.has(cacheKey)) sessions.delete(cacheKey);
-  sessions.set(cacheKey, entry);
-  while (sessions.size > MAX_CACHED_SESSIONS) {
-    const oldest = sessions.keys().next();
-    if (oldest.done) break;
-    sessions.delete(oldest.value);
-  }
-}
-
-export function purgeModelSessions(modelUrl: string): void {
-  const prefix = `${modelUrl}|`;
-  for (const key of [...sessions.keys()]) {
-    if (key === modelUrl || key.startsWith(prefix)) sessions.delete(key);
-  }
-}
-
-function purgeSessionsResolvedTo(url: string): void {
-  for (const [key, entry] of sessions) {
-    if (entry.url === url) sessions.delete(key);
-  }
-}
-
-let fp16Disabled = false;
-let sessionCreateTimeoutMs = 30000;
-
 const WORKER_REPLY_TIMEOUT = 'worker-timeout';
 const WORKER_REPLY_FAILED = 'worker-failed';
 
-function workerError(code: string, message: string): WorkerError {
-  const error = new Error(message) as WorkerError;
-  error.replyCode = code;
-  return error;
-}
-
 export function __setSessionCreateTimeoutForTests(ms: number): void {
-  sessionCreateTimeoutMs = ms;
+  setSessionCreateTimeout(ms);
 }
 
-let ortLoader: ((url: string) => Promise<unknown>) | null = null;
 export function __setOrtLoaderForTests(loader: ((url: string) => Promise<unknown>) | null): void {
-  ortLoader = loader;
-}
-
-function importOrt(url: string): Promise<OrtModule> {
-  if (ortLoader) return ortLoader(url) as Promise<OrtModule>;
-  return import(/* webpackIgnore: true */ url) as Promise<OrtModule>;
-}
-
-export async function getSession(
-  modelUrl: string,
-  modelUrlFp16: string | null,
-  inputBatch: number,
-  inputHeight: number,
-  inputWidth: number,
-  outputHeight: number,
-  outputWidth: number,
-  wantGpuBuffer = true,
-): Promise<SessionCacheEntry> {
-  const cacheKey = [
-    modelUrl,
-    modelUrlFp16 ?? '',
-    inputBatch, inputHeight, inputWidth,
-    outputHeight, outputWidth,
-    wantGpuBuffer ? 'gpu-buffer' : 'gpu',
-  ].join('|');
-  const cached = sessions.get(cacheKey);
-  if (cached) {
-    if (Date.now() - (cached.lastUsed ?? 0) > SESSION_IDLE_TTL_MS) {
-      sessions.delete(cacheKey);
-    } else {
-      cached.lastUsed = Date.now();
-      sessions.delete(cacheKey);
-      sessions.set(cacheKey, cached);
-      return cached;
-    }
-  }
-  if (!ort) throw new Error('worker not initialised');
-
-  const attempts: Array<{ url: string; useGpuBuffer: boolean }> = [];
-  if (wantGpuBuffer) {
-    if (!fp16Disabled && modelUrlFp16 && modelUrlFp16 !== modelUrl) {
-      attempts.push({ url: modelUrlFp16, useGpuBuffer: true });
-      attempts.push({ url: modelUrlFp16, useGpuBuffer: false });
-    }
-    attempts.push({ url: modelUrl, useGpuBuffer: true });
-    attempts.push({ url: modelUrl, useGpuBuffer: false });
-  } else {
-    if (!fp16Disabled && modelUrlFp16 && modelUrlFp16 !== modelUrl) {
-      attempts.push({ url: modelUrlFp16, useGpuBuffer: false });
-    }
-    attempts.push({ url: modelUrl, useGpuBuffer: false });
-  }
-
-  let lastError: unknown = null;
-  for (const attempt of attempts) {
-    if (fp16Disabled && modelUrlFp16 && attempt.url === modelUrlFp16) continue;
-    try {
-      const pendingCreate = ort.InferenceSession.create(attempt.url, {
-        executionProviders: ['webgpu'],
-        ...(attempt.useGpuBuffer ? { preferredOutputLocation: 'gpu-buffer', enableMemPattern: false } : { enableMemPattern: false }),
-        freeDimensionOverrides: buildFreeDimensionOverrides({
-          batchSize: inputBatch,
-          height: inputHeight,
-          width: inputWidth,
-          outHeight: outputHeight,
-          outWidth: outputWidth,
-        }),
-      });
-      let timedOut = false;
-      void pendingCreate.then(
-        late => {
-          if (!timedOut || sessions.has(cacheKey)) return;
-          if (fp16Disabled && attempt.url === modelUrlFp16) return;
-          cacheSession(cacheKey, {
-            session: late,
-            ep: 'webgpu',
-            preferGpuOutputs: attempt.useGpuBuffer,
-            url: attempt.url,
-          });
-        },
-        () => {},
-      );
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let session: InferenceSession;
-      try {
-        session = await Promise.race<InferenceSession>([
-          pendingCreate,
-          new Promise((_, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              reject(workerError(WORKER_REPLY_TIMEOUT, `RealESRGAN session creation timed out after ${sessionCreateTimeoutMs}ms (${attempt.url})`));
-            }, sessionCreateTimeoutMs);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-      const entry = {
-        session,
-        ep: 'webgpu',
-        preferGpuOutputs: attempt.useGpuBuffer,
-        url: attempt.url,
-      };
-      cacheSession(cacheKey, entry);
-      return entry;
-    } catch (error) {
-      if (!fp16Disabled && modelUrlFp16 && modelUrlFp16 !== modelUrl
-        && attempt.url === modelUrlFp16 && isShaderCompileError(error)) {
-        fp16Disabled = true;
-        purgeSessionsResolvedTo(modelUrlFp16);
-      }
-      lastError = error;
-    }
-  }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(typeof lastError === 'string' && lastError ? lastError : 'RealESRGAN session creation failed.');
+  setOrtLoader(loader);
 }
 
 export async function handleInit(message: WorkerInitMessage): Promise<void> {
-  workerVerbose = message.verbose === true;
+  workerPixels.setVerbose(message.verbose === true);
   try {
-    ort = await importOrt(message.ortUrl);
-    ort.env.wasm.wasmPaths = message.wasmDir;
-    ort.env.wasm.numThreads = 1;
-    ort.env.wasm.proxy = false;
-    if (typeof message.pixelsUrl === 'string' && message.pixelsUrl) {
-      pixelsWasmUrl = message.pixelsUrl;
-    }
+    await loadOrt(message.ortUrl, message.wasmDir);
+    workerPixels.setWasmUrl(message.pixelsUrl);
     workerScope.postMessage({ type: 'init', ok: true });
   } catch (error) {
     workerScope.postMessage({ type: 'init', ok: false, error: String(error) });
@@ -781,10 +613,6 @@ async function runShapePinned(
   }
 }
 
-function isShaderCompileError(error: unknown): boolean {
-  return /Invalid ShaderModule|failed to create.*compute pipeline/i.test(String(error));
-}
-
 let batchedTilesDisabled = false;
 let batchedDowngradeLogged = false;
 let batchedTimeoutStreak = 0;
@@ -795,146 +623,12 @@ function isBatchTimeout(error: unknown): boolean {
 }
 
 
-let pixelsWasmUrl: string | null = null;
-let workerVerbose = false;
-let pixelsModule: WorkerPixelsModule | null = null;
-let pixelsDowngradeLogged = false;
-let pixelsLoader: ((url: string) => Promise<unknown>) | null = null;
-let pixelsLoadPromise: Promise<WorkerPixelsModule | null> | null = null;
-let pixelsNextRetryAt = 0;
-const PIXELS_LOAD_RETRY_COOLDOWN_MS = 60_000;
-
 export function __setPixelsLoaderForTests(loader: ((url: string) => Promise<unknown>) | null): void {
-  pixelsLoader = loader;
+  workerPixels.setLoader(loader);
 }
 
 export function __setPixelsModuleForTests(mod: WorkerPixelsModule | null): void {
-  pixelsModule = mod;
-}
-
-const PIXELS_EXPORTS = ['memory', 'stage_ptr', 'compose_exec', 'compose_single_exec', 'compose_output_ptr', 'compose_output_len'];
-
-async function defaultPixelsLoader(url: string): Promise<WorkerPixelsModule> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`pixels.wasm fetch failed: ${response.status}`);
-  const bytes = await response.arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  return instance.exports as unknown as WorkerPixelsModule;
-}
-
-async function ensurePixelsModule(): Promise<WorkerPixelsModule | null> {
-  if (pixelsModule) return pixelsModule;
-  if (pixelsLoadPromise) return pixelsLoadPromise;
-  if (Date.now() < pixelsNextRetryAt) return null;
-  pixelsLoadPromise = loadPixelsModule().finally(() => {
-    pixelsLoadPromise = null;
-  });
-  return pixelsLoadPromise;
-}
-
-async function loadPixelsModule(): Promise<WorkerPixelsModule | null> {
-  try {
-    if (!pixelsWasmUrl) return null;
-    const load = pixelsLoader ?? defaultPixelsLoader;
-    const loaded: unknown = await load(pixelsWasmUrl);
-    for (const name of PIXELS_EXPORTS) {
-      if (!loaded || typeof (loaded as Record<string, unknown>)[name] === 'undefined') {
-        throw new Error(`pixels.wasm missing export ${name}`);
-      }
-    }
-    pixelsModule = loaded as WorkerPixelsModule;
-  } catch (error) {
-    if (workerVerbose) console.warn('[RealESRGAN worker] pixels.wasm unavailable; JS compose fallback', error);
-    pixelsModule = null;
-    pixelsNextRetryAt = Date.now() + PIXELS_LOAD_RETRY_COOLDOWN_MS;
-  }
-  return pixelsModule;
-}
-
-function disablePixelsModule(error: unknown): void {
-  if (pixelsModule !== null) {
-    if (!pixelsDowngradeLogged) {
-      pixelsDowngradeLogged = true;
-      if (workerVerbose) console.warn('[RealESRGAN worker] pixels.wasm failed; JS compose fallback for this worker life', error);
-    }
-    pixelsModule = null;
-  }
-}
-
-function pixelsViews(mod: WorkerPixelsModule) {
-  return {
-    u8: () => new Uint8Array(mod.memory.buffer),
-    f32: () => new Float32Array(mod.memory.buffer),
-    u32: () => new Uint32Array(mod.memory.buffer),
-  };
-}
-
-function takeDownscaled(
-  mod: WorkerPixelsModule,
-  srcWidth: number,
-  srcHeight: number,
-  target: { width: number; height: number } | null,
-): Uint8Array | null {
-
-
-  if (!target || typeof mod.downscale_exec !== 'function') return null;
-  mod.downscale_exec(srcWidth, srcHeight, target.width, target.height);
-  const ptr = mod.downscale_output_ptr!();
-  const len = mod.downscale_output_len!();
-  const expected = target.width * target.height * 4;
-  if (len !== expected) throw new Error(`pixels.wasm downscale output ${len}, expected ${expected}.`);
-  return pixelsViews(mod).u8().slice(ptr, ptr + len);
-}
-
-function composeSingleWasm(
-  mod: WorkerPixelsModule,
-  rgb: Float32Array,
-  width: number,
-  height: number,
-  downscaleTarget: { width: number; height: number } | null,
-): { rgba: Uint8Array; downscaled: boolean } {
-  const views = pixelsViews(mod);
-  const staged = mod.stage_ptr(0, rgb.byteLength);
-  views.u8().set(new Uint8Array(rgb.buffer as ArrayBuffer, rgb.byteOffset, rgb.byteLength), staged);
-  mod.compose_single_exec(width * height);
-  const downscaled = takeDownscaled(mod, width, height, downscaleTarget);
-  if (downscaled) return { rgba: downscaled, downscaled: true };
-  const ptr = mod.compose_output_ptr();
-  const len = mod.compose_output_len();
-  if (len !== width * height * 4) throw new Error(`pixels.wasm single output ${len}, expected ${width * height * 4}.`);
-  return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
-}
-
-function composeMultiWasm(
-  mod: WorkerPixelsModule,
-  batched: Float32Array,
-  planTiles: ReadonlyArray<GeometryTile>,
-  tileOutW: number,
-  tileOutH: number,
-  outWidth: number,
-  outHeight: number,
-  featherWindow: number,
-  downscaleTarget: { width: number; height: number } | null,
-): { rgba: Uint8Array; downscaled: boolean } {
-  const views = pixelsViews(mod);
-  const batchOff = mod.stage_ptr(0, batched.byteLength);
-  views.u8().set(new Uint8Array(batched.buffer, batched.byteOffset, batched.byteLength), batchOff);
-  const descs = new Uint32Array(planTiles.length * 2);
-  planTiles.forEach((tile, index) => {
-    descs[index * 2] = tile.x * 4;
-    descs[index * 2 + 1] = tile.y * 4;
-  });
-  const descOff = mod.stage_ptr(1, descs.byteLength);
-  views.u32().set(descs, descOff / 4);
-  mod.compose_exec(outWidth, outHeight, featherWindow, planTiles.length, tileOutW, tileOutH);
-  const downscaled = takeDownscaled(mod, outWidth, outHeight, downscaleTarget);
-  if (downscaled) return { rgba: downscaled, downscaled: true };
-  const ptr = mod.compose_output_ptr();
-  const len = mod.compose_output_len();
-  if (len !== outWidth * outHeight * 4) {
-    throw new Error(`pixels.wasm multi output ${len}, expected ${outWidth * outHeight * 4}.`);
-  }
-  return { rgba: pixelsViews(mod).u8().slice(ptr, ptr + len), downscaled: false };
+  workerPixels.setModule(mod);
 }
 
 async function composeFrameOutput(
@@ -947,29 +641,29 @@ async function composeFrameOutput(
   featherWindow: number,
   downscaleTarget: { width: number; height: number } | null,
 ): Promise<{ rgba: Uint8Array; path: string; downscaled: boolean }> {
-  const mod = await ensurePixelsModule();
+  const mod = await workerPixels.ensureModule();
   if (planTiles.length === 1 && inferred.tiles.length === 1) {
     const rgb = inferred.tiles[0]!.rgb;
     if (mod !== null) {
       try {
-        const composed = composeSingleWasm(mod, rgb, outWidth, outHeight, downscaleTarget);
+        const composed = workerPixels.composeSingle(mod, rgb, outWidth, outHeight, downscaleTarget);
         return { rgba: composed.rgba, path: 'cpu-single-wasm', downscaled: composed.downscaled };
       } catch (error) {
-        disablePixelsModule(error);
+        workerPixels.disable(error);
       }
     }
     return { rgba: composeSingleTileToRgba8(rgb, outWidth, outHeight), path: 'cpu-single-gpu', downscaled: false };
   }
   if (mod !== null && inferred.batched) {
     try {
-      const composed = composeMultiWasm(mod, inferred.batched, planTiles, tileW * 4, tileH * 4, outWidth, outHeight, featherWindow, downscaleTarget);
+      const composed = workerPixels.composeMulti(mod, inferred.batched, planTiles, tileW * 4, tileH * 4, outWidth, outHeight, featherWindow, downscaleTarget);
       return {
         rgba: composed.rgba,
         path: 'cpu-tiles-wasm',
         downscaled: composed.downscaled,
       };
     } catch (error) {
-      disablePixelsModule(error);
+      workerPixels.disable(error);
     }
   }
   return {
@@ -1027,7 +721,7 @@ async function runBatchedTiles(
     } else if (pooled) {
       stackTilesToBatch(message.data as Float32Array, message.width, message.height, tiles, batch);
     }
-    const tensor = new ort!.Tensor('float32', batch, [batchCount, 3, tileH, tileW]);
+    const tensor = createFloatTensor(batch, [batchCount, 3, tileH, tileW]);
     const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
       purgeModelSessions(message.modelUrl);
       const fresh = await getSession(
@@ -1071,7 +765,7 @@ async function runSequentialTiles(
       } else if (pooled) {
         extractTilePlanar(message.data as Float32Array, message.width, message.height, tile.x, tile.y, tile.width, tile.height, tileRgb);
       }
-      const tensor = new ort!.Tensor('float32', tileRgb, [1, 3, tile.height, tile.width]);
+      const tensor = createFloatTensor(tileRgb, [1, 3, tile.height, tile.width]);
       const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
         purgeModelSessions(message.modelUrl);
         const fresh = await getSession(
@@ -1092,7 +786,7 @@ async function runSequentialTiles(
 
 export async function handleInfer(message: WorkerInferMessage): Promise<void> {
   try {
-  if (!ort) throw new Error('worker not initialised');
+  if (!getOrt()) throw new Error('worker not initialised');
   const width = message.width;
   const height = message.height;
   if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
@@ -1148,7 +842,7 @@ export async function handleInfer(message: WorkerInferMessage): Promise<void> {
             } else {
               if (!batchedDowngradeLogged) {
                 batchedDowngradeLogged = true;
-                if (workerVerbose) console.warn('[RealESRGAN worker] batched tiles failed; sequential fallback for this worker life', batchError);
+                if (workerPixels.verbose) console.warn('[RealESRGAN worker] batched tiles failed; sequential fallback for this worker life', batchError);
               }
               batchedTilesDisabled = true;
               batchedTimeoutStreak = 0;
@@ -1210,7 +904,7 @@ export async function handleInfer(message: WorkerInferMessage): Promise<void> {
           && message.modelUrlFp16 !== message.modelUrl
           && probe.url === message.modelUrlFp16;
         if (fp16Fallback === 0 && ranFp16 && isShaderCompileError(error)) {
-          fp16Disabled = true;
+          setFp16Disabled(true);
           purgeSessionsResolvedTo(message.modelUrlFp16 as string);
           continue;
         }
@@ -1281,19 +975,12 @@ export async function handleInfer(message: WorkerInferMessage): Promise<void> {
 }
 
 export function resetWorkerStateForTests(): void {
-  ort = null;
-  sessions.clear();
+  resetSessionsForTests();
   floatBatchPool.length = 0;
-  fp16Disabled = false;
   batchedTilesDisabled = false;
   batchedDowngradeLogged = false;
   batchedTimeoutStreak = 0;
-  pixelsWasmUrl = null;
-  pixelsModule = null;
-  pixelsLoadPromise = null;
-  pixelsNextRetryAt = 0;
-  pixelsDowngradeLogged = false;
-  sessionCreateTimeoutMs = 30000;
+  workerPixels.resetForTests();
 }
 
 workerScope.onmessage = event => {

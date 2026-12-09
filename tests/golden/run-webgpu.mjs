@@ -4,8 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 
-const modes = ['A', 'B', 'C', 'AA', 'BB', 'CA'];
-const repeatedModes = ['AA', 'BB', 'CA'];
+const modes = ['A', 'B', 'C', 'AA', 'BB', 'CA', 'AA_FAST', 'BB_FAST', 'CA_FAST'];
+const repeatedModes = ['AA', 'BB', 'CA', 'AA_FAST', 'BB_FAST', 'CA_FAST'];
+const fastModes = ['AA_FAST', 'BB_FAST', 'CA_FAST'];
 const qualities = ['M', 'VL', 'UL'];
 const root = path.resolve(import.meta.dirname, '../..');
 const bundle = path.join(root, '.tmp/shader-golden/webgpu/webgpu-golden.js');
@@ -80,6 +81,7 @@ try {
   };
   await runCases(modes, 2, '');
   await runCases(repeatedModes, 4, '_4x');
+  await runCases(fastModes, 1.5, '_adp');
   await writeFile(path.join(outputDirectory, 'adapter.txt'), `${adapter}\n`, 'utf8');
 } finally {
   await browser.close();

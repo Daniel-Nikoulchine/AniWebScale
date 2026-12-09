@@ -142,7 +142,7 @@ def load_preset_graph() -> tuple[Mapping[str, tuple[str, ...]], tuple[str, ...],
         graph = json.loads(encoded.decode("utf-8"))
     except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise GenerationError(f"invalid canonical preset graph: {PRESET_GRAPH_PATH}") from error
-    expected_modes = ("A", "B", "C", "AA", "BB", "CA")
+    expected_modes = ("A", "B", "C", "AA", "BB", "CA", "AA_FAST", "BB_FAST", "CA_FAST")
     expected_qualities = ("M", "VL", "UL")
     step_to_family = {
         "ClampHighlights": "clamp",
@@ -609,11 +609,21 @@ def _model_id_for_family(family: str, quality: str) -> str:
     return f"{family}_{quality.lower()}"
 
 
+def _lower_quality(quality: str) -> str:
+    return {"UL": "VL", "VL": "M", "M": "M"}[quality]
+
+
 def build_presets() -> list[dict[str, object]]:
     presets: list[dict[str, object]] = []
     for mode, families in PRESET_FAMILIES.items():
         for quality in PRESET_QUALITIES:
-            effect_ids = [_model_id_for_family(family, quality) for family in families]
+            effect_ids = []
+            past_first_upscale = False
+            for family in families:
+                step_quality = _lower_quality(quality) if mode.endswith("_FAST") and past_first_upscale else quality
+                effect_ids.append(_model_id_for_family(family, step_quality))
+                if family in ("upscale", "denoise_upscale"):
+                    past_first_upscale = True
             scale = 1
             for effect_id in effect_ids:
                 if effect_id.startswith("upscale_") or effect_id.startswith("denoise_upscale_"):

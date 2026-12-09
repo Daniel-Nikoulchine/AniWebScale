@@ -24,8 +24,31 @@ function classNameForStep(step: PresetStep, quality: QualityTier): string {
   }
 }
 
+function lowerQualityTier(quality: QualityTier): QualityTier {
+  switch (quality) {
+    case 'UL': return 'VL';
+    case 'VL': return 'M';
+    case 'M': return 'M';
+  }
+}
+
 export function resolvePresetGraph(mode: Anime4KMode, quality: QualityTier): EnhancementEffect[] {
-  return OFFICIAL_PRESET_GRAPHS[mode].map(step => findEffect(classNameForStep(step, quality)));
+  const isFast = mode.endsWith('_FAST');
+  const steps = OFFICIAL_PRESET_GRAPHS[mode];
+  const firstUpscaleIndex = steps.findIndex(step => step === 'Upscale' || step === 'DenoiseUpscale');
+  const insertAutoDownscalePre = isFast && firstUpscaleIndex >= 0
+    && steps.slice(firstUpscaleIndex + 1).some(step => step === 'Restore' || step === 'RestoreSoft');
+  let pastFirstUpscale = false;
+  const effects: EnhancementEffect[] = [];
+  steps.forEach((step, index) => {
+    const stepQuality = isFast && pastFirstUpscale ? lowerQualityTier(quality) : quality;
+    effects.push(findEffect(classNameForStep(step, stepQuality)));
+    if (step === 'Upscale' || step === 'DenoiseUpscale') pastFirstUpscale = true;
+    if (insertAutoDownscalePre && index === firstUpscaleIndex) {
+      effects.push(findEffect('AutoDownscalePre'));
+    }
+  });
+  return effects;
 }
 
 export function resolveEnhancementGraph(

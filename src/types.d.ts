@@ -64,6 +64,7 @@ interface EnhancementEffect {
   upscaleFactor?: number;
   webgpuAvailable?: boolean;
   alwaysApply?: boolean;
+  resizeToTarget?: boolean;
 }
 
 interface Dimensions {

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { chromium } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +8,14 @@ import process from 'node:process';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const bundlePath = path.join(root, '.tmp/anime4k-bench/bench.js');
-const modes = ['A', 'B', 'C', 'AA', 'BB', 'CA'];
+const gitCommit = (() => {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch {
+    return null;
+  }
+})();
+const modes = ['A', 'B', 'C', 'AA', 'BB', 'CA', 'AA_FAST', 'BB_FAST', 'CA_FAST'];
 const qualities = ['M', 'VL', 'UL'];
 
 const args = process.argv.slice(2);
@@ -25,6 +33,7 @@ const chainArg = value('--chain');
 const reportPath = value('--report') ? path.resolve(value('--report')) : null;
 
 const profiles = {
+  '480p-720p': { sourceWidth: 854, sourceHeight: 480, targetWidth: 1280, targetHeight: 720 },
   '720p-1080p': { sourceWidth: 1280, sourceHeight: 720, targetWidth: 1920, targetHeight: 1080 },
   '720p-4k': { sourceWidth: 1280, sourceHeight: 720, targetWidth: 3840, targetHeight: 2160 },
   '1080p-4k': { sourceWidth: 1920, sourceHeight: 1080, targetWidth: 3840, targetHeight: 2160 },
@@ -61,6 +70,7 @@ const browser = await chromium.launch({
     '--use-vulkan=native',
   ],
 });
+const browserVersion = browser.version();
 
 const rows = [];
 try {
@@ -112,7 +122,14 @@ try {
   }
   if (reportPath) {
     await mkdir(path.dirname(reportPath), { recursive: true });
-    await writeFile(reportPath, `${JSON.stringify({ profile, dimensions, iterations, warmup, results }, null, 2)}\n`, 'utf8');
+    const metadata = {
+      generatedAt: new Date().toISOString(),
+      gitCommit,
+      browserVersion,
+      adapter: results[0]?.adapter ?? null,
+      platform: process.platform,
+    };
+    await writeFile(reportPath, `${JSON.stringify({ profile, dimensions, iterations, warmup, results, metadata }, null, 2)}\n`, 'utf8');
     console.log(`report: ${reportPath}`);
   }
 } finally {

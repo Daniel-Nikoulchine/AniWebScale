@@ -10,7 +10,7 @@
   "counts": {
     "compute_passes": 207,
     "effect_variants": 12,
-    "presets": 18,
+    "presets": 27,
     "shared_effects": 1
   },
   "effect_variants": [
@@ -10654,7 +10654,7 @@
   },
   "preset_graph": {
     "path": "preset-graph.json",
-    "sha256": "2198a54309c9a2f0e617159abeab545e2e1cef359ad69b5bcf5da0b32914beff"
+    "sha256": "db75d3ec3c5a478694b32a67a4d0626cd48b44d9b9e44e553491d8355fe2860d"
   },
   "presets": [
     {
@@ -10865,6 +10865,120 @@
       "id": "CA_UL",
       "maximum_scale_if_all_when_conditions_pass": 4,
       "mode": "CA",
+      "quality": "UL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_m",
+        "upscale_m",
+        "restore_m",
+        "upscale_m"
+      ],
+      "id": "AA_FAST_M",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "AA_FAST",
+      "quality": "M"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_vl",
+        "upscale_vl",
+        "restore_m",
+        "upscale_m"
+      ],
+      "id": "AA_FAST_VL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "AA_FAST",
+      "quality": "VL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_ul",
+        "upscale_ul",
+        "restore_vl",
+        "upscale_vl"
+      ],
+      "id": "AA_FAST_UL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "AA_FAST",
+      "quality": "UL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_soft_m",
+        "upscale_m",
+        "restore_soft_m",
+        "upscale_m"
+      ],
+      "id": "BB_FAST_M",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "BB_FAST",
+      "quality": "M"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_soft_vl",
+        "upscale_vl",
+        "restore_soft_m",
+        "upscale_m"
+      ],
+      "id": "BB_FAST_VL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "BB_FAST",
+      "quality": "VL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "restore_soft_ul",
+        "upscale_ul",
+        "restore_soft_vl",
+        "upscale_vl"
+      ],
+      "id": "BB_FAST_UL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "BB_FAST",
+      "quality": "UL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "denoise_upscale_m",
+        "restore_m",
+        "upscale_m"
+      ],
+      "id": "CA_FAST_M",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "CA_FAST",
+      "quality": "M"
+    },
+    {
+      "effects": [
+        "clamp",
+        "denoise_upscale_vl",
+        "restore_m",
+        "upscale_m"
+      ],
+      "id": "CA_FAST_VL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "CA_FAST",
+      "quality": "VL"
+    },
+    {
+      "effects": [
+        "clamp",
+        "denoise_upscale_ul",
+        "restore_vl",
+        "upscale_vl"
+      ],
+      "id": "CA_FAST_UL",
+      "maximum_scale_if_all_when_conditions_pass": 4,
+      "mode": "CA_FAST",
       "quality": "UL"
     }
   ],

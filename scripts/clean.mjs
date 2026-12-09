@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const targets = ['dist-chrome', 'dist-firefox', 'coverage', '.tmp'];
+const targets = ['dist-chrome', 'dist-firefox', 'coverage', '.tmp', 'artifacts', 'build-artifacts', 'web-ext-artifacts'];
 
 for (const target of targets) {
   await rm(path.join(root, target), { recursive: true, force: true });

@@ -31,6 +31,9 @@ export const MODE_TO_ID: Record<EnhancementMode, string> = {
   AA: 'builtin-mode-aa',
   BB: 'builtin-mode-bb',
   CA: 'builtin-mode-ca',
+  AA_FAST: 'builtin-mode-aa-fast',
+  BB_FAST: 'builtin-mode-bb-fast',
+  CA_FAST: 'builtin-mode-ca-fast',
   REALESRGAN: 'ai-realesrgan-animevideo-v3-x4',
 };
 

@@ -35,6 +35,7 @@ function generatedLoader(
 
 const localLoaders: Record<string, ConstructorLoader> = {
   ClampHighlights: async () => (await import('./clamp-highlights')).ClampHighlights,
+  AutoDownscalePre: async () => (await import('./auto-downscale-pre')).AutoDownscalePre,
   CNNSoftUL: generatedLoader('CNNSoftUL', () => import(
     'anime4k-model/cnn-soft-ul'
   )),

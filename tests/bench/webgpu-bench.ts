@@ -1,4 +1,5 @@
 import * as Anime4K from 'anime4k-webgpu';
+import { AutoDownscalePre } from '../../src/core/auto-downscale-pre';
 import { ClampHighlights } from '../../src/core/clamp-highlights';
 import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
 import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
@@ -58,6 +59,7 @@ const localConstructors: Record<string, PipelineConstructor> = {
 };
 
 const productionModule = {
+  AutoDownscalePre,
   ClampHighlights,
   CNNM,
   CNNSoftM,
@@ -113,8 +115,8 @@ function buildPipelines(
     });
     pipelines.push(pipeline);
     current = pipeline.getOutputTexture();
-    width *= effect.upscaleFactor ?? 1;
-    height *= effect.upscaleFactor ?? 1;
+    width = current.width;
+    height = current.height;
   }
   return { pipelines, classNames: effects.map(effect => effect.className), width, height };
 }

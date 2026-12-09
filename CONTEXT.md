@@ -209,3 +209,22 @@ off there (the M tiers stay bit-identical to the f32 build). Measured
 on RX 6750 XT (720p source, GPU timestamps): VL 3.07→1.82 ms, UL
 6.93→3.34 ms, M 1.27→1.25 ms. Pixel difference against the f32 build
 on the golden fixture: RMSE ≈ 0.0004, p99 ≈ 0.0016 (VL/UL); M exact.
+
+## Anime4K fast presets
+
+**Fast presets (AA_FAST, BB_FAST, CA_FAST)** use the same step lists as
+AA, BB and CA. Steps up to and including the first Upscale or
+DenoiseUpscale step run at the selected quality tier. All later steps
+run one tier lower: UL runs as VL, VL runs as M, and M stays M because
+the repository has no S tier. At M the tier rule changes nothing.
+ClampHighlights does not depend on the tier.
+
+Fast modes insert AutoDownscalePre directly after the first Upscale or
+DenoiseUpscale step when a Restore or RestoreSoft step follows. The
+scheduler runs that step only when the current width and height both
+exceed the target width and height. It then resizes the texture to the
+target size and passes that size as params. The scheduler skips the
+step in all other cases. The base modes A, B, C, AA, BB and CA do not
+contain AutoDownscalePre and stay unchanged. The native Windows fast
+presets contain only the tier rule and do not contain the
+AutoDownscalePre step.

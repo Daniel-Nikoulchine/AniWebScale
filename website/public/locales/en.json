@@ -994,5 +994,23 @@
   },
   "siteProfileChangeFailed": {
     "message": "Could not change website profiles. Try again."
+  },
+  "modeAaFastDescription": {
+    "message": "Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+  },
+  "modeAaFastOption": {
+    "message": "Anime4K A+A · Fast"
+  },
+  "modeBbFastDescription": {
+    "message": "Runs the softer Anime4K B restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+  },
+  "modeBbFastOption": {
+    "message": "Anime4K B+B · Fast"
+  },
+  "modeCaFastDescription": {
+    "message": "Denoises and upscales first, then restores and upscales again one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+  },
+  "modeCaFastOption": {
+    "message": "Anime4K C+A · Fast"
   }
 }

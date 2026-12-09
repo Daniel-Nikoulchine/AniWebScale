@@ -22,6 +22,12 @@ export default defineConfig({
           functions: 87,
           statements: 74,
         },
+        'src/core/**': {
+          lines: 71,
+          branches: 62,
+          functions: 70,
+          statements: 68,
+        },
       },
     },
     benchmark: {

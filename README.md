@@ -10,8 +10,8 @@ headers, or re-encodes media. Audio and playback stay with the website.
 
 ## Presets
 
-All six official mode graphs can be combined with the `M`, `VL`, and `UL`
-quality levels, for 18 selectable presets:
+All nine official mode graphs can be combined with the `M`, `VL`, and `UL`
+quality levels, for 27 selectable presets:
 
 | Mode | Pipeline |
 | --- | --- |
@@ -21,6 +21,12 @@ quality levels, for 18 selectable presets:
 | A+A | Clamp → Restore → Upscale → Restore → Upscale |
 | B+B | Clamp → RestoreSoft → Upscale → RestoreSoft → Upscale |
 | C+A | Clamp → DenoiseUpscale → Restore → Upscale |
+| A+A · Fast | Clamp → Restore → Upscale → Restore → Upscale, with the second stage one tier lower |
+| B+B · Fast | Clamp → RestoreSoft → Upscale → RestoreSoft → Upscale, with the second stage one tier lower |
+| C+A · Fast | Clamp → DenoiseUpscale → Restore → Upscale, with the second stage one tier lower |
+
+In the Fast variants, steps after the first upscale run one quality tier
+lower. UL runs as VL, VL runs as M, and M stays M.
 
 `Output: Auto` targets the physical player size, including display scaling.
 Quality is never silently reduced when rendering is too slow.

@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -79,14 +81,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Check whether prod unit pass is needed
+        id: prod-pass
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          needed=false
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [ -z "$base_sha" ] || [ "$base_sha" = "0000000000000000000000000000000000000000" ]; then
+            needed=true
+          elif ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            needed=true
+          else
+            changed_files="$(git diff --name-only "$base_sha" "$HEAD_SHA" 2>/dev/null || true)"
+            if [ -z "$changed_files" ]; then
+              needed=true
+            elif printf '%s\n' "$changed_files" | grep -qx 'vitest.config.mts'; then
+              needed=true
+            elif git diff --text --unified=0 "$base_sha" "$HEAD_SHA" 2>/dev/null | grep -q '__ANIME4K_E2E__'; then
+              needed=true
+            else
+              while IFS= read -r changed_file; do
+                if [ -n "$changed_file" ] && [ -f "$changed_file" ] && grep -q '__ANIME4K_E2E__' "$changed_file"; then
+                  needed=true
+                  break
+                fi
+              done <<< "$changed_files"
+            fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
       - name: Unit tests without E2E hooks
+        if: steps.prod-pass.outputs.needed == 'true'
         run: npm run test:prod
 
       - name: Build Chrome and Firefox
         run: npm run build:all
 
       - name: Enforce lazy bundle budgets
-        run: npm run check:bundle-sizes
+        run: npm run check:bundle-sizes -- --baseline bundle-baseline.json
 
       - name: Upload browser bundles
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

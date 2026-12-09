@@ -21,8 +21,11 @@ TARGET_WIDTH = 192
 TARGET_HEIGHT = 108
 FOUR_X_WIDTH = 384
 FOUR_X_HEIGHT = 216
-MODES = ("A", "B", "C", "AA", "BB", "CA")
-REPEATED_MODES = ("AA", "BB", "CA")
+ADP_WIDTH = 144
+ADP_HEIGHT = 81
+MODES = ("A", "B", "C", "AA", "BB", "CA", "AA_FAST", "BB_FAST", "CA_FAST")
+REPEATED_MODES = ("AA", "BB", "CA", "AA_FAST", "BB_FAST", "CA_FAST")
+FAST_MODES = ("AA_FAST", "BB_FAST", "CA_FAST")
 QUALITIES = ("M", "VL", "UL")
 
 DEFAULT_THRESHOLDS = {
@@ -33,7 +36,11 @@ DEFAULT_THRESHOLDS = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--native-exe", type=Path, required=True, help="Built Anime4K.Golden.exe")
+    parser.add_argument("--native-exe", type=Path, default=None, help="Built Anime4K.Golden.exe")
+    parser.add_argument(
+        "--skip-native", action="store_true",
+        help="Skip the D3D11 leg and compare WebGPU against the official GLSL oracle only",
+    )
     parser.add_argument(
         "--work-dir", type=Path, default=ROOT / ".tmp" / "shader-golden" / "run",
         help="Scratch/output directory (default: .tmp/shader-golden/run)",
@@ -43,7 +50,10 @@ def parse_args() -> argparse.Namespace:
         help="Machine-readable result report",
     )
     parser.add_argument("--warp", action="store_true", help="Use D3D11 WARP instead of the hardware adapter")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not args.skip_native and args.native_exe is None:
+        parser.error("--native-exe is required unless --skip-native is given")
+    return args
 
 
 def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None) -> str:
@@ -198,6 +208,56 @@ def generate_official_references(ffmpeg: str, work_dir: Path) -> dict[str, str]:
                 raise RuntimeError(f"Official {mode}/{quality} 4x output has an invalid size")
             shader_hashes[f"{key}_4x"] = shader_hashes[key]
             print(f"Official GLSL {mode}/{quality} 4x")
+
+    auto_downscale_hook = (
+        ROOT / "tests" / "golden" / "hooks" / "Anime4K_AutoDownscalePre_x2.glsl"
+    ).read_text(encoding="utf-8")
+    for mode in FAST_MODES:
+        for quality in QUALITIES:
+            preset = presets[(mode, quality)]
+            chunks: list[str] = []
+            inserted = False
+            for invocation, effect_id in enumerate(preset["effects"]):
+                effect = effects[effect_id]
+                source = shader_root / effect["source"]
+                chunks.append(
+                    f"\n// golden invocation {invocation}: {effect_id}\n"
+                    + source.read_text(encoding="utf-8")
+                    + "\n"
+                )
+                if not inserted and effect_id.startswith(("upscale_", "denoise_upscale_")):
+                    chunks.append("\n" + auto_downscale_hook + "\n")
+                    inserted = True
+            if not inserted:
+                raise RuntimeError(f"Official {mode}/{quality} has no upscale effect for AutoDownscalePre")
+            combined = "".join(chunks)
+            key = f"{mode}_{quality}"
+            hook_path = hook_dir / f"{key}_adp.glsl"
+            hook_path.write_text(combined, encoding="utf-8", newline="\n")
+            shader_hashes[f"{key}_adp"] = hashlib.sha256(combined.encode("utf-8")).hexdigest()
+            output_path = reference_dir / f"{key}_adp.rgba16unorm"
+            filtergraph = (
+                "hwupload,"
+                f"libplacebo=w={ADP_WIDTH}:h={ADP_HEIGHT}:format=rgba64le:"
+                f"custom_shader_path={ffmpeg_filter_path(hook_path)}:"
+                "skip_aa=1:disable_linear=1:disable_builtin=1,"
+                "hwdownload,format=rgba64le"
+            )
+            run([
+                ffmpeg,
+                "-hide_banner", "-loglevel", "error",
+                "-init_hw_device", "vulkan=anime4k:0",
+                "-filter_hw_device", "anime4k",
+                "-f", "rawvideo", "-pixel_format", "rgba",
+                "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
+                "-i", str(input_path),
+                "-frames:v", "1", "-vf", filtergraph,
+                "-f", "rawvideo", "-y", str(output_path),
+            ])
+            expected = ADP_WIDTH * ADP_HEIGHT * 8
+            if output_path.stat().st_size != expected:
+                raise RuntimeError(f"Official {mode}/{quality} adp output has an invalid size")
+            print(f"Official GLSL {mode}/{quality} adp")
 
     for quality in QUALITIES:
         for single, repeated in (("A", "AA"), ("B", "BB"), ("C", "CA")):
@@ -361,64 +421,88 @@ def passes(result: dict[str, float], threshold: dict[str, float]) -> bool:
     )
 
 
-def compare(work_dir: Path, shader_hashes: dict[str, str], adapter: str, warp: bool) -> dict[str, object]:
+def compare(
+    work_dir: Path, shader_hashes: dict[str, str], adapter: str, warp: bool, d3d11_executed: bool
+) -> dict[str, object]:
     comparisons: dict[str, object] = {}
     four_x_comparisons: dict[str, object] = {}
+    adp_comparisons: dict[str, object] = {}
     all_passed = True
 
-    def compare_case(key: str, width: int, height: int, suffix: str, label: str) -> dict[str, object]:
+    def compare_case(
+        key: str, width: int, height: int, suffix: str, label: str, case_d3d11_executed: bool
+    ) -> dict[str, object]:
         official = decode_unorm16_rgba(
             work_dir / "official-glsl" / f"{key}{suffix}.rgba16unorm", width, height
         )
         webgpu = decode_half_rgba(work_dir / "webgpu" / f"{key}{suffix}.rgba16f", width, height)
-        d3d11 = decode_half_rgba(work_dir / "d3d11" / f"{key}{suffix}.rgba16f", width, height)
         webgpu_official = metrics(webgpu, official, width, height)
-        d3d11_official = metrics(d3d11, official, width, height)
-        cross_backend = metrics(webgpu, d3d11, width, height)
         result: dict[str, object] = {
             "officialShaderSha256": shader_hashes[f"{key}{suffix}"],
             "webgpuVsOfficial": webgpu_official,
-            "d3d11VsOfficial": d3d11_official,
-            "webgpuVsD3d11": cross_backend,
-            "passed": (
+        }
+        if case_d3d11_executed:
+            d3d11 = decode_half_rgba(work_dir / "d3d11" / f"{key}{suffix}.rgba16f", width, height)
+            d3d11_official = metrics(d3d11, official, width, height)
+            cross_backend = metrics(webgpu, d3d11, width, height)
+            result["d3d11VsOfficial"] = d3d11_official
+            result["webgpuVsD3d11"] = cross_backend
+            passed = (
                 passes(webgpu_official, DEFAULT_THRESHOLDS["official"])
                 and passes(d3d11_official, DEFAULT_THRESHOLDS["official"])
                 and passes(cross_backend, DEFAULT_THRESHOLDS["cross_backend"])
-            ),
-        }
-        print(
-            f"{label}: "
-            f"WGSL-official SSIM {webgpu_official['ssim']:.6f}, "
-            f"D3D-official SSIM {d3d11_official['ssim']:.6f}, "
-            f"cross SSIM {cross_backend['ssim']:.6f} "
-            f"({'PASS' if result['passed'] else 'FAIL'})"
-        )
+            )
+            print(
+                f"{label}: "
+                f"WGSL-official SSIM {webgpu_official['ssim']:.6f}, "
+                f"D3D-official SSIM {d3d11_official['ssim']:.6f}, "
+                f"cross SSIM {cross_backend['ssim']:.6f} "
+                f"({'PASS' if passed else 'FAIL'})"
+            )
+        else:
+            passed = passes(webgpu_official, DEFAULT_THRESHOLDS["official"])
+            print(
+                f"{label}: "
+                f"WGSL-official SSIM {webgpu_official['ssim']:.6f} "
+                f"({'PASS' if passed else 'FAIL'})"
+            )
+        result["d3d11Executed"] = case_d3d11_executed
+        result["passed"] = passed
         return result
 
     for mode in MODES:
         for quality in QUALITIES:
             key = f"{mode}_{quality}"
-            result = compare_case(key, TARGET_WIDTH, TARGET_HEIGHT, "", f"{mode}/{quality}")
+            result = compare_case(key, TARGET_WIDTH, TARGET_HEIGHT, "", f"{mode}/{quality}", d3d11_executed)
             comparisons[key] = result
             all_passed = all_passed and bool(result["passed"])
     for mode in REPEATED_MODES:
         for quality in QUALITIES:
             key = f"{mode}_{quality}"
             result = compare_case(
-                key, FOUR_X_WIDTH, FOUR_X_HEIGHT, "_4x", f"{mode}/{quality} 4x"
+                key, FOUR_X_WIDTH, FOUR_X_HEIGHT, "_4x", f"{mode}/{quality} 4x", d3d11_executed
             )
             four_x_comparisons[key] = result
+            all_passed = all_passed and bool(result["passed"])
+    for mode in FAST_MODES:
+        for quality in QUALITIES:
+            key = f"{mode}_{quality}"
+            result = compare_case(key, ADP_WIDTH, ADP_HEIGHT, "_adp", f"{mode}/{quality} adp", False)
+            adp_comparisons[key] = result
             all_passed = all_passed and bool(result["passed"])
 
     manifest = json.loads((ROOT / "native" / "generated-models" / "manifest.json").read_text(encoding="utf-8"))
     return {
         "schemaVersion": 2,
         "passed": all_passed,
+        "d3d11Executed": d3d11_executed,
+        "legsExecuted": ["official", "webgpu", "d3d11"] if d3d11_executed else ["official", "webgpu"],
         "fixture": {
             "source": f"deterministic-rgba8-{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
             "targets": {
                 "twoX": f"{TARGET_WIDTH}x{TARGET_HEIGHT}",
                 "fourX": f"{FOUR_X_WIDTH}x{FOUR_X_HEIGHT}",
+                "adp": f"{ADP_WIDTH}x{ADP_HEIGHT}",
             },
             "comparisonChannels": "clamped RGB",
             "sha256": hashlib.sha256(make_fixture()).hexdigest(),
@@ -434,12 +518,13 @@ def compare(work_dir: Path, shader_hashes: dict[str, str], adapter: str, warp: b
         },
         "backends": {
             "webgpuAdapter": adapter,
-            "d3d11Adapter": "WARP" if warp else "default hardware adapter",
+            "d3d11Adapter": ("WARP" if warp else "default hardware adapter") if d3d11_executed else None,
         },
         "thresholds": DEFAULT_THRESHOLDS,
         "ssim": "7x7 Gaussian luminance SSIM (sigma 1.5, complete windows)",
         "comparisons": comparisons,
         "fourXComparisons": four_x_comparisons,
+        "adpComparisons": adp_comparisons,
     }
 
 
@@ -461,12 +546,15 @@ def main() -> int:
     work_dir.mkdir(parents=True)
     shader_hashes = generate_official_references(ffmpeg, work_dir)
     input_path = work_dir / "fixture-96x54.rgba8"
-    run_native(args.native_exe.resolve(), input_path, work_dir, args.warp)
+    d3d11_executed = not args.skip_native
+    if d3d11_executed:
+        run_native(args.native_exe.resolve(), input_path, work_dir, args.warp)
     adapter = run_webgpu(input_path, work_dir)
-    report = compare(work_dir, shader_hashes, adapter, args.warp)
-    report["backends"]["d3d11ExecutableSha256"] = hashlib.sha256(
-        args.native_exe.resolve().read_bytes()
-    ).hexdigest()
+    report = compare(work_dir, shader_hashes, adapter, args.warp, d3d11_executed)
+    if d3d11_executed:
+        report["backends"]["d3d11ExecutableSha256"] = hashlib.sha256(
+            args.native_exe.resolve().read_bytes()
+        ).hexdigest()
     webgpu_bundle = ROOT / ".tmp" / "shader-golden" / "webgpu" / "webgpu-golden.js"
     report["backends"]["webgpuBundleSha256"] = hashlib.sha256(webgpu_bundle.read_bytes()).hexdigest()
     report["officialReference"]["ffmpegVersion"] = run([ffmpeg, "-version"]).splitlines()[0]

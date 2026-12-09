@@ -19,7 +19,8 @@ import {
 } from './pipeline-types';
 import type { FrameGenerationHistory } from './frame-generation';
 import { FrameStatsRecorder } from './frame-stats';
-import { PresentationHistory } from './presentation-history';
+import { RendererPresenter } from './renderer-presenter';
+import { RendererFrameGenerator } from './renderer-frame-generator';
 import { EventScope } from '../shared/event-scope';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import { log } from '../utils/logger';
@@ -28,8 +29,6 @@ import {
   PRESENT_CURRENT_FRAME,
   PRESENT_INTERMEDIATE_FRAME,
   PRESENT_PREVIOUS_FRAME,
-  adaptivePresentationWGSL,
-  fullscreenQuadWGSL,
 } from './renderer-presentation';
 import {
   isHighBitVideoFrameFormat,
@@ -74,13 +73,8 @@ export class Renderer {
   private videoFrameTexture!: GPUTexture;
   private pipelines: Anime4KPipeline[] = [];
   private finalTexture!: GPUTexture;
-  private presentationPipeline: GPURenderPipeline | null = null;
-  private presentationBindGroupLayout: GPUBindGroupLayout | null = null;
-  private presentationBindGroup: GPUBindGroup | null = null;
-  private presentationSampler: GPUSampler | null = null;
-  private presentationUniform: GPUBuffer | null = null;
-  private presentationFinalTexture: GPUTexture | null = null;
-  private presentationHistory: PresentationHistory | null = null;
+  private presenterInstance: RendererPresenter | null = null;
+  private frameGeneratorInstance: RendererFrameGenerator | null = null;
   private frameGenerationHistory: FrameGenerationHistory | null = null;
   private frameGenerationHistoryReady = false;
   private generatedFrameAnimationId: number | null = null;
@@ -122,6 +116,45 @@ export class Renderer {
       onStats: () => this.onStats,
       phaseStats: () => this.collectRealesrganPhaseStats(),
       skippedFrames: () => this.collectRealesrganSkipped(),
+    });
+  }
+
+  private get presenter(): RendererPresenter {
+    return this.presenterInstance ??= new RendererPresenter({
+      device: () => this.device,
+      context: () => this.context,
+      format: () => this.format,
+    });
+  }
+
+  private get frameGenerator(): RendererFrameGenerator {
+    return this.frameGeneratorInstance ??= new RendererFrameGenerator({
+      destroyed: () => this.destroyed,
+      rebuilding: () => this.rebuilding,
+      frameProcessing: () => this.frameProcessing,
+      video: () => this.video,
+      frameBudgetMs: () => this.frameBudgetMs,
+      enabled: () => this.frameGenerationEnabled,
+      history: () => this.frameGenerationHistory,
+      setHistory: history => { this.frameGenerationHistory = history; },
+      historyReady: () => this.frameGenerationHistoryReady,
+      setHistoryReady: ready => { this.frameGenerationHistoryReady = ready; },
+      animationId: () => this.generatedFrameAnimationId,
+      setAnimationId: animationId => { this.generatedFrameAnimationId = animationId; },
+      startedAt: () => this.frameGenerationStartedAt,
+      setStartedAt: startedAt => { this.frameGenerationStartedAt = startedAt; },
+      playbackFlushPending: () => this.playbackFlushPending,
+      setPlaybackFlushPending: pending => { this.playbackFlushPending = pending; },
+      ensureHistory: enabled => this.ensurePresentationHistory(enabled),
+      releaseHistory: () => this.releasePresentationHistory(),
+      writeFactor: factor => this.writePresentationFactor(factor),
+      presentFrame: (factor, label) => this.presentFrame(factor, label),
+      renderHistoryFrame: (factor, label) => this.renderHistoryFrame(factor, label),
+      renderGeneratedIntermediate: () => this.renderGeneratedIntermediate(),
+      stopAnimation: () => this.stopGeneratedFrameAnimation(),
+      onPlaybackStopped: () => this.onGeneratedPlaybackStopped(),
+      flush: () => this.flushGeneratedFrame(),
+      destroyResources: () => this.destroyFrameGenerationResources(),
     });
   }
 
@@ -196,7 +229,7 @@ export class Renderer {
     this.deviceGeneration += 1;
     let adapter: GPUAdapter | null;
     try {
-      adapter = await this.gpu.requestAdapter();
+      adapter = await this.gpu.requestAdapter({ powerPreference: 'high-performance' });
     } catch (error) {
       throw new RendererInitializationError(
         'WebGPU could not request an adapter. Use the Auto or Native backend when browser hardware acceleration is disabled.',
@@ -623,125 +656,35 @@ export class Renderer {
   }
 
   private async initializePresentation(): Promise<void> {
-    this.presentationBindGroupLayout = this.device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-      ],
-    });
-    this.presentationPipeline = await this.device.createRenderPipelineAsync({
-      layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.presentationBindGroupLayout] }),
-      vertex: {
-        module: this.device.createShaderModule({ code: fullscreenQuadWGSL }),
-        entryPoint: 'vertexMain',
-      },
-      fragment: {
-        module: this.device.createShaderModule({ code: adaptivePresentationWGSL }),
-        entryPoint: 'fragmentMain',
-        targets: [{ format: this.format }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
-    this.presentationSampler = this.device.createSampler({
-      addressModeU: 'clamp-to-edge',
-      addressModeV: 'clamp-to-edge',
-      minFilter: 'linear',
-      magFilter: 'linear',
-    });
-    this.presentationUniform = this.device.createBuffer({
-      label: 'Frame interpolation factor',
-      size: 16,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    this.bindCurrentPresentation();
+    return this.presenter.initialize();
   }
 
   private attachPresentationTexture(finalTexture: GPUTexture): void {
-    this.presentationFinalTexture = finalTexture;
-    this.releasePresentationHistory();
-    this.bindCurrentPresentation();
+    this.presenter.attachTexture(finalTexture);
   }
 
   private ensurePresentationHistory(enabled: boolean): FrameGenerationHistory | null {
-    if (!enabled || !this.presentationFinalTexture) return null;
-    const history = this.presentationHistory ??= new PresentationHistory({
-      device: this.device,
-      sourceTexture: () => this.presentationFinalTexture,
-      presentationResources: () => (this.presentationBindGroupLayout && this.presentationSampler && this.presentationUniform)
-        ? {
-            layout: this.presentationBindGroupLayout,
-            sampler: this.presentationSampler,
-            uniform: this.presentationUniform,
-          }
-        : null,
-      onBind: () => this.bindCurrentPresentation(),
-    });
-    return history.ensure(this.presentationFinalTexture);
+    return this.presenter.ensureHistory(enabled);
   }
 
   private releasePresentationHistory(): void {
-    this.presentationHistory?.release();
-    this.presentationHistory = null;
-  }
-
-  private bindCurrentPresentation(): void {
-    const history = this.presentationHistory?.currentBindGroup() ?? null;
-    if (history) {
-      this.presentationBindGroup = history;
-      return;
-    }
-    if (!this.presentationFinalTexture || !this.presentationBindGroupLayout || !this.presentationSampler || !this.presentationUniform) {
-      this.presentationBindGroup = null;
-      return;
-    }
-    this.presentationBindGroup = this.device.createBindGroup({
-      layout: this.presentationBindGroupLayout,
-      entries: [
-        { binding: 0, resource: this.presentationSampler },
-        { binding: 1, resource: this.presentationFinalTexture.createView() },
-        { binding: 2, resource: this.presentationFinalTexture.createView() },
-        { binding: 3, resource: { buffer: this.presentationUniform } },
-      ],
-    });
+    this.presenter.releaseHistory();
   }
 
   private writePresentationFactor(factor: Float32Array<ArrayBuffer>): void {
-    if (!this.presentationUniform) return;
-    this.device.queue.writeBuffer(this.presentationUniform, 0, factor);
+    this.presenter.writeFactor(factor);
   }
 
   private encodePresentation(encoder: GPUCommandEncoder): void {
-    if (!this.presentationPipeline || !this.presentationBindGroup) return;
-    const renderPass = encoder.beginRenderPass({
-      colorAttachments: [{
-        view: this.context.getCurrentTexture().createView(),
-        clearValue: { r: 0, g: 0, b: 0, a: 1 },
-        loadOp: 'clear',
-        storeOp: 'store',
-      }],
-    });
-    renderPass.setPipeline(this.presentationPipeline);
-    renderPass.setBindGroup(0, this.presentationBindGroup);
-    renderPass.draw(6);
-    renderPass.end();
+    this.presenter.encode(encoder);
   }
 
   private presentFrame(factor: Float32Array<ArrayBuffer>, label: string): void {
-    this.writePresentationFactor(factor);
-    const encoder = this.device.createCommandEncoder({ label });
-    this.encodePresentation(encoder);
-    this.device.queue.submit([encoder.finish()]);
+    this.presenter.present(factor, label);
   }
 
   private destroyPresentation(): void {
-    this.releasePresentationHistory();
-    try {
-      this.presentationUniform?.destroy();
-    } catch (error) { log.debug('[Renderer] Presentation uniform destroy failed', error); }
-    this.presentationUniform = null;
-    this.presentationBindGroup = null;
+    this.presenter.destroy();
   }
 
   private async commitPipelineGeneration(onGenerationBuilt?: () => void): Promise<void> {
@@ -752,110 +695,47 @@ export class Renderer {
   }
 
   private createFrameGenerationResources(): void {
-    this.destroyFrameGenerationResources();
-    this.frameGenerationHistory = this.ensurePresentationHistory(this.frameGenerationEnabled);
+    this.frameGenerator.createResources();
   }
 
   private destroyFrameGenerationResources(): void {
-    this.stopGeneratedFrameAnimation();
-    this.frameGenerationHistory = null;
-    this.frameGenerationHistoryReady = false;
-    this.releasePresentationHistory();
+    this.frameGenerator.destroyResources();
   }
 
   private prepareGeneratedFrame(encoder: GPUCommandEncoder): boolean {
-    if (!this.frameGenerationEnabled || !this.frameGenerationHistory) {
-      this.writePresentationFactor(PRESENT_CURRENT_FRAME);
-      return false;
-    }
-    this.stopGeneratedFrameAnimation();
-    if (!this.frameGenerationHistoryReady) {
-      this.frameGenerationHistory.seed(encoder);
-      this.frameGenerationHistoryReady = true;
-      this.writePresentationFactor(PRESENT_CURRENT_FRAME);
-      return false;
-    }
-
-    this.frameGenerationHistory.swap();
-    this.frameGenerationHistory.capture(encoder);
-    this.writePresentationFactor(PRESENT_PREVIOUS_FRAME);
-    return true;
+    return this.frameGenerator.prepare(encoder);
   }
 
   private renderHistoryFrame(factor: Float32Array<ArrayBuffer>, label: string): void {
-    if (this.destroyed || !this.frameGenerationEnabled
-        || !this.frameGenerationHistoryReady || this.rebuilding) return;
-    try {
-      this.presentFrame(factor, label);
-    } catch (error) {
-      log.warn('[Anime4K] Frame generation present failed:', error);
-    }
+    this.frameGenerator.renderHistoryFrame(factor, label);
   }
 
   private renderGeneratedIntermediate(): void {
-    this.renderHistoryFrame(PRESENT_INTERMEDIATE_FRAME, 'Generated intermediate frame');
+    this.frameGenerator.renderGeneratedIntermediate();
   }
 
   private onGeneratedPlaybackStopped(): void {
-    this.stopGeneratedFrameAnimation();
-    this.playbackFlushPending = true;
-    this.flushGeneratedFrame();
+    this.frameGenerator.onPlaybackStopped();
   }
 
   private markGeneratedPausedForSeek(): void {
-    this.stopGeneratedFrameAnimation();
-    this.playbackFlushPending = true;
+    this.frameGenerator.markPausedForSeek();
   }
 
   private flushGeneratedFrame(): void {
-    if (!this.playbackFlushPending) return;
-    if (!this.video.paused && !this.video.ended) {
-      this.playbackFlushPending = false;
-      return;
-    }
-    if (this.destroyed || !this.frameGenerationEnabled || !this.frameGenerationHistoryReady) {
-      this.playbackFlushPending = false;
-      return;
-    }
-    if (this.frameProcessing || this.rebuilding) return;
-    this.playbackFlushPending = false;
-    this.renderHistoryFrame(PRESENT_CURRENT_FRAME, 'Frame generation pause flush');
+    this.frameGenerator.flush();
   }
 
   private scheduleGeneratedIntermediateFrame(): void {
-    if (!this.frameGenerationEnabled || this.destroyed
-        || this.video.paused || this.video.ended) return;
-    this.frameGenerationStartedAt = performance.now();
-    const tick = (now: number) => {
-      this.generatedFrameAnimationId = null;
-      if (this.destroyed || !this.frameGenerationEnabled || this.rebuilding) return;
-      if (this.frameProcessing) {
-        this.generatedFrameAnimationId = requestAnimationFrame(tick);
-        return;
-      }
-      if (this.video.paused || this.video.ended) {
-        this.onGeneratedPlaybackStopped();
-        return;
-      }
-      if (now - this.frameGenerationStartedAt >= this.frameBudgetMs * 0.5) {
-        this.renderGeneratedIntermediate();
-        return;
-      }
-      this.generatedFrameAnimationId = requestAnimationFrame(tick);
-    };
-    this.generatedFrameAnimationId = requestAnimationFrame(tick);
+    this.frameGenerator.scheduleIntermediate();
   }
 
   private stopGeneratedFrameAnimation(): void {
-    if (this.generatedFrameAnimationId !== null) {
-      cancelAnimationFrame(this.generatedFrameAnimationId);
-      this.generatedFrameAnimationId = null;
-    }
+    this.frameGenerator.stopAnimation();
   }
 
   private destroyGeneratedFrame(): void {
-    this.stopGeneratedFrameAnimation();
-    this.playbackFlushPending = false;
+    this.frameGenerator.destroy();
   }
 
   private refreshFrameGenerationResources(): void {

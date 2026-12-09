@@ -34,10 +34,10 @@ import { OverlayManager, showEnhancementNotification } from './overlay-manager';
 import { FullscreenLayoutManager } from './fullscreen-layout-manager';
 import { EnhancerTransition } from './enhancer-transition';
 import { EnhancerStatsConsumer } from './enhancer-stats-consumer';
+import { EnhancerNativeObserver } from './enhancer-native-observer';
+import { EnhancerFirstFrameWatchdog } from './enhancer-first-frame-watchdog';
 import { EventScope } from '../shared/event-scope';
 import type { Renderer } from './renderer';
-import { blocksNativeRetry } from '../shared/native-retry';
-import { matchesExpectedNativeEvent } from '../shared/native-session-recovery';
 import type { RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { OverloadTracker } from './render-stats';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
@@ -47,7 +47,6 @@ import { log } from '../utils/logger';
 import {
   FULLSCREEN_RECONCILE_DELAY_MS,
   FULLSCREEN_RECONCILE_IMMEDIATE_MS,
-  FULLSCREEN_RECONCILE_RETRY_MS,
   shouldMarkAutoFullscreen,
   type NativeSessionEnded,
 } from './video-enhancer-shared';
@@ -80,18 +79,51 @@ export class VideoEnhancer {
   private destroyed = false;
   private lastEncryptedHandlingAt = 0;
   private readonly targetResizeObserver: ResizeObserver;
-  private firstFrameWatchdogTimer?: number | undefined;
-  private firstFrameWatchdogFired = false;
+  private firstFrameWatchdogInstance: EnhancerFirstFrameWatchdog | null = null;
   private readonly events = new EventScope();
   private videoEvents = new EventScope();
   private reconcileDebounceTimer?: number | undefined;
   private automaticSession = false;
-  private nativeRetryBlocked = false;
-  private nativeSessionId: string | null = null;
-  private nativePlaybackTimer?: number | undefined;
-  private readonly nativeOverloadTracker = new OverloadTracker();
-  private lastDroppedFrames = 0;
+  private nativeObserverInstance: EnhancerNativeObserver | null = null;
   private enhancerStats: EnhancerStatsConsumer | null = null;
+
+  private get nativeObserver(): EnhancerNativeObserver {
+    return this.nativeObserverInstance ??= new EnhancerNativeObserver({
+      video: () => this.video,
+      videoId: () => this.videoId,
+      native: () => this.native,
+      transitions: () => this.transitions,
+      isDestroyed: () => this.destroyed,
+      handleStats: stats => this.handleStats(stats),
+      handleSessionEnded: ended => this.handleNativeSessionEnded(ended),
+      scheduleReconcile: delay => this.scheduleReconcile(delay),
+      overloadTracker: () => this.nativeOverloadTracker,
+      lastDroppedFrames: () => this.lastDroppedFrames,
+      setLastDroppedFrames: value => { this.lastDroppedFrames = value; },
+      playbackTimer: () => this.nativePlaybackTimer,
+      setPlaybackTimer: value => { this.nativePlaybackTimer = value; },
+    });
+  }
+
+  private get nativeSessionId(): string | null {
+    return this.nativeObserver.nativeSessionId;
+  }
+
+  private set nativeSessionId(value: string | null) {
+    this.nativeObserver.nativeSessionId = value;
+  }
+
+  private get nativeRetryBlocked(): boolean {
+    return this.nativeObserver.nativeRetryBlocked;
+  }
+
+  private set nativeRetryBlocked(value: boolean) {
+    this.nativeObserver.nativeRetryBlocked = value;
+  }
+
+  private nativePlaybackTimer: number | undefined = undefined;
+  private nativeOverloadTracker = new OverloadTracker();
+  private lastDroppedFrames = 0;
 
   private readonly targetChangeHandler = () => {
     this.scheduleAutoTargetUpdate();
@@ -809,35 +841,24 @@ export class VideoEnhancer {
     this.video.removeAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR);
   }
 
+  private get firstFrameWatchdog(): EnhancerFirstFrameWatchdog {
+    return this.firstFrameWatchdogInstance ??= new EnhancerFirstFrameWatchdog({
+      isDestroyed: () => this.destroyed,
+      isNativeActive: () => this.transitions.isNativeActive,
+      hasRenderer: () => this.renderer !== null,
+      video: () => this.video,
+      isCanvasVisible: () => this.overlay.isCanvasVisible,
+      stopEnhancement: () => this.stopEnhancement(),
+      startEnhancement: () => this.startEnhancement(),
+    });
+  }
+
   private armFirstFrameWatchdog(): void {
-    if (this.firstFrameWatchdogFired || this.destroyed) return;
-    this.disarmFirstFrameWatchdog();
-    this.firstFrameWatchdogTimer = window.setTimeout(() => {
-      this.firstFrameWatchdogTimer = undefined;
-      if (this.destroyed || this.firstFrameWatchdogFired) return;
-      if (this.transitions.isNativeActive) return;
-      if (!this.renderer) return;
-      if (this.video.getAttribute(ANIME4K_APPLIED_ATTR) !== 'true') return;
-      if (this.overlay.isCanvasVisible) return;
-      if (this.video.paused || this.video.ended || document.hidden) {
-        this.armFirstFrameWatchdog();
-        return;
-      }
-      this.firstFrameWatchdogFired = true;
-      log.warn('[Anime4K] First frame never presented; restarting enhancement once.');
-      void this.stopEnhancement()
-        .then(() => { if (!this.destroyed) return this.startEnhancement(); })
-        .catch(error => {
-          log.warn('[Anime4K] First-frame watchdog restart failed:', error);
-        });
-    }, 8000);
+    this.firstFrameWatchdog.arm();
   }
 
   private disarmFirstFrameWatchdog(): void {
-    if (this.firstFrameWatchdogTimer !== undefined) {
-      window.clearTimeout(this.firstFrameWatchdogTimer);
-      this.firstFrameWatchdogTimer = undefined;
-    }
+    this.firstFrameWatchdog.disarm();
   }
 
   public async stopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean } = {}): Promise<void> {
@@ -946,97 +967,19 @@ export class VideoEnhancer {
   }
 
   private beginNativeSession(sessionId: string): void {
-    this.nativeSessionId = sessionId;
-    this.startNativePlaybackHeartbeat();
+    this.nativeObserver.beginSession(sessionId);
   }
 
   private clearNativeSession(): void {
-    this.nativeSessionId = null;
-    this.stopNativePlaybackHeartbeat();
+    this.nativeObserver.clearSession();
   }
 
   private resetNativeObserver(): void {
-    this.clearNativeSession();
-    this.nativeOverloadTracker.reset();
-    this.lastDroppedFrames = 0;
+    this.nativeObserver.reset();
   }
 
   private handleNativeSessionEvent(event: Event): void {
-    if (this.destroyed) return;
-    const detail = (event as CustomEvent<Record<string, unknown>>).detail;
-    if (!detail || typeof detail.type !== 'string') return;
-    if (!matchesExpectedNativeEvent(this.nativeSessionId, detail.sessionId)
-      && !this.transitions.abandonsNativeSwitch(detail.sessionId)) return;
-    if (blocksNativeRetry(detail)) this.nativeRetryBlocked = true;
-    if (detail.type === 'metrics') {
-      this.handleNativeMetrics(detail);
-      return;
-    }
-    const state = detail.state;
-    const ended = detail.type === 'stopped'
-      || detail.type === 'error'
-      || detail.type === 'status' && (state === 'stopped' || state === 'failed');
-    if (!ended) return;
-    const retryCaptureAfterFailedExit = detail.type === 'stopped'
-      && detail.reason === 'capture_window_closed'
-      && fullscreenContext.hasContext(this.video);
-    if (this.transitions.isAbandonedSwitchCurrent()) {
-      this.transitions.markIdle();
-      this.clearNativeSession();
-      return;
-    }
-    this.handleNativeSessionEnded({
-      message: (detail.type === 'error' || state === 'failed') && typeof detail.message === 'string'
-        ? detail.message
-        : null,
-    });
-    if (retryCaptureAfterFailedExit) this.scheduleReconcile(FULLSCREEN_RECONCILE_RETRY_MS);
-  }
-
-  private handleNativeMetrics(detail: Record<string, unknown>): void {
-    if (!this.transitions.isNativeActive) return;
-    const fps = Number(detail.fps) || 0;
-    const renderMs = Number(detail.frameTimeMs) || 0;
-    const droppedFrames = Number(detail.droppedFrames) || 0;
-    const budgetMs = 1000 / Math.max(24, fps || 24);
-    const now = performance.now();
-    const performanceWarning = this.nativeOverloadTracker.recordSample(
-      renderMs > budgetMs || droppedFrames > this.lastDroppedFrames,
-      now,
-    );
-    this.lastDroppedFrames = droppedFrames;
-    this.handleStats({
-      fps,
-      renderMs,
-      droppedFrames,
-      warning: performanceWarning,
-    });
-  }
-
-  private startNativePlaybackHeartbeat(): void {
-    this.stopNativePlaybackHeartbeat();
-    if (!this.transitions.isNativeActive || this.destroyed) return;
-    void this.sendNativePlaybackState();
-    this.nativePlaybackTimer = window.setInterval(() => void this.sendNativePlaybackState(), 1000);
-  }
-
-  private stopNativePlaybackHeartbeat(): void {
-    if (this.nativePlaybackTimer !== undefined) {
-      window.clearInterval(this.nativePlaybackTimer);
-      this.nativePlaybackTimer = undefined;
-    }
-  }
-
-  private async sendNativePlaybackState(): Promise<void> {
-    if (!this.transitions.isNativeActive || this.destroyed) return;
-    if (this.nativeSessionId === null) return;
-    const video = this.video;
-    await this.native.sendPlaybackState({
-      sessionId: this.nativeSessionId,
-      videoId: this.videoId,
-      playbackActive: !video.paused && !video.ended,
-      mediaTime: Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0,
-    });
+    this.nativeObserver.handleSessionEvent(event);
   }
 
   private applyStatsSettings(settings: Anime4KWebExtSettings, previous: Anime4KWebExtSettings | null = null): void {

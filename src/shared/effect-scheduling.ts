@@ -31,6 +31,16 @@ export function scheduleEffectsForTarget(
   const scheduled: EnhancementEffect[] = [];
 
   for (const effect of effects) {
+    if (effect.resizeToTarget) {
+      if (!(width > targetDimensions.width && height > targetDimensions.height)) continue;
+      scheduled.push({
+        ...effect,
+        params: { width: targetDimensions.width, height: targetDimensions.height },
+      });
+      width = targetDimensions.width;
+      height = targetDimensions.height;
+      continue;
+    }
     const scale = effect.upscaleFactor ?? 1;
     if (!effect.alwaysApply && scale > 1
       && !(targetDimensions.width / width > 1.2 && targetDimensions.height / height > 1.2)) {

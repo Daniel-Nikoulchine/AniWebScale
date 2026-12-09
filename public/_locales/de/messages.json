@@ -131,6 +131,12 @@
   "modeAaOption": {
     "message": "Anime4K A+A · Stark"
   },
+  "modeAaFastDescription": {
+    "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeAaFastOption": {
+    "message": "Anime4K A+A · Schnell"
+  },
   "modeBDescription": {
     "message": "Verwendet eine sanftere Wiederherstellung vor der Anime4K-CNN-Skalierung, um Artefakte bei unscharfen oder komprimierten Videos zu reduzieren."
   },
@@ -143,6 +149,12 @@
   "modeBbOption": {
     "message": "Anime4K B+B · Stark sanft"
   },
+  "modeBbFastDescription": {
+    "message": "Führt die sanftere Anime4K-B-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeBbFastOption": {
+    "message": "Anime4K B+B · Schnell"
+  },
   "modeCDescription": {
     "message": "Entrauscht und skaliert in einem Anime4K-CNN-Durchlauf. Besonders geeignet für sichtbar verrauschte Animationen."
   },
@@ -154,6 +166,12 @@
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Entrauschen+Wiederherstellen"
+  },
+  "modeCaFastDescription": {
+    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und skaliert erneut, wobei die zweite Stufe eine Qualitätsstufe tiefer für höhere Bildraten läuft. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeCaFastOption": {
+    "message": "Anime4K C+A · Schnell"
   },
   "modeOffDescription": {
     "message": "Deaktiviert die Bildverbesserung. Die Frame-Generierung kann separat aktiv bleiben."

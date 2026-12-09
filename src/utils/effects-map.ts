@@ -35,6 +35,12 @@ const AVAILABLE_EFFECTS: EnhancementEffect[] = [
     name: 'Clamp Highlights',
     className: 'ClampHighlights',
   },
+  {
+    id: 'anime4k/Helper/AutoDownscalePre',
+    name: 'Auto Downscale Pre',
+    className: 'AutoDownscalePre',
+    resizeToTarget: true,
+  },
   ...(['M', 'VL', 'UL'] as const).flatMap(quality => [
     restore(quality),
     restoreSoft(quality),

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { REQUIRED_LAZY_CHUNKS } from './chunk-names.mjs';
 
@@ -22,11 +22,57 @@ async function collectFiles(directory) {
   return files;
 }
 
-const buildDirectories = process.argv.slice(2).length > 0
-  ? process.argv.slice(2)
-  : ['dist-chrome', 'dist-firefox'];
+function baselineKey(file) {
+  const numericChunk = file.match(/^(.*\/chunks\/)\d+\.js$/);
+  if (numericChunk) {
+    return `${numericChunk[1]}(numbered)`;
+  }
+  return file.replace(/[0-9a-f]{16,}/g, 'hash');
+}
 
-for (const buildDirectory of buildDirectories) {
+function aggregateSizes(sizes) {
+  const aggregated = {};
+  for (const [file, size] of Object.entries(sizes)) {
+    if (typeof size !== 'number') {
+      continue;
+    }
+    const key = baselineKey(file);
+    aggregated[key] = (aggregated[key] ?? 0) + size;
+  }
+  return aggregated;
+}
+
+let baselinePath = null;
+let writeBaselinePath = null;
+const buildDirectories = [];
+const argv = process.argv.slice(2);
+for (let index = 0; index < argv.length; index += 1) {
+  const argument = argv[index];
+  if (argument === '--baseline' || argument === '--write-baseline') {
+    if (index + 1 >= argv.length) {
+      throw new Error(`${argument} requires a path argument.`);
+    }
+    index += 1;
+    if (argument === '--baseline') {
+      baselinePath = argv[index];
+    } else {
+      writeBaselinePath = argv[index];
+    }
+  } else if (argument.startsWith('--')) {
+    throw new Error(`Unknown argument ${argument}.`);
+  } else {
+    buildDirectories.push(argument);
+  }
+}
+if (baselinePath && writeBaselinePath) {
+  throw new Error('Use only one of --baseline and --write-baseline.');
+}
+const directories = buildDirectories.length > 0
+  ? buildDirectories
+  : ['dist-chrome', 'dist-firefox'];
+const currentSizes = {};
+
+for (const buildDirectory of directories) {
   const rootDirectory = path.resolve(buildDirectory);
   const chunkDirectory = path.resolve(buildDirectory, 'chunks');
   const files = await readdir(chunkDirectory);
@@ -67,6 +113,7 @@ for (const buildDirectory of buildDirectories) {
     const { size } = await stat(fullPath);
     totalBytes += size;
     const relativePath = path.relative(rootDirectory, fullPath).split(path.sep).join('/');
+    currentSizes[path.relative(process.cwd(), fullPath).split(path.sep).join('/')] = size;
     if (fullPath.endsWith('.wasm')) {
       if (size > largestWasm.size) largestWasm = { name: relativePath, size };
       if (size > MAX_WASM_BYTES) {
@@ -93,4 +140,36 @@ for (const buildDirectory of buildDirectories) {
   }
   console.log(`${buildDirectory}: largest wasm ${largestWasm.name} is ${largestWasm.size} bytes (budget passed).`);
   console.log(`${buildDirectory}: total size is ${totalBytes} bytes (budget passed).`);
+}
+
+if (writeBaselinePath) {
+  const aggregatedSizes = aggregateSizes(currentSizes);
+  const sortedSizes = {};
+  for (const file of Object.keys(aggregatedSizes).sort()) {
+    sortedSizes[file] = aggregatedSizes[file];
+  }
+  await writeFile(writeBaselinePath, `${JSON.stringify(sortedSizes, null, 2)}\n`);
+  console.log(`Wrote bundle baseline to ${writeBaselinePath}.`);
+} else if (baselinePath) {
+  const rawBaselineSizes = JSON.parse(await readFile(baselinePath, 'utf8'));
+  const violations = [];
+  for (const file of Object.keys(rawBaselineSizes)) {
+    if (typeof rawBaselineSizes[file] !== 'number') {
+      violations.push(`${file}: baseline size is not a number.`);
+    }
+  }
+  const baselineSizes = aggregateSizes(rawBaselineSizes);
+  const currentAggregated = aggregateSizes(currentSizes);
+  for (const file of Object.keys(currentAggregated).sort()) {
+    const newSize = currentAggregated[file];
+    if (!Object.hasOwn(baselineSizes, file)) {
+      violations.push(`${file}: not in baseline, old size is missing, new size is ${newSize} bytes.`);
+    } else if (newSize * 100 > baselineSizes[file] * 105) {
+      violations.push(`${file}: grew from ${baselineSizes[file]} bytes to ${newSize} bytes, exceeding the 5 percent baseline limit.`);
+    }
+  }
+  if (violations.length > 0) {
+    throw new Error(`Bundle sizes exceed the baseline in ${baselinePath}:\n${violations.join('\n')}`);
+  }
+  console.log(`Bundle sizes match the baseline in ${baselinePath} (baseline passed).`);
 }

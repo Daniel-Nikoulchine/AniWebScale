@@ -6,7 +6,10 @@
     "C": ["ClampHighlights", "DenoiseUpscale"],
     "AA": ["ClampHighlights", "Restore", "Upscale", "Restore", "Upscale"],
     "BB": ["ClampHighlights", "RestoreSoft", "Upscale", "RestoreSoft", "Upscale"],
-    "CA": ["ClampHighlights", "DenoiseUpscale", "Restore", "Upscale"]
+    "CA": ["ClampHighlights", "DenoiseUpscale", "Restore", "Upscale"],
+    "AA_FAST": ["ClampHighlights", "Restore", "Upscale", "Restore", "Upscale"],
+    "BB_FAST": ["ClampHighlights", "RestoreSoft", "Upscale", "RestoreSoft", "Upscale"],
+    "CA_FAST": ["ClampHighlights", "DenoiseUpscale", "Restore", "Upscale"]
   },
   "qualities": ["M", "VL", "UL"]
 }

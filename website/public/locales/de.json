@@ -994,5 +994,23 @@
   },
   "siteProfileChangeFailed": {
     "message": "Website-Profile konnten nicht geändert werden. Bitte erneut versuchen."
+  },
+  "modeAaFastDescription": {
+    "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeAaFastOption": {
+    "message": "Anime4K A+A · Schnell"
+  },
+  "modeBbFastDescription": {
+    "message": "Führt die sanftere Anime4K-B-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeBbFastOption": {
+    "message": "Anime4K B+B · Schnell"
+  },
+  "modeCaFastDescription": {
+    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und skaliert erneut, wobei die zweite Stufe eine Qualitätsstufe tiefer für höhere Bildraten läuft. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+  },
+  "modeCaFastOption": {
+    "message": "Anime4K C+A · Schnell"
   }
 }

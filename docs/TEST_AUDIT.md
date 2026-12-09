@@ -1,5 +1,9 @@
 # Test Audit from 20 October 2026
 
+Historical snapshot: test counts and file references below describe that date.
+For the current commands, coverage setup, and CI gates, see
+[`TESTING.md`](TESTING.md).
+
 The suite contains sensible behavior, protocol, and pixel checks. The audit
 also found sham tests, incomplete success checks, and a real
 fullscreen defect. The locations listed below have been corrected.

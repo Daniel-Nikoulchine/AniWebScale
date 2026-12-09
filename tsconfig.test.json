@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": false,
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["tests/**/*.ts", "bench/**/*.ts", "src/**/*.d.ts"],
+  "exclude": ["node_modules", ".tmp", "tests/bench"]
+}

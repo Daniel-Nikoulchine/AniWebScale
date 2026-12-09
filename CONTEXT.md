@@ -131,7 +131,10 @@ are tie-or-slower than the JS loops, while compose is 2-4x faster in wasm.
 no user setting (`realesrganPrecision` removed). Policy in
 `setupRealEsrganBrowserRuntime()`/`RealEsrganExecutionConfig`: native
 Vulkan host → fp16 storage (own model); ORT worker (WebGPU) →
-fp32 reference; main-thread session (WASM fallback) → int8. The actually
+fp32 reference; main-thread session → int8. The main-thread session
+cascade is WebGPU-only (no wasm-only level), so a device where the
+WebGPU EP fails loses the session fallback instead of degrading to
+the wasm EP. The actually
 used variant is reported by `RealEsrganPhaseStats.precision` (overlay +
 E2E stats).
 

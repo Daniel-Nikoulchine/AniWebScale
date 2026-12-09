@@ -78,7 +78,7 @@ browser, and then restores the original tab and page state.
 
 ## Local installation
 
-Install Node.js 20 or newer, then build both browsers:
+Install Node.js 22.12 or newer (see `.nvmrc` and `engines` in `package.json`), then build both browsers:
 
 ```powershell
 npm ci
@@ -165,8 +165,13 @@ dependencies, flags, environment variables and verification commands.
 ## Tests and packages
 
 ```powershell
+npm run check:presets
+npm run lint
 npm run typecheck
+npm run typecheck:shared
+npm run check:identities
 npm test
+npm run test:coverage
 npm run build:all
 npm run check:bundle-sizes
 npm run test:e2e
@@ -180,9 +185,9 @@ and needs no account, license server or database.
 `npm run package:local` creates:
 
 - `artifacts/chrome-unpacked/`
-- `artifacts/aniwebscale-chrome-1.0.5.zip`
-- `artifacts/aniwebscale-firefox-1.0.5.xpi`
-- `artifacts/aniwebscale-native-windows-x64-1.0.5.zip`
+- `artifacts/aniwebscale-chrome-<version>.zip`
+- `artifacts/aniwebscale-firefox-<version>.xpi`
+- `artifacts/aniwebscale-native-windows-x64-<version>.zip`
 
 Before the first browser E2E run, use `npm run test:e2e:install`; details are
 in [`tests/e2e/README.md`](tests/e2e/README.md).

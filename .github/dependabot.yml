@@ -7,9 +7,27 @@ updates:
       interval: weekly
       day: monday
     groups:
-      root-dependencies:
+      runtime-dependencies:
         patterns:
-          - "*"
+          - "anime4k-webgpu"
+          - "onnxruntime-web"
+      tooling-dependencies:
+        patterns:
+          - "@*"
+          - "acorn"
+          - "copy-webpack-plugin"
+          - "cross-env"
+          - "css-loader"
+          - "eslint"
+          - "globals"
+          - "html-webpack-plugin"
+          - "jsdom"
+          - "lefthook"
+          - "mini-css-extract-plugin"
+          - "ts-loader"
+          - "vitest"
+          - "web-ext"
+          - "webpack"
 
   - package-ecosystem: npm
     directory: /website

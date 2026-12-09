@@ -13,9 +13,16 @@ extension keys into the website catalog.
 
 - Build: `npm run build:chrome` / `build:firefox` (regenerates presets first)
 - Tests: `npx vitest run` (fast, no generation); `npm test` regenerates first
+  (after a fresh clone, run `npm run generate:presets` once first)
 - Typecheck: `npx tsc --noEmit`; bench: `npx tsc --noEmit -p tsconfig.bench.json`
 - Lint: `npx eslint . --max-warnings 0`
 - Generated-file parity: `npm run check:presets`
+- TypeScript dual setup: the `tsc` CLI is native TypeScript 7 via the
+  `@typescript/native` alias package, while `require('typescript')`
+  (ts-loader, typescript-eslint, generator scripts) resolves the
+  `@typescript/typescript6` alias with the classic API. The editor SDK is
+  pinned to the alias in `.vscode/settings.json` until the native package
+  ships a usable language server.
 
 ## Architecture
 
@@ -24,7 +31,8 @@ extension keys into the website catalog.
   policy, site access, native sessions).
 - Webpack entries: `src/content.ts`, `src/background.ts`,
   `src/page/fullscreen-bridge.ts`, `src/ui/{popup,options,onboarding,grant}/`,
-  plus the copied worker `src/worker/realesrgan-inference-worker.js`.
+  plus the worker entry `src/worker/realesrgan-inference-worker.ts`
+  (emitted to `chunks/realesrgan-inference-worker.js`).
 - Core enhancement logic lives in `src/core/`; pure decision modules in
   `src/shared/`; settings/storage helpers in `src/utils/`.
 
@@ -45,7 +53,7 @@ extension keys into the website catalog.
 - TypeScript strict, `noUnusedLocals`/`noUnusedParameters` on; ESLint must
   stay at 0 warnings. Dead exports are removed, not kept "just in case".
 - Tests: `tests/*.test.ts` (Vitest; jsdom subset listed in
-  `vitest.config.ts`). Behavior tests assert observed outcomes, not
+  `vitest.config.mts`). Behavior tests assert observed outcomes, not
   implementation internals.
 - Commits: English, `type: summary` style (e.g. `refactor: ...`,
   `perf: ...`, `chore: ...`).

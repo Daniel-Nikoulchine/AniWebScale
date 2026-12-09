@@ -4,14 +4,17 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
+    "types": ["chrome", "node"],
     "lib": ["es2022", "dom"]
   },
-  "include": ["**/*.ts", "**/*.mts"],
-  "exclude": ["node_modules", "native/**/build", ".tmp", "tests/bench"]
+  "include": ["src/**/*.ts", "**/*.mts"],
+  "exclude": ["node_modules", "native/**/build", ".tmp", "tests", "bench", "tests/bench"]
 }

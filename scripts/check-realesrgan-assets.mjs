@@ -14,7 +14,7 @@ const registry = JSON.parse(
   readFileSync(join(repoRoot, 'src', 'shared', 'realesrgan-assets.json'), 'utf8'),
 );
 
-for (const key of ['classToModelFile', 'classToFp16ModelFile', 'classToInt8ModelFile']) {
+for (const key of ['classToModelFile', 'classToInt8ModelFile']) {
   if (!registry[key] || typeof registry[key] !== 'object') fail(`registry misses object "${key}"`);
 }
 if (!Array.isArray(registry.staticShapes) || registry.staticShapes.length === 0) {
@@ -34,7 +34,6 @@ for (const shape of registry.staticShapes ?? []) {
 const modelDir = join(repoRoot, 'models', 'realesrgan');
 const sourceFiles = new Set([
   ...Object.values(registry.classToModelFile ?? {}),
-  ...Object.values(registry.classToFp16ModelFile ?? {}),
   ...Object.values(registry.classToInt8ModelFile ?? {}),
 ]);
 for (const file of sourceFiles) {
@@ -61,8 +60,18 @@ try {
   const found = [...text.matchAll(/from:\s*'([^']+)'/g)].map(m => m[1]);
   copyPatterns = found;
 }
-for (const from of ['models', 'src/worker/*.js', 'wasm/pixels.wasm', 'models/realesrgan/*.fp16.onnx']) {
+const expectedCopyFroms = [
+  'wasm/pixels.wasm',
+  ...[...sourceFiles].map(file => `models/realesrgan/${file}`),
+  'models/realesrgan/SOURCE_REVISION.json',
+];
+for (const from of expectedCopyFroms) {
   if (!copyPatterns.includes(from)) fail(`webpack copy rules miss from:"${from}"`);
+}
+for (const from of copyPatterns) {
+  if (from.startsWith('models/') && !expectedCopyFroms.includes(from)) {
+    fail(`webpack copy rules ship unregistered model asset from:"${from}"`);
+  }
 }
 
 if (failures.length > 0) {

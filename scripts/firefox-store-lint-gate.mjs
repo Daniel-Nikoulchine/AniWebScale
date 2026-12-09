@@ -21,6 +21,13 @@ const EXTRA_ALLOWED_WARNINGS = [
   { ...ALLOWED_WARNING, file: 'chunks/realesrgan-inference-worker.js' },
 ];
 
+const ALLOWED_MANIFEST_CSP_WARNING = {
+  code: 'MANIFEST_CSP',
+  file: 'manifest.json',
+  message: '"content_security_policy.extension_pages" allows remote code execution in manifest.json',
+  description: 'A custom "content_security_policy.extension_pages" needs additional review.',
+};
+
 const DANGEROUS_PATTERNS = [
   /(?<!typeof\s)\beval\s*\(/,
   /\bnew\s+Function\s*\(/,
@@ -46,6 +53,12 @@ function isVendorWarning(warning) {
 
 export function isAllowlistedWarning(warning) {
   if (isVendorWarning(warning)) return true;
+  if (warning.code === ALLOWED_MANIFEST_CSP_WARNING.code &&
+      warning.message === ALLOWED_MANIFEST_CSP_WARNING.message &&
+      warning.description === ALLOWED_MANIFEST_CSP_WARNING.description &&
+      warning.file === ALLOWED_MANIFEST_CSP_WARNING.file) {
+    return true;
+  }
   return (
     (warning.code === ALLOWED_WARNING.code &&
       warning.message === ALLOWED_WARNING.message &&
@@ -82,10 +95,17 @@ export function validateLintOutput(lintJson) {
   }
 
   const firstPartyAllowlisted = allowlisted.filter((w) => !isVendorWarning(w));
-  const firstPartyAllowlistedBudget = 1 + EXTRA_ALLOWED_WARNINGS.length;
-  if (firstPartyAllowlisted.length > firstPartyAllowlistedBudget) {
+  const unsafeCount = firstPartyAllowlisted.filter((w) => w.code === ALLOWED_WARNING.code).length;
+  const unsafeBudget = 1 + EXTRA_ALLOWED_WARNINGS.length;
+  if (unsafeCount > unsafeBudget) {
     failures.push(
-      `duplicate allowlisted warnings: ${firstPartyAllowlisted.length} found (expected at most ${firstPartyAllowlistedBudget})`,
+      `duplicate allowlisted warnings: ${unsafeCount} found (expected at most ${unsafeBudget})`,
+    );
+  }
+  const manifestCspCount = firstPartyAllowlisted.filter((w) => w.code === ALLOWED_MANIFEST_CSP_WARNING.code).length;
+  if (manifestCspCount > 1) {
+    failures.push(
+      `duplicate allowlisted warnings: ${manifestCspCount} ${ALLOWED_MANIFEST_CSP_WARNING.code} found (expected at most 1)`,
     );
   }
 

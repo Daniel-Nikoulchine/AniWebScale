@@ -4,5 +4,5 @@
     "noUncheckedIndexedAccess": true
   },
   "include": ["src/shared/**/*.ts"],
-  "exclude": ["node_modules", "src/shared/generated-*.ts"]
+  "exclude": ["node_modules", "src/shared/generated-*.ts", "src/shared/anime4k-pipelines.ts"]
 }

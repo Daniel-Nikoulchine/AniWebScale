@@ -3,8 +3,14 @@ name: Verify and Build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
 
 permissions:
   contents: read
@@ -16,6 +22,7 @@ concurrency:
 jobs:
   extension:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -23,7 +30,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Setup Python
@@ -51,11 +58,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Typecheck shared modules
+        run: npm run typecheck:shared
+
+      - name: Typecheck benchmarks
+        run: npm run typecheck:bench
+
       - name: Verify extension identities
         run: npm run check:identities
-
-      - name: Unit tests
-        run: npm test
 
       - name: Unit tests with coverage
         run: npm run test:coverage
@@ -88,6 +98,7 @@ jobs:
 
   browser-e2e:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -95,14 +106,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .tmp/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -125,6 +136,17 @@ jobs:
 
       - name: Firefox extension E2E
         run: npm run test:e2e:firefox
+
+      - name: Upload E2E diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-diagnostics
+          path: |
+            test-results
+            playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
 
   native-windows:
     runs-on: windows-2022
@@ -167,11 +189,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache pinned ncnn sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: native/spike/third_party/ncnn
+          key: ncnn-sources-${{ hashFiles('native/spike/third_party/PINS.json') }}
+
       - name: Install Linux build and Vulkan dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build glslang-tools libvulkan-dev mesa-vulkan-drivers vulkan-tools
-          python -m pip install --upgrade pip numpy
+          python -m pip install "pip>=24" "numpy==2.5.5"
 
       - name: Fetch pinned ncnn sources
         run: python3 native/spike/fetch-sources.py
@@ -193,6 +221,7 @@ jobs:
 
   website:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: website
@@ -203,7 +232,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: website/package-lock.json
 

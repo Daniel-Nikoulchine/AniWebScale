@@ -5,7 +5,7 @@ import { REQUIRED_LAZY_CHUNKS } from './chunk-names.mjs';
 
 const MAX_LAZY_CHUNK_BYTES = 750 * 1024;
 const MAX_WASM_BYTES = 30 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 80 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
 
 async function collectFiles(directory) {
   const files = [];
@@ -48,6 +48,18 @@ for (const buildDirectory of buildDirectories) {
   }
   console.log(`${buildDirectory}: largest lazy chunk ${largest.name} is ${largest.size} bytes (budget passed).`);
 
+  for (const extraDirectory of [rootDirectory, path.join(rootDirectory, 'ort')]) {
+    const extraFiles = await readdir(extraDirectory).catch(() => []);
+    for (const filename of extraFiles.filter(candidate => candidate.endsWith('.mjs'))) {
+      const { size } = await stat(path.join(extraDirectory, filename));
+      if (size > MAX_LAZY_CHUNK_BYTES) {
+        throw new Error(
+          `${buildDirectory}: ${filename} is ${size} bytes; loose module scripts are limited to ${MAX_LAZY_CHUNK_BYTES}.`,
+        );
+      }
+    }
+  }
+
   let totalBytes = 0;
   let largestWasm = { name: '', size: 0 };
   const contentByHash = new Map();
@@ -63,7 +75,7 @@ for (const buildDirectory of buildDirectories) {
         );
       }
     }
-    if (fullPath.endsWith('.wasm') || fullPath.endsWith('.mjs')) {
+    if (fullPath.endsWith('.wasm') || fullPath.endsWith('.mjs') || fullPath.endsWith('.js')) {
       const hash = createHash('sha256').update(await readFile(fullPath)).digest('hex');
       const existing = contentByHash.get(hash);
       if (existing) {

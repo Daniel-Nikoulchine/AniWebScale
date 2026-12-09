@@ -1,5 +1,4 @@
 const path = require('path');
-const { CleanWebpackPlugin } = require('clean-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
@@ -11,8 +10,6 @@ const { toWebpackAliases } = require('./scripts/webpack-aliases.cjs');
 class RemoveUnsafeGlobalFallbackPlugin {
   apply(compiler) {
     compiler.hooks.thisCompilation.tap('RemoveUnsafeGlobalFallbackPlugin', compilation => {
-      let replacements = 0;
-      let ortChunkPresent = false;
       compilation.hooks.processAssets.tap(
         {
           name: 'RemoveUnsafeGlobalFallbackPlugin',
@@ -20,11 +17,8 @@ class RemoveUnsafeGlobalFallbackPlugin {
         },
         assets => {
           for (const [filename, asset] of Object.entries(assets)) {
-            if (/(^|[\\/])ort\.js$/.test(filename)) ortChunkPresent = true;
-            if (!filename.endsWith('.js')) continue;
+            if (!filename.endsWith('.js') && !filename.endsWith('.mjs')) continue;
             const original = asset.source().toString();
-            const matches = original.match(/(?<![\w.])(?:new\s+)?Function\(\s*(['"])return this\1\s*\)\(\)/g);
-            if (matches) replacements += matches.length;
             const patched = original.replace(
               /(?<![\w.])(?:new\s+)?Function\(\s*(['"])return this\1\s*\)\(\)/g,
               'globalThis',
@@ -39,12 +33,6 @@ class RemoveUnsafeGlobalFallbackPlugin {
               compilation.updateAsset(filename, new sources.RawSource(patched));
             }
           }
-          if (ortChunkPresent && replacements === 0) {
-            compilation.warnings.push(new WebpackError(
-              'RemoveUnsafeGlobalFallbackPlugin: onnxruntime chunk present but no unsafe global fallback '
-              + 'was replaced (0 replacements); the pattern is currently absent from the bundled output.',
-            ));
-          }
         },
       );
     });
@@ -58,6 +46,12 @@ module.exports = (env, argv) => {
 
   const manifest = structuredClone(require('./manifest.json'));
   const extensionIdentities = require('./native/extension-identities.json');
+  const realEsrganAssets = require('./src/shared/realesrgan-assets.json');
+  const modelCopyPatterns = [
+    ...Object.values(realEsrganAssets.classToModelFile),
+    ...Object.values(realEsrganAssets.classToInt8ModelFile),
+    'SOURCE_REVISION.json',
+  ].map(file => ({ from: `models/realesrgan/${file}`, to: `models/realesrgan/${file}` }));
 
   if (isE2EBuild) {
     delete manifest.optional_host_permissions;
@@ -90,9 +84,13 @@ module.exports = (env, argv) => {
     manifest.browser_specific_settings = {
       gecko: {
         id: extensionIdentities.firefoxExtensionId,
+        strict_min_version: '140.0',
         data_collection_permissions: {
-          required: ['authenticationInfo', 'personallyIdentifyingInfo']
+          required: ['none']
         }
+      },
+      gecko_android: {
+        strict_min_version: '142.0',
       },
     };
   }
@@ -106,7 +104,11 @@ module.exports = (env, argv) => {
       onboarding: './src/ui/onboarding/onboarding.ts',
       grant: './src/ui/grant/grant.ts',
       content: './src/content.ts',
-      background: './src/background.ts'
+      background: './src/background.ts',
+      'realesrgan-inference-worker': {
+        import: './src/worker/realesrgan-inference-worker.ts',
+        filename: 'chunks/realesrgan-inference-worker.js',
+      }
     },
     output: {
       filename: '[name].js',
@@ -192,10 +194,9 @@ module.exports = (env, argv) => {
       new DefinePlugin({
         __ANIME4K_E2E__: JSON.stringify(isE2EBuild),
       }),
-      new CleanWebpackPlugin(),
       new CopyWebpackPlugin({
         patterns: [
-          { from: '*.png', context: 'public/icons', to: 'icons' },
+          { from: '*.png', context: 'public/icons', to: 'icons', globOptions: { ignore: ['**/icon400.png'] } },
           { from: 'public/_locales', to: '_locales' },
           {
             from: 'node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs',
@@ -209,18 +210,8 @@ module.exports = (env, argv) => {
             from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
             to: 'ort/ort-wasm-simd-threaded.jsep.wasm',
           },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.wasm',
-            to: 'ort/ort-wasm-simd-threaded.asyncify.wasm',
-          },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.asyncify.mjs',
-            to: 'ort/ort-wasm-simd-threaded.asyncify.mjs',
-          },
-          { from: 'src/worker/*.js', to: 'chunks/[name][ext]' },
           { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
-          { from: 'models', to: 'models', globOptions: { ignore: ['**/*.fp16.onnx'] } },
-          { from: 'models/realesrgan/*.fp16.onnx', to: 'models/realesrgan/[name][ext]', noErrorOnMissing: true },
+          ...modelCopyPatterns,
         ],
       }),
       new HtmlWebpackPlugin({

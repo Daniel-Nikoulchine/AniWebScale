@@ -1,0 +1,7 @@
+{
+  // The `typescript` package is the @typescript/typescript6 alias (classic
+  // API for ts-loader/eslint/scripts); the native TS 7 compiler ships no
+  // tsserver for the editor, so pin the editor SDK to the alias lib.
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true
+}

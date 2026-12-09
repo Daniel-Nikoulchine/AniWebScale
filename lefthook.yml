@@ -1,0 +1,7 @@
+pre-commit:
+  commands:
+    lint-staged-files:
+      glob: "*.{ts,mts,js,mjs,cjs}"
+      run: npx eslint --fix {staged_files}
+    preset-parity:
+      run: node scripts/prune-anime4k-webgpu.mjs --check && node scripts/generate-preset-graph.mjs --check && node scripts/generate-model-shards.mjs --check && node scripts/generate-worker-tiling.mjs --check && node scripts/generate-kernels.mjs

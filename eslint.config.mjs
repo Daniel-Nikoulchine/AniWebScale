@@ -9,6 +9,9 @@ const browserGlobals = {
 const nodeGlobals = {
   ...globals.node,
 };
+const typeCheckedRules = Object.assign({}, ...tseslint.configs.recommendedTypeChecked.map(config => config.rules ?? {}));
+const typeCheckedOff = Object.fromEntries(Object.keys(typeCheckedRules).map(rule => [rule, 'off']));
+
 const sharedGlobals = {
   ...globals.browser,
   ...globals.node,
@@ -69,7 +72,8 @@ export default [
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
-        projectService: true,
+        projectService: false,
+        project: ['./tsconfig.json', './tsconfig.test.json', './tsconfig.shared.json', './tsconfig.bench.json'],
         tsconfigRootDir: import.meta.dirname,
       },
       globals: sharedGlobals,
@@ -79,6 +83,7 @@ export default [
     },
     rules: {
       ...js.configs.recommended.rules,
+      ...typeCheckedRules,
       'no-console': 'error',
       'no-undef': 'off',
       'no-unused-vars': 'off',
@@ -93,6 +98,12 @@ export default [
   },
   {
     files: ['src/utils/logger.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+  {
+    files: ['src/worker/**/*.ts'],
     rules: {
       'no-console': 'off',
     },
@@ -125,8 +136,20 @@ export default [
   {
     files: ['tests/**/*.ts'],
     rules: {
+      ...typeCheckedOff,
       'no-console': 'off',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
       '@typescript-eslint/unbound-method': 'off',
+    },
+  },
+  {
+    files: ['bench/**/*.ts'],
+    rules: {
+      ...typeCheckedOff,
+      'no-console': 'off',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
     },
   },
   {

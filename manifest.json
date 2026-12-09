@@ -20,10 +20,15 @@
   "permissions": [
     "storage",
     "activeTab",
-    "nativeMessaging",
     "scripting",
     "webNavigation"
   ],
+  "optional_permissions": [
+    "nativeMessaging"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+  },
   "optional_host_permissions": [
     "http://*/*",
     "https://*/*"
@@ -41,7 +46,6 @@
         "chunks/*.js",
         "chunks/*.wasm",
         "models/realesrgan/*",
-        "models/realcugan/*",
         "ort/*"
       ],
       "matches": [

@@ -198,3 +198,14 @@ timing accident.
 
 **Native Session** — the Windows-side renderer session, managed by the
 background (`NativeSession` machine) via the native messaging host.
+
+**Anime4K accumulation precision** — fused multi-kernel conv groups and
+their fused depth expansion accumulate in f16 (`mat4x4<f16>`,
+`vec4<f16>` accumulators, f32 texture loads and stores) when the device
+advertises `shader-f16`, and in f32 otherwise. The renderer requests
+the feature when the adapter offers it. Single-kernel conv shaders
+stay in f32: their loads dominate and f16 accumulation does not pay
+off there (the M tiers stay bit-identical to the f32 build). Measured
+on RX 6750 XT (720p source, GPU timestamps): VL 3.07→1.82 ms, UL
+6.93→3.34 ms, M 1.27→1.25 ms. Pixel difference against the f32 build
+on the golden fixture: RMSE ≈ 0.0004, p99 ≈ 0.0016 (VL/UL); M exact.

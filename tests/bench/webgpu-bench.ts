@@ -128,6 +128,7 @@ async function initialize(sourceWidth: number, sourceHeight: number): Promise<vo
   adapterDescription = information?.description || `${information?.vendor ?? ''} ${information?.architecture ?? ''}`.trim() || 'WebGPU adapter';
   const requiredFeatures: GPUFeatureName[] = [];
   if (adapter.features.has('timestamp-query')) requiredFeatures.push('timestamp-query');
+  if (adapter.features.has('shader-f16')) requiredFeatures.push('shader-f16');
   device = await adapter.requestDevice({ requiredFeatures });
   anime4kDevice = createAnime4KShaderDevice(device);
   (globalThis as { __benchFeatureTimestamp?: boolean }).__benchFeatureTimestamp = device.features.has('timestamp-query');

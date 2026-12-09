@@ -16,5 +16,6 @@ export {
   discardPendingAnime4KConvs,
   prepareAnime4KConvs,
   Anime4KComputePipeline,
+  anime4kDeviceHasShaderF16,
   createAnime4KShaderDevice,
 } from './wgsl/vendor-policy';

@@ -40,7 +40,7 @@ export { PRESENT_CURRENT_FRAME, PRESENT_INTERMEDIATE_FRAME, PRESENT_PREVIOUS_FRA
 interface RendererGpuProvider {
   requestAdapter(options?: GPURequestAdapterOptions): Promise<GPUAdapter | null>;
   getPreferredCanvasFormat?(): GPUTextureFormat;
-  requestDevice?(adapter: GPUAdapter): Promise<GPUDevice>;
+  requestDevice?(adapter: GPUAdapter, descriptor?: GPUDeviceDescriptor): Promise<GPUDevice>;
   createVideoFrame?(video: HTMLVideoElement): VideoFrame;
 }
 
@@ -210,9 +210,12 @@ export class Renderer {
     }
 
     try {
+      const requiredFeatures: GPUFeatureName[] = [];
+      if (adapter.features?.has('shader-f16')) requiredFeatures.push('shader-f16');
+      const descriptor = requiredFeatures.length > 0 ? { requiredFeatures } : undefined;
       this.device = this.gpu.requestDevice
-        ? await this.gpu.requestDevice(adapter)
-        : await adapter.requestDevice();
+        ? await this.gpu.requestDevice(adapter, descriptor)
+        : await adapter.requestDevice(descriptor);
     } catch (error) {
       throw new RendererInitializationError(
         'WebGPU could not create a device. Use the Auto or Native backend when browser hardware acceleration is disabled.',

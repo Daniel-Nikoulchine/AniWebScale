@@ -2,6 +2,7 @@ import { Conv2d, Overlay } from 'anime4k-webgpu/core';
 import { CNN_SOFT_UL_OUTPUT } from './generated-soft-output';
 import { FusedConv2d, FusedDepthOverlay, FusedFinalDepthConv2d } from '../core/fused-conv';
 import {
+  anime4kDeviceHasShaderF16,
   expandSingleDepthConvShader,
   foldShaderIntoOrigin,
   fuseConvShaders,
@@ -108,7 +109,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     shaders: string[],
     name: string,
   ): GPUTexture[] {
-    if (shaders.length > 1 && fuseConvShaders(shaders)) {
+    if (shaders.length > 1 && fuseConvShaders(shaders, { halfMat: anime4kDeviceHasShaderF16(device) })) {
       const fused = new FusedConv2d({ device, inputTextures, shaders, name });
       this.pipelines.push(fused);
       return fused.outputTextures;
@@ -156,7 +157,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
 
     const finalShaders = finalKeys(topology).map(key => kernels[key]!);
     const expanded = finalShaders.length === 3
-      ? fuseConvShaders(finalShaders, { expandDepth: true })
+      ? fuseConvShaders(finalShaders, { expandDepth: true, halfMat: anime4kDeviceHasShaderF16(device) })
       : finalShaders.length === 1
         ? expandSingleDepthConvShader(finalShaders[0]!)
         : null;

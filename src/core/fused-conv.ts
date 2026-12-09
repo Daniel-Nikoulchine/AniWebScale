@@ -1,5 +1,5 @@
 import type { Anime4KPipeline } from './pipeline-types';
-import { Anime4KComputePipeline, dispatchAnime4KCompute, fuseConvShaders } from '../shared/wgsl-rewrite';
+import { Anime4KComputePipeline, anime4kDeviceHasShaderF16, dispatchAnime4KCompute, fuseConvShaders } from '../shared/wgsl-rewrite';
 
 function createFusedComputePipeline(options: {
   device: GPUDevice;
@@ -53,7 +53,7 @@ export class FusedConv2d extends FusedConvPipelineBase {
     shaders: string[];
     name?: string;
   }) {
-    const fused = fuseConvShaders(options.shaders);
+    const fused = fuseConvShaders(options.shaders, { halfMat: anime4kDeviceHasShaderF16(options.device) });
     if (!fused) throw new Error('FusedConv2d: shaders cannot be fused');
     const name = options.name ?? 'fused conv2d';
     const inputTextures = [...options.inputTextures];

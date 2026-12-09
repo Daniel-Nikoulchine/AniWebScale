@@ -69,6 +69,10 @@ interface VendorCoreState {
 const vendorCoreKey = Symbol.for('aniwebscale.core.v1');
 const scope = globalThis as unknown as { [symbol: symbol]: VendorCoreState | undefined };
 
+export function anime4kDeviceHasShaderF16(device: GPUDevice): boolean {
+  return device.features?.has?.('shader-f16') ?? false;
+}
+
 export function discardPendingAnime4KConvs(device: GPUDevice): void {
   scope[vendorCoreKey]?.byDevice.delete(device);
 }

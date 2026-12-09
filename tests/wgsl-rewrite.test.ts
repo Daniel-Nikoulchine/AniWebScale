@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  anime4kDeviceHasShaderF16,
   clampTextureLoadCoordinates,
   convGroupBase,
   createAnime4KShaderDevice,
   foldShaderIntoOrigin,
   fuseConvShaders,
+  optimizeConvShader,
   preserveAnime4KIntermediateRange,
   stripOutOfBoundsGuard,
 } from '../src/shared/wgsl-rewrite';
@@ -295,6 +297,43 @@ describe('conv shader fusion', () => {
   it('refuses to fuse shaders that are not plain conv kernels', () => {
     expect(fuseConvShaders([first, 'fn computeMain() {}'])).toBeNull();
   });
+
+  it('accumulates in f16 when halfMat is set', () => {
+    const code = fuseConvShaders([first, second], { halfMat: true }) as string;
+
+    expect(code.startsWith('enable f16;')).toBe(true);
+    expect(code).toContain('var r0: vec4<f16> = vec4<f16>(0.0);');
+    expect(code).toContain('let v0: vec4<f16> = vec4<f16>(textureLoad(in0,');
+    expect(code).toContain('mat4x4<f16>(');
+    expect(code).not.toContain('mat4x4<f32>');
+    expect(code).toContain('r0 += vec4<f16>(0.5, -0.5, 0.25, -0.25);');
+    expect(code).toContain('textureStore(out_0, pixel.xy, vec4<f32>(r0));');
+    expect(code).toContain('textureStore(out_1, pixel.xy, vec4<f32>(r1));');
+    expect(code).toContain('fn max4(vector: vec4<f16>, value: f16) -> vec4<f16>');
+  });
+
+  it('stays in f32 by default', () => {
+    const code = fuseConvShaders([first, second]) as string;
+    expect(code).not.toContain('f16');
+    const optimized = optimizeConvShader(first, { halfMat: true }) as string;
+    expect(optimized.startsWith('enable f16;')).toBe(true);
+    expect(optimized).toContain('textureStore(out_0, pixel.xy, vec4<f32>(r0));');
+  });
+
+  it('converts f16 components back to f32 for depth expansion', () => {
+    const third = convKernel('out_c', '1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1', '0, 0, 0, 0');
+    const code = fuseConvShaders([first, second, third], { expandDepth: true, halfMat: true }) as string;
+    expect(code).toContain('vec4f(f32(r0.x), f32(r1.x), f32(r2.x), f32(r2.x))');
+  });
+
+  it('detects the shader-f16 device feature', () => {
+    const withF16 = { features: new Set(['shader-f16']) } as unknown as GPUDevice;
+    const without = { features: new Set<string>() } as unknown as GPUDevice;
+    const bare = {} as GPUDevice;
+    expect(anime4kDeviceHasShaderF16(withF16)).toBe(true);
+    expect(anime4kDeviceHasShaderF16(without)).toBe(false);
+    expect(anime4kDeviceHasShaderF16(bare)).toBe(false);
+  });
 });
 
 describe('conv group folding', () => {
@@ -311,6 +350,15 @@ fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
     expect(folded).toContain('@group(0) @binding(3) var tex_origin_fold: texture_2d<f32>;');
     expect(folded).toContain('@group(0) @binding(4) var depth_out: texture_storage_2d<rgba16float, write>;');
     expect(folded).toContain('textureStore(depth_out, pixel.xy, result + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));');
+  });
+
+  it('folds a store that casts an f16 accumulator to f32', () => {
+    const halfShader = shader.replace(
+      'textureStore(depth_out, pixel.xy, result);',
+      'textureStore(depth_out, pixel.xy, vec4<f32>(result));',
+    );
+    const folded = foldShaderIntoOrigin(halfShader) as string;
+    expect(folded).toContain('textureStore(depth_out, pixel.xy, vec4<f32>(result) + textureLoad(tex_origin_fold, vec2i(pixel.xy), 0));');
   });
 
   it('returns null when there is nothing to fold', () => {

@@ -18,6 +18,7 @@ Object.defineProperty(e,"__esModule",{value:!0});
 function coreState(){const key=Symbol.for("aniwebscale.core.v1");let s=globalThis[key];if(!s){s={byDevice:new WeakMap(),producerByTexture:new WeakMap()};globalThis[key]=s;}return s;}
 ${ENCODE_COMPUTE}
 function shaderPolicy(){const s=coreState();return s.shaderPolicy||null;}
+function deviceHalfMat(device){return !!(device.features&&typeof device.features.has==="function"&&device.features.has("shader-f16"));}
 function sameTextures(a,b){return a.length===b.length&&a.every((t,i)=>t===b[i]);}
 class Conv2d{
   constructor(options){
@@ -64,7 +65,7 @@ class Conv2d{
       members.push(candidate);
     }
     if(members.length<2)return null;
-    const fused=policy.fuseConvShaders(members.map(member=>member.shaderWGSL));
+    const fused=policy.fuseConvShaders(members.map(member=>member.shaderWGSL),{halfMat:deviceHalfMat(this.device)});
     if(!fused)return null;
     const group={members:members,fusedShader:fused,inputs:this.inputTextures};
     members.forEach(member=>{member._group=group;member._groupChecked=true;});
@@ -88,7 +89,7 @@ class Conv2d{
     if(depth&&depth._fold&&!depth._pipeline&&sampledTextures.length<16){
       let expanded=null;
       if(group&&group.members.length===3&&sameTextures(depth.inputTextures,storageTextures)){
-        expanded=policy.fuseConvShaders(group.members.map(member=>member.shaderWGSL),{expandDepth:true});
+        expanded=policy.fuseConvShaders(group.members.map(member=>member.shaderWGSL),{expandDepth:true,halfMat:deviceHalfMat(this.device)});
       }else if(!group&&depth.inputTextures.every(texture=>texture===this.outputTexture)){
         expanded=policy?.expandSingleDepthConvShader(shader);
       }

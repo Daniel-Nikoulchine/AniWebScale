@@ -36,7 +36,7 @@ async function initialize(fixtureBase64: string): Promise<void> {
   if (!adapter) throw new Error('No WebGPU adapter was found');
   const information = adapter.info;
   adapterDescription = information?.description || `${information?.vendor ?? ''} ${information?.architecture ?? ''}`.trim() || 'WebGPU adapter';
-  device = await adapter.requestDevice();
+  device = await adapter.requestDevice({ requiredFeatures: adapter.features.has('shader-f16') ? ['shader-f16'] : [] });
   anime4kDevice = createAnime4KShaderDevice(device);
   sourceTexture = device.createTexture({
     label: 'Anime4K golden source',

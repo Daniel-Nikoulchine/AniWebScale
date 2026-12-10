@@ -1,4 +1,4 @@
-name: Nightly shader golden
+name: Weekly shader golden
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-shader-golden
+  group: weekly-shader-golden
   cancel-in-progress: true
 
 jobs:

@@ -14,6 +14,7 @@ import {
 } from '../../utils/settings-change';
 import { themeManager, type ThemeMode } from '../theme-manager';
 import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
+import { renderComparePreview } from '../compare-preview';
 import { createModeUiUpdater } from '../mode-ui';
 import { createSettingsController, syncRenderSettings } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
@@ -43,8 +44,11 @@ async function initOptions(): Promise<void> {
   localizeDocument();
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
+    'A',
+    { qualityControl: 'segmented' },
   );
-  const { mode, quality, backend, realesrganCap } = controls;
+  renderComparePreview(document.getElementById('compare-preview') as HTMLDivElement);
+  const { mode, quality, backend, realesrganCap, description } = controls;
   const toggles = renderEnhancementToggles(
     document.getElementById('enhancement-toggles') as HTMLDivElement,
     { includeStatistics: true },
@@ -152,6 +156,7 @@ async function initOptions(): Promise<void> {
     backend,
     realesrganCap,
     frameGeneration,
+    description,
     compatibilityHint,
   });
   const settingsController = createSettingsController({

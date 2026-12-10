@@ -181,6 +181,7 @@ test('validates native fallback from an inherited about:blank player by its effe
   extensionContext,
   extensionPage: page,
 }) => {
+  test.skip(process.platform !== 'win32', 'The Native Windows renderer is only available on Windows.');
   await setExtensionSettings(extensionContext, { backend: 'native' });
   await page.goto('/about-blank-frame-host.html');
   const frame = page.frames().find(item => item.url() === 'about:blank');
@@ -223,9 +224,20 @@ test('presents enhancement modes with readable names and relevant controls', asy
       'Anime4K B · Soft restore',
       'Anime4K C · Denoise',
       'Anime4K A+A · Strong',
-      'Anime4K B+B · Strong soft',
+      'Anime4K B+B · Double soft',
       'Anime4K C+A · Denoise+Restore',
+      'Anime4K A+A · Fast',
+      'Anime4K B+B · Fast',
+      'Anime4K C+A · Fast',
       'Real-ESRGAN · Max detail',
+    ]);
+    expect(await mode.locator('optgroup').evaluateAll((groups) =>
+      groups.map((group) => (group as HTMLOptGroupElement).label),
+    )).toEqual([
+      'Anime4K single pass',
+      'Anime4K double pass, full quality',
+      'Anime4K double pass, faster second pass',
+      'AI upscaling | GPU intensive',
     ]);
     expect(await mode.locator('option').evaluateAll((options) =>
       options.every((option) => (option as HTMLOptionElement).title.length > 60),
@@ -234,7 +246,7 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await expect(popup.getByText('make every frame sparkle', { exact: true })).toHaveCount(0);
     await expect(popup.locator('.badge')).toHaveCount(0);
     await expect(popup.locator('#mode-profile')).toHaveCount(0);
-    await expect(popup.locator('#mode-description')).toHaveText('Restores line detail, then applies Anime4K CNN upscaling. The balanced default for most anime.');
+    await expect(popup.locator('#mode-description')).toHaveText('Restores line detail, then applies Anime4K CNN upscaling. The balanced default for most anime. Quality M.');
     await expect(popup.locator('#compatibility-hint')).toHaveCount(0);
     await expect(popup.getByText('Output', { exact: true })).toHaveCount(0);
     const popupHeight = await popup.evaluate(() => ({
@@ -251,6 +263,26 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await mode.selectOption('REALESRGAN');
     await expect(mode.locator('option:checked')).toHaveText('Real-ESRGAN · Max detail');
     await expect(popup.locator('#quality')).toBeDisabled();
+    await mode.selectOption('AA_FAST');
+    await popup.locator('#quality').selectOption('UL');
+    await expect(popup.locator('#mode-description')).toContainText('Pass 1 UL, pass 2 VL.');
+    await expect(popup.locator('#mode-description')).toContainText('Ultra Large needs a strong GPU. 24 FPS is not guaranteed.');
+    await popup.locator('#quality').selectOption('M');
+    await expect(popup.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await expect(popup.locator('#mode-description')).not.toContainText('24 FPS is not guaranteed');
+    await expect.poll(async () => popup.evaluate(async () =>
+      (await chrome.storage.local.get('mode')).mode,
+    )).toBe('AA_FAST');
+    const options = await extensionContext.newPage();
+    await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
+    await expect(options.locator('#mode-description')).toBeVisible();
+    await expect(options.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await options.close();
+    const onboarding = await extensionContext.newPage();
+    await onboarding.goto(`chrome-extension://${EXTENSION_ID}/onboarding.html`);
+    await expect(onboarding.locator('#mode-description')).toBeVisible();
+    await expect(onboarding.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await onboarding.close();
     await mode.selectOption('OFF');
     await expect(mode.locator('option:checked')).toHaveText('Off');
     await expect(popup.locator('#backend')).toBeDisabled();
@@ -341,7 +373,7 @@ test('global popup toggle immediately disables and re-enables video management',
   const popup = await extensionContext.newPage();
   await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html`);
   const toggle = popup.locator('#extension-enabled');
-  const toggleRow = popup.locator('.extension-switch-card label.ui-toggle');
+  const toggleRow = popup.locator('.status-card label.ui-toggle');
   try {
     await expect(toggle).toBeChecked();
     await toggleRow.click();

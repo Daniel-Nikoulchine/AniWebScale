@@ -38,6 +38,7 @@
 
       <section class="feature" id="enhancement">
         <div class="section-heading"><h2 data-i18n="enhancement">Enhancement</h2></div>
+        <div id="compare-preview"></div>
         <div id="enhancement-controls" class="settings-grid"></div>
 
         <div id="enhancement-toggles" class="toggle-list"></div>
@@ -64,18 +65,18 @@
         <div class="section-heading"><h2 data-i18n="appearance">Appearance</h2></div>
         <div class="perm-group">
           <h3 data-i18n="colorTheme">Color theme</h3><p class="note">Follow your system or choose your favorite atmosphere.</p>
-          <label class="theme-field"><span data-i18n="colorTheme">Color theme</span><select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label class="theme-field"><select id="theme" aria-label="Color theme" data-i18n-aria-label="colorTheme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         </div>
         <div class="perm-group">
           <h3 data-i18n="language">Language</h3><p class="note" data-i18n="languageDescription">Language of the extension interface.</p>
-          <label class="theme-field"><span data-i18n="language">Language</span><select id="language"><option value="auto" data-i18n="languageAuto">Auto (browser language)</option><option value="en">English</option><option value="de">Deutsch</option></select></label>
+          <label class="theme-field"><select id="language" aria-label="Language" data-i18n-aria-label="language"><option value="auto" data-i18n="languageAuto">Auto (browser language)</option><option value="en">English</option><option value="de">Deutsch</option></select></label>
         </div>
       </section>
 
       <section class="feature" id="diagnostics">
         <div class="section-heading"><h2 data-i18n="diagnostics">Diagnostics</h2></div>
         <div class="perm-group">
-          <h3 data-i18n="verboseLogging">Verbose logging</h3><p class="note" data-i18n="verboseLoggingDescription">Write detailed diagnostic messages to the browser console. Useful when troubleshooting; leave off for normal use.</p>
+          <p class="note" data-i18n="verboseLoggingDescription">Write detailed diagnostic messages to the browser console. Useful when troubleshooting; leave off for normal use.</p>
           <div id="verbose-logging-toggle"></div>
         </div>
         <div class="perm-group">

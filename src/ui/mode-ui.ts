@@ -1,6 +1,7 @@
 import type { EnhancementMode } from '../types';
-import { isProcessingEnabled, modeUsesQuality } from '../shared/presets';
+import { isProcessingEnabled, isQualityTier, modeUsesQuality } from '../shared/presets';
 import { renderModeDescription } from './mode-select';
+import { syncQualitySegments } from './enhancement-controls';
 
 interface ModeUiElements {
   mode: HTMLSelectElement;
@@ -20,6 +21,9 @@ export function createModeUiUpdater(elements: ModeUiElements): () => void {
 }
 
 export function refreshModeUi(elements: ModeUiElements): void {
+  if (!Array.from(elements.backend.options).some(option => option.value === elements.backend.value)) {
+    elements.backend.value = 'auto';
+  }
   const selectedMode = elements.mode.value as EnhancementMode;
   const processingDisabled = !isProcessingEnabled(
     selectedMode,
@@ -27,6 +31,7 @@ export function refreshModeUi(elements: ModeUiElements): void {
   );
 
   elements.quality.disabled = !modeUsesQuality(selectedMode);
+  syncQualitySegments(elements.quality);
   const qualityLabel = elements.quality.closest('label');
   if (qualityLabel instanceof HTMLElement) {
     qualityLabel.style.display = modeUsesQuality(selectedMode) ? '' : 'none';
@@ -45,7 +50,8 @@ export function refreshModeUi(elements: ModeUiElements): void {
   }
 
   if (elements.description) {
-    renderModeDescription(selectedMode, elements.description);
+    const selectedQuality = isQualityTier(elements.quality.value) ? elements.quality.value : 'M';
+    renderModeDescription(selectedMode, elements.description, selectedQuality);
   }
   if (elements.nativeWarning) {
     elements.nativeWarning.style.display = !processingDisabled

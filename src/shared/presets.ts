@@ -57,6 +57,14 @@ export function isQualityTier(value: unknown): value is QualityTier {
   return typeof value === 'string' && QUALITY_TIERS.includes(value as QualityTier);
 }
 
+export function lowerQualityTier(quality: QualityTier): QualityTier {
+  switch (quality) {
+    case 'UL': return 'VL';
+    case 'VL': return 'M';
+    case 'M': return 'M';
+  }
+}
+
 interface AutoTargetInput {
   playerWidth: number;
   playerHeight: number;

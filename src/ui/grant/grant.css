@@ -7,6 +7,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font-family);
+  font-size: 13px;
 }
 
 .grant-wrap {
@@ -19,7 +20,7 @@ body {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--border-radius-lg);
+  border-radius: 16px;
   box-shadow: var(--shadow);
   padding: var(--spacing-8);
 }
@@ -28,8 +29,8 @@ body {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  font-weight: 900;
-  letter-spacing: .02em;
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .mini-mark {
@@ -39,14 +40,40 @@ body {
 h1 {
   margin: var(--spacing-6) 0 var(--spacing-2);
   font-size: 20px;
+  font-weight: 700;
   line-height: 1.25;
 }
 
 .lead {
-  margin: 0 0 var(--spacing-6);
+  margin: 0 0 var(--spacing-3);
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 1.5;
+}
+
+.host-favicon { width: 16px; height: 16px; margin-right: 6px; border-radius: 4px; vertical-align: -2px; }
+
+.scope-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 var(--spacing-6);
+  padding: 0;
+  list-style: none;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scope-list li { display: flex; align-items: flex-start; gap: 8px; }
+
+.scope-list li::before {
+  content: '';
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--primary);
 }
 
 .action-row {
@@ -58,15 +85,20 @@ h1 {
 
 button {
   appearance: none;
-  border: 1px solid var(--outline);
-  border-radius: var(--border-radius-sm);
+  min-height: 40px;
+  border: 1px solid var(--primary);
+  border-radius: 12px;
   background: var(--primary);
   color: var(--on-primary);
   font: inherit;
+  font-size: 13px;
   font-weight: 700;
   padding: 10px 18px;
   cursor: pointer;
 }
+
+button.secondary { border-color: var(--outline-variant); background: transparent; color: var(--ink); }
+button.secondary:hover:not(:disabled) { background: var(--surface-container); }
 
 button:disabled {
   opacity: .55;
@@ -86,6 +118,6 @@ button:disabled {
 .fine {
   margin: var(--spacing-6) 0 0;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }

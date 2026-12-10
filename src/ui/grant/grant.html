@@ -10,9 +10,15 @@
     <div class="card">
       <div class="brand"><img class="mini-mark" src="icons/icon32.png" alt="" width="26" height="26">AniWebScale</div>
       <h1 data-i18n="grantTitle">Enable this video player</h1>
-      <p class="lead"><span data-i18n="grantLeadBefore">This site embeds its video player from</span> <strong id="host">another website</strong><span data-i18n="grantLeadAfter">. Grant AniWebScale access to that player so it can enhance the video in fullscreen.</span></p>
+      <p class="lead"><span data-i18n="grantLeadBefore">This site embeds its video player from</span> <img id="host-favicon" class="host-favicon" alt="" width="16" height="16" hidden referrerpolicy="no-referrer"> <strong id="host">another website</strong><span data-i18n="grantLeadAfter">. Grant AniWebScale access to that player so it can enhance the video in fullscreen.</span></p>
+      <ul class="scope-list">
+        <li data-i18n="grantScopeDomain">Only this player domain</li>
+        <li data-i18n="grantScopeRevoke">Revoke anytime from the popup</li>
+        <li data-i18n="grantScopeLocal">Enhancement runs locally on your device</li>
+      </ul>
       <div class="action-row">
         <button id="grant" type="button" disabled data-i18n="grantAction">Grant access</button>
+        <button id="close-grant" class="secondary" type="button" data-i18n="closeGrant">Close</button>
         <div id="status" role="status" aria-live="polite"></div>
       </div>
       <p class="fine" data-i18n="grantFine">The grant covers this player domain only. You can revoke it anytime from the extension popup.</p>

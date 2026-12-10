@@ -361,6 +361,7 @@ export class OverlayManager {
         background: rgba(8, 8, 10, .78);
         color: #fff;
         font: 500 11px/1.35 ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
       }
       .stats.overloaded { color: #ffd17a; }
       [hidden] { display: none !important; }

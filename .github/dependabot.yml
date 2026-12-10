@@ -10,7 +10,6 @@ updates:
       runtime-dependencies:
         patterns:
           - "anime4k-webgpu"
-          - "onnxruntime-web"
       tooling-dependencies:
         patterns:
           - "@*"

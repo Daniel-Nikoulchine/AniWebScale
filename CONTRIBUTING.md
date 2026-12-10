@@ -2,9 +2,10 @@
 
 ## Setup
 
-Requires Node.js 22.12 or newer (see `.nvmrc` and `engines` in
-`package.json`), Rust with the `wasm32-unknown-unknown` target for the
-pixels.wasm build, and Python 3.12 for shader/preset generation.
+Requires Node.js 24 or newer (`.nvmrc` pins 26 for
+development; see also `engines` in `package.json`), Rust with the
+`wasm32-unknown-unknown` target for the pixels.wasm build, and Python
+3.12 for shader/preset generation.
 
 ```sh
 npm ci

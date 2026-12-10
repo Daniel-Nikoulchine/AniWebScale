@@ -25,7 +25,7 @@ async function initPopup(): Promise<void> {
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
   );
-  const { mode, quality, backend, realesrganCap } = controls;
+  const { mode, quality, backend, realesrganCap, description: modeDescription } = controls;
   const extensionEnabled = renderToggle(
     document.getElementById('extension-toggle') as HTMLDivElement,
     {
@@ -41,7 +41,6 @@ async function initPopup(): Promise<void> {
   );
   const statistics = toggles.statistics as HTMLInputElement;
   const frameGeneration = toggles.frameGeneration;
-  const modeDescription = document.getElementById('mode-description') as HTMLParagraphElement;
   const openOptions = document.getElementById('open-options') as HTMLButtonElement;
   const status = document.getElementById('status') as HTMLDivElement;
   const version = document.getElementById('version') as HTMLSpanElement;
@@ -73,10 +72,10 @@ async function initPopup(): Promise<void> {
     activeSite = { tabId: tab.id, url: tab.url, access: status.access, playerPatterns };
     siteAccessCard.dataset.state = status.access === 'none' ? 'missing' : 'granted';
     siteAccessSummary.textContent = status.access === 'own'
-      ? message('siteAccessGranted', 'AniWebScale can enhance videos on {site}.', { site: new URL(tab.url).host })
+      ? message('siteAccessGranted', 'Allowed on {site}.', { site: new URL(tab.url).host })
       : status.access === 'broad'
-        ? message('siteAccessViaAllowAll', 'AniWebScale is allowed on every site through an allow-all grant.')
-        : message('siteAccessMissing', 'Allow access only for {site} to enhance its videos.', { site: new URL(tab.url).host });
+        ? message('siteAccessViaAllowAll', 'Allowed on every site.')
+        : message('siteAccessMissing', 'Not allowed on {site} yet.', { site: new URL(tab.url).host });
     siteAccessButton.style.display = '';
     siteAccessButton.textContent = status.access === 'own'
       ? message('removeSiteAccess', 'Remove access')

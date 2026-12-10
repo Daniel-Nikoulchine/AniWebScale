@@ -3,6 +3,7 @@ import {
   allowsNativeFallback,
   hasProtectedPlaybackSignal,
   isKnownProtectedPlaybackHost,
+  isWindowsPlatform,
   selectInitialBackend,
 } from '../src/shared/backend-selection';
 import {
@@ -16,6 +17,7 @@ describe('backend selection', () => {
       requested: 'auto',
       protectedPlayback: false,
       webgpuAvailable: true,
+      nativeAvailable: true,
     })).toBe('webgpu');
   });
 
@@ -24,12 +26,43 @@ describe('backend selection', () => {
       requested: 'auto',
       protectedPlayback: true,
       webgpuAvailable: true,
+      nativeAvailable: true,
     })).toBe('native');
     expect(selectInitialBackend({
       requested: 'auto',
       protectedPlayback: false,
       webgpuAvailable: false,
+      nativeAvailable: true,
     })).toBe('native');
+  });
+
+  it('never selects the Windows native renderer in Auto mode off Windows', () => {
+    expect(selectInitialBackend({
+      requested: 'auto',
+      protectedPlayback: true,
+      webgpuAvailable: true,
+      nativeAvailable: false,
+    })).toBe('webgpu');
+    expect(selectInitialBackend({
+      requested: 'auto',
+      protectedPlayback: false,
+      webgpuAvailable: false,
+      nativeAvailable: false,
+    })).toBe('unavailable');
+    expect(allowsNativeFallback('auto', false)).toBe(false);
+    expect(allowsNativeFallback('native', false)).toBe(false);
+    expect(selectInitialBackend({
+      requested: 'native',
+      protectedPlayback: false,
+      webgpuAvailable: true,
+      nativeAvailable: false,
+    })).toBe('webgpu');
+    expect(selectInitialBackend({
+      requested: 'native',
+      protectedPlayback: true,
+      webgpuAvailable: false,
+      nativeAvailable: false,
+    })).toBe('unavailable');
   });
 
   it('honors both forced backend choices', () => {
@@ -37,19 +70,31 @@ describe('backend selection', () => {
       requested: 'native',
       protectedPlayback: false,
       webgpuAvailable: true,
+      nativeAvailable: true,
     })).toBe('native');
     expect(selectInitialBackend({
       requested: 'webgpu',
       protectedPlayback: true,
       webgpuAvailable: true,
+      nativeAvailable: true,
     })).toBe('webgpu');
     expect(selectInitialBackend({
       requested: 'webgpu',
       protectedPlayback: false,
       webgpuAvailable: false,
+      nativeAvailable: true,
     })).toBe('unavailable');
-    expect(allowsNativeFallback('webgpu')).toBe(false);
-    expect(allowsNativeFallback('auto')).toBe(true);
+    expect(allowsNativeFallback('webgpu', true)).toBe(false);
+    expect(allowsNativeFallback('auto', true)).toBe(true);
+  });
+
+  it('recognizes Windows platforms without matching macOS or Linux', () => {
+    expect(isWindowsPlatform('Windows')).toBe(true);
+    expect(isWindowsPlatform('Win32')).toBe(true);
+    expect(isWindowsPlatform('Win64')).toBe(true);
+    expect(isWindowsPlatform('Linux x86_64')).toBe(false);
+    expect(isWindowsPlatform('macOS')).toBe(false);
+    expect(isWindowsPlatform('Darwin')).toBe(false);
   });
 
   it('enables processing for active modes and for frame generation with mode OFF', () => {

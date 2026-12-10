@@ -17,8 +17,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   localizeDocument();
 
   const grant = document.getElementById('grant') as HTMLButtonElement;
+  const closeGrant = document.getElementById('close-grant') as HTMLButtonElement | null;
   const host = document.getElementById('host') as HTMLElement;
   const status = document.getElementById('status') as HTMLDivElement;
+  closeGrant?.addEventListener('click', () => window.close());
 
   const pattern = origin ? sitePatternForUrl(origin) : null;
   if (!origin || !pattern) {
@@ -27,6 +29,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
   host.textContent = origin ? hostnameForOrigin(origin) : origin;
+  const favicon = document.getElementById('host-favicon') as HTMLImageElement | null;
+  if (favicon) {
+    favicon.addEventListener('error', () => favicon.remove(), { once: true });
+    favicon.hidden = false;
+    favicon.src = `${origin}/favicon.ico`;
+  }
 
   async function syncAndInject(): Promise<void> {
     try {

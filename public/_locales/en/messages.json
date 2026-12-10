@@ -11,8 +11,14 @@
   "allowed": {
     "message": "Allowed"
   },
-  "anime4kModeGroup": {
-    "message": "Anime4K presets"
+  "anime4kDoubleFastGroup": {
+    "message": "Anime4K double pass, faster second pass"
+  },
+  "anime4kDoubleFullGroup": {
+    "message": "Anime4K double pass, full quality"
+  },
+  "anime4kSingleGroup": {
+    "message": "Anime4K single pass"
   },
   "appearance": {
     "message": "Appearance"
@@ -126,13 +132,13 @@
     "message": "Anime4K A · Balanced"
   },
   "modeAaDescription": {
-    "message": "Runs the Anime4K A restoration chain twice for stronger detail and up to 4x scaling. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Runs the Anime4K A restoration chain twice for stronger detail and up to 4x scaling."
   },
   "modeAaOption": {
     "message": "Anime4K A+A · Strong"
   },
   "modeAaFastDescription": {
-    "message": "Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates."
   },
   "modeAaFastOption": {
     "message": "Anime4K A+A · Fast"
@@ -144,13 +150,13 @@
     "message": "Anime4K B · Soft restore"
   },
   "modeBbDescription": {
-    "message": "Runs the softer Anime4K B chain twice for blurry sources and up to 4x scaling. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Runs the softer Anime4K B chain twice for blurry sources and up to 4x scaling."
   },
   "modeBbOption": {
-    "message": "Anime4K B+B · Strong soft"
+    "message": "Anime4K B+B · Double soft"
   },
   "modeBbFastDescription": {
-    "message": "Runs the softer Anime4K B restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Runs the softer Anime4K B restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates."
   },
   "modeBbFastOption": {
     "message": "Anime4K B+B · Fast"
@@ -162,13 +168,13 @@
     "message": "Anime4K C · Denoise"
   },
   "modeCaDescription": {
-    "message": "Denoises and upscales first, then restores and can upscale again. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Denoises and upscales first, then restores and can upscale again."
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Denoise+Restore"
   },
   "modeCaFastDescription": {
-    "message": "Denoises and upscales first, then restores and upscales again one quality tier lower for higher frame rates. UL is a high-end GPU profile outside the 24 FPS baseline."
+    "message": "Denoises and upscales first, then restores and upscales again one quality tier lower for higher frame rates."
   },
   "modeCaFastOption": {
     "message": "Anime4K C+A · Fast"
@@ -178,6 +184,18 @@
   },
   "modeOffOption": {
     "message": "Off"
+  },
+  "modeSummaryDoubleFast": {
+    "message": "Pass 1 {first}, pass 2 {second}."
+  },
+  "modeSummaryDoubleFull": {
+    "message": "Both passes {quality}."
+  },
+  "modeSummaryTier": {
+    "message": "Quality {quality}."
+  },
+  "modeSummaryUlWarning": {
+    "message": "Ultra Large needs a strong GPU. 24 FPS is not guaranteed."
   },
   "nativeHostStatusLabel": {
     "message": "Native host"
@@ -207,13 +225,13 @@
     "message": "Quality"
   },
   "qualityTierMedium": {
-    "message": "Medium"
+    "message": "Medium · lower GPU load"
   },
   "qualityTierUltraLarge": {
-    "message": "Ultra Large"
+    "message": "Ultra Large · highest GPU load"
   },
   "qualityTierVeryLarge": {
-    "message": "Very Large"
+    "message": "Very Large · higher GPU load"
   },
   "remove": {
     "message": "Remove"
@@ -276,13 +294,13 @@
     "message": "Site access could not be checked."
   },
   "siteAccessGranted": {
-    "message": "AniWebScale can enhance videos on {site}."
+    "message": "Allowed on {site}."
   },
   "siteAccessGrantedReload": {
     "message": "Site access granted. Reload the page to activate AniWebScale."
   },
   "siteAccessMissing": {
-    "message": "Allow access only for {site} to enhance its videos."
+    "message": "Not allowed on {site} yet."
   },
   "siteAccessNotGranted": {
     "message": "Site access was not granted."
@@ -303,7 +321,7 @@
     "message": "Unavailable"
   },
   "siteAccessViaAllowAll": {
-    "message": "AniWebScale is allowed on every site through an allow-all grant."
+    "message": "Allowed on every site."
   },
   "sitePermissions": {
     "message": "Website permissions"
@@ -430,5 +448,26 @@
   },
   "diagnosticsNoTabs": {
     "message": "No accessible video tab"
+  },
+  "closeGrant": {
+    "message": "Close"
+  },
+  "grantScopeDomain": {
+    "message": "Only this player domain"
+  },
+  "grantScopeRevoke": {
+    "message": "Revoke anytime from the popup"
+  },
+  "grantScopeLocal": {
+    "message": "Enhancement runs locally on your device"
+  },
+  "previewOriginal": {
+    "message": "Original"
+  },
+  "previewEnhanced": {
+    "message": "AniWebScale"
+  },
+  "previewCompareLabel": {
+    "message": "Compare original and enhanced frame"
   }
 }

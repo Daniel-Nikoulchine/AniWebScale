@@ -8,6 +8,10 @@ describe('video backend policy', () => {
     expect(() => assertBackendCompatibility('native')).not.toThrow();
   });
 
+  it('names the Windows-only native renderer off Windows', () => {
+    expect(() => assertBackendCompatibility('unavailable', false)).toThrow(/only available on Windows/);
+  });
+
   it('classifies security and WebGPU failures for fallback handling', () => {
     expect(classifyFallbackReason(new DOMException('cross-origin frame', 'SecurityError'))).toBe('security-error');
     expect(classifyFallbackReason(new Error('WebGPU adapter was lost'))).toBe('webgpu-unavailable');

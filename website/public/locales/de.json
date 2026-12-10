@@ -11,9 +11,6 @@
   "allowed": {
     "message": "Erlaubt"
   },
-  "anime4kModeGroup": {
-    "message": "Anime4K-Voreinstellungen"
-  },
   "appearance": {
     "message": "Darstellung"
   },
@@ -354,7 +351,7 @@
     "message": "Anime4K A · Ausgewogen"
   },
   "modeAaDescription": {
-    "message": "Führt die Anime4K-A-Kette zweimal aus, für stärkere Details und bis zu 4x Skalierung. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Führt die Anime4K-A-Kette zweimal aus, für stärkere Details und bis zu 4x Skalierung."
   },
   "modeAaOption": {
     "message": "Anime4K A+A · Stark"
@@ -366,10 +363,10 @@
     "message": "Anime4K B · Sanfte Wiederherstellung"
   },
   "modeBbDescription": {
-    "message": "Führt die sanftere Anime4K-B-Kette für unscharfe Quellen zweimal aus und skaliert bis zu 4x. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Führt die sanftere Anime4K-B-Kette für unscharfe Quellen zweimal aus und skaliert bis zu 4x."
   },
   "modeBbOption": {
-    "message": "Anime4K B+B · Stark sanft"
+    "message": "Anime4K B+B · Doppelt sanft"
   },
   "modeCDescription": {
     "message": "Entrauscht und skaliert in einem Anime4K-CNN-Durchlauf. Besonders geeignet für sichtbar verrauschte Animationen."
@@ -378,7 +375,7 @@
     "message": "Anime4K C · Entrauschen"
   },
   "modeCaDescription": {
-    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und kann erneut skalieren. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und kann erneut skalieren."
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Entrauschen+Wiederherstellen"
@@ -465,7 +462,7 @@
     "message": "Bitte warten…"
   },
   "previewEnhanced": {
-    "message": "Verbessert 4K"
+    "message": "AniWebScale"
   },
   "previewLabel": {
     "message": "AniWebScale-Vorschau"
@@ -573,13 +570,13 @@
     "message": "Qualität"
   },
   "qualityTierMedium": {
-    "message": "Mittel"
+    "message": "Mittel · niedrigere GPU-Last"
   },
   "qualityTierUltraLarge": {
-    "message": "Ultra groß"
+    "message": "Ultra groß · höchste GPU-Last"
   },
   "qualityTierVeryLarge": {
-    "message": "Sehr groß"
+    "message": "Sehr groß · höhere GPU-Last"
   },
   "quickSetup": {
     "message": "Schnelleinrichtung"
@@ -681,13 +678,13 @@
     "message": "Website-Zugriff konnte nicht geprüft werden."
   },
   "siteAccessGranted": {
-    "message": "AniWebScale kann Videos auf {site} verbessern."
+    "message": "Auf {site} erlaubt."
   },
   "siteAccessGrantedReload": {
     "message": "Website-Zugriff erteilt. Lade die Seite neu, um AniWebScale zu aktivieren."
   },
   "siteAccessMissing": {
-    "message": "Erlaube nur {site}, damit Videos dort verbessert werden können."
+    "message": "Auf {site} noch nicht erlaubt."
   },
   "siteAccessNotGranted": {
     "message": "Website-Zugriff wurde nicht erteilt."
@@ -711,7 +708,7 @@
     "message": "Nicht verfügbar"
   },
   "siteAccessViaAllowAll": {
-    "message": "AniWebScale ist über eine Freigabe für alle Websites zugelassen."
+    "message": "Auf jeder Seite erlaubt."
   },
   "sitePermissions": {
     "message": "Website-Berechtigungen"
@@ -996,21 +993,57 @@
     "message": "Website-Profile konnten nicht geändert werden. Bitte erneut versuchen."
   },
   "modeAaFastDescription": {
-    "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten."
   },
   "modeAaFastOption": {
     "message": "Anime4K A+A · Schnell"
   },
   "modeBbFastDescription": {
-    "message": "Führt die sanftere Anime4K-B-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Führt die sanftere Anime4K-B-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten."
   },
   "modeBbFastOption": {
     "message": "Anime4K B+B · Schnell"
   },
   "modeCaFastDescription": {
-    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und skaliert erneut, wobei die zweite Stufe eine Qualitätsstufe tiefer für höhere Bildraten läuft. UL ist ein High-End-GPU-Profil außerhalb des 24-FPS-Basisziels."
+    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und skaliert erneut, wobei die zweite Stufe eine Qualitätsstufe tiefer für höhere Bildraten läuft."
   },
   "modeCaFastOption": {
     "message": "Anime4K C+A · Schnell"
+  },
+  "anime4kDoubleFastGroup": {
+    "message": "Anime4K doppelt, schnellere zweite Stufe"
+  },
+  "anime4kDoubleFullGroup": {
+    "message": "Anime4K doppelt, volle Qualität"
+  },
+  "anime4kSingleGroup": {
+    "message": "Anime4K einfach"
+  },
+  "modeSummaryDoubleFast": {
+    "message": "Stufe 1 {first}, Stufe 2 {second}."
+  },
+  "modeSummaryDoubleFull": {
+    "message": "Beide Stufen {quality}."
+  },
+  "modeSummaryTier": {
+    "message": "Qualität {quality}."
+  },
+  "modeSummaryUlWarning": {
+    "message": "Ultra groß braucht eine starke GPU. 24 FPS sind nicht garantiert."
+  },
+  "closeGrant": {
+    "message": "Schließen"
+  },
+  "grantScopeDomain": {
+    "message": "Nur diese Player-Domain"
+  },
+  "grantScopeRevoke": {
+    "message": "Jederzeit im Popup widerrufbar"
+  },
+  "grantScopeLocal": {
+    "message": "Die Verbesserung läuft lokal auf deinem Gerät"
+  },
+  "previewCompareLabel": {
+    "message": "Original und verbessertes Bild vergleichen"
   }
 }

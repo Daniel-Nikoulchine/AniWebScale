@@ -57,7 +57,7 @@
     "bench:anime4k": "npm run bench:anime4k:build && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright node tests/bench/run-bench.mjs --profile 720p-1080p --iterations 20 --report artifacts/anime4k-bench-720p-1080p.json"
   },
   "engines": {
-    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+    "node": "^24.0.0 || >=26.0.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

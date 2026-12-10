@@ -3,18 +3,26 @@ import type { NativeFallbackReason } from './native-fallback-request';
 
 export type SelectedBackend = 'webgpu' | 'native' | 'unavailable';
 
+export function isWindowsPlatform(platform: string): boolean {
+  const normalized = platform.trim().toLowerCase();
+  return normalized === 'windows' || normalized === 'win' || normalized.startsWith('win32') || normalized.startsWith('win64');
+}
+
 export function selectInitialBackend(options: {
   requested: RenderBackend;
   protectedPlayback: boolean;
   webgpuAvailable: boolean;
+  nativeAvailable: boolean;
 }): SelectedBackend {
-  if (options.requested === 'native') return 'native';
-  if (options.requested === 'webgpu') return options.webgpuAvailable ? 'webgpu' : 'unavailable';
+  const requested = options.requested === 'native' && !options.nativeAvailable ? 'auto' : options.requested;
+  if (requested === 'native') return 'native';
+  if (requested === 'webgpu') return options.webgpuAvailable ? 'webgpu' : 'unavailable';
+  if (!options.nativeAvailable) return options.webgpuAvailable ? 'webgpu' : 'unavailable';
   return options.protectedPlayback || !options.webgpuAvailable ? 'native' : 'webgpu';
 }
 
-export function allowsNativeFallback(requested: RenderBackend): boolean {
-  return requested === 'auto' || requested === 'native';
+export function allowsNativeFallback(requested: RenderBackend, nativeAvailable: boolean): boolean {
+  return nativeAvailable && requested !== 'webgpu';
 }
 
 interface ProtectedPlaybackSignals {
@@ -36,8 +44,11 @@ export function isKnownProtectedPlaybackHost(hostname: string): boolean {
   return normalized === 'crunchyroll.com' || normalized.endsWith('.crunchyroll.com');
 }
 
-export function assertBackendCompatibility(selectedBackend: SelectedBackend): void {
+export function assertBackendCompatibility(selectedBackend: SelectedBackend, nativeAvailable = true): void {
   if (selectedBackend !== 'unavailable') return;
+  if (!nativeAvailable) {
+    throw new Error('WebGPU is unavailable on this platform. The Native Windows renderer is only available on Windows.');
+  }
   throw new Error('WebGPU is unavailable and Backend is forced to WebGPU. Select Auto or Native instead.');
 }
 

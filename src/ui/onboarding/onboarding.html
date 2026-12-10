@@ -13,6 +13,8 @@
         <h1 data-i18n="onboardingTitle">Sharper anime, in real time.</h1>
       </header>
 
+      <div id="compare-preview"></div>
+
       <section>
         <div class="section-heading"><h2 data-i18n="chooseDefaults">Choose your defaults</h2></div>
         <div id="enhancement-controls" class="grid"></div>
@@ -21,12 +23,12 @@
 
       <section class="feature-section">
         <div class="section-heading"><h2 data-i18n="language">Language</h2></div>
-        <label class="theme-field"><span data-i18n="language">Language</span><select id="language"><option value="auto" data-i18n="languageAuto">Auto (browser language)</option><option value="en">English</option><option value="de">Deutsch</option></select></label>
+        <label class="theme-field"><select id="language" aria-label="Language" data-i18n-aria-label="language"><option value="auto" data-i18n="languageAuto">Auto (browser language)</option><option value="en">English</option><option value="de">Deutsch</option></select></label>
       </section>
 
       <section class="theme-section">
         <div class="section-heading"><h2 data-i18n="colorTheme">Color theme</h2></div>
-        <label class="theme-field"><span data-i18n="theme">Theme</span><select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <label class="theme-field"><select id="theme" aria-label="Theme" data-i18n-aria-label="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
       </section>
 
       <div class="finish-row">

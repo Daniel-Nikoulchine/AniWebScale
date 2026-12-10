@@ -18,6 +18,7 @@ import {
   assertBackendCompatibility,
   classifyFallbackReason,
   hasProtectedPlaybackSignal,
+  isWindowsPlatform,
   selectInitialBackend,
 } from '../shared/backend-selection';
 import type { SelectedBackend } from '../shared/backend-selection';
@@ -257,11 +258,17 @@ export class VideoEnhancer {
     });
   }
 
+  private isNativeAvailable(): boolean {
+    const platform = navigator.platform ?? '';
+    return platform === '' || isWindowsPlatform(platform);
+  }
+
   private selectBackend(settings: Anime4KWebExtSettings): SelectedBackend {
     return selectInitialBackend({
       requested: settings.backend,
       protectedPlayback: this.isProtectedPlayback(),
       webgpuAvailable: Boolean(navigator.gpu),
+      nativeAvailable: this.isNativeAvailable(),
     });
   }
 
@@ -279,7 +286,7 @@ export class VideoEnhancer {
         return;
       }
       const selectedBackend = this.selectBackend(settings);
-      assertBackendCompatibility(selectedBackend);
+      assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
       this.currentSettings = settings;
       const claim = await this.native.claim(this.videoId);
       if (!this.isTransitionCurrent(revision)) return;
@@ -343,7 +350,7 @@ export class VideoEnhancer {
     } catch (error) {
       if (createdRef.renderer && this.renderer !== createdRef.renderer) createdRef.renderer.destroy();
       if (!this.isTransitionCurrent(revision)) return false;
-      if (!allowsNativeFallback(settings.backend)) throw error;
+      if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) throw error;
       const reason = classifyFallbackReason(error);
       return this.requestNativeFallback(reason, settings, revision);
     }
@@ -430,7 +437,7 @@ export class VideoEnhancer {
     revision: number,
   ): Promise<boolean> {
     if (!this.isTransitionCurrent(revision)) return false;
-    if (!allowsNativeFallback(settings.backend)) {
+    if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) {
       throw new Error('The native fallback is disabled while Backend is forced to WebGPU.');
     }
     this.releaseWebGPUResources();
@@ -479,7 +486,7 @@ export class VideoEnhancer {
     existingRevision?: number,
   ): Promise<boolean> {
     const revision = existingRevision ?? this.beginTransition();
-    if (!allowsNativeFallback(settings.backend)) {
+    if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) {
       await this.stopEnhancement({ stopNative: false });
       const blockedMessage = options.blockedMessage
         ?? 'The native fallback is disabled while Backend is forced to WebGPU.';
@@ -580,7 +587,7 @@ export class VideoEnhancer {
     if (this.destroyed) return;
     const processingEnabled = isProcessingEnabled(newSettings.mode, newSettings.frameGenerationEnabled);
     const selectedBackend = this.selectBackend(newSettings);
-    if (processingEnabled) assertBackendCompatibility(selectedBackend);
+    if (processingEnabled) assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
     const previousSettings = this.currentSettings;
     const previousModeId = this.currentModeId;
     this.currentSettings = newSettings;

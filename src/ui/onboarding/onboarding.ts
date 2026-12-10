@@ -3,6 +3,7 @@ import '../form-controls.css';
 import './onboarding.css';
 import type { EnhancementMode, QualityTier, RenderBackend } from '../../types';
 import { renderEnhancementSelects, renderEnhancementToggles } from '../enhancement-controls';
+import { renderComparePreview } from '../compare-preview';
 import { refreshModeUi } from '../mode-ui';
 import { DEFAULT_SETTINGS, getSettings } from '../../utils/settings';
 import { readTheme, type ThemeMode } from '../../utils/settings-change';
@@ -19,9 +20,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
     stored?.mode ?? 'A',
-    { includeRealEsrganCap: false },
+    { includeRealEsrganCap: false, qualityControl: 'segmented' },
   );
-  const { mode, quality, backend } = controls;
+  renderComparePreview(document.getElementById('compare-preview') as HTMLDivElement);
+  const { mode, quality, backend, description } = controls;
   if (stored) {
     quality.value = stored.quality;
     backend.value = stored.backend;
@@ -39,6 +41,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   language.addEventListener('change', () => {
     void setUiLanguage(language.value as UiLanguage).then(() => {
       localizeDocument();
+      refreshModeUi({ mode, quality, backend, frameGeneration, description });
     });
   });
 
@@ -55,7 +58,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const updateModeUi = () => {
-    refreshModeUi({ mode, quality, backend, frameGeneration });
+    refreshModeUi({ mode, quality, backend, frameGeneration, description });
     status.textContent = '';
   };
   mode.addEventListener('change', updateModeUi);

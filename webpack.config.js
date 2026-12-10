@@ -184,6 +184,7 @@ module.exports = (env, argv) => {
       new CopyWebpackPlugin({
         patterns: [
           { from: '*.png', context: 'public/icons', to: 'icons', globOptions: { ignore: ['**/icon400.png'] } },
+          { from: '*.webp', context: 'public/preview', to: 'preview' },
           { from: 'public/_locales', to: '_locales' },
           { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
           ...modelCopyPatterns,

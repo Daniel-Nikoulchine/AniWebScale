@@ -52,7 +52,10 @@ for 2x presentation cadence. It adds one decoded-frame of visual latency and is
 reset automatically after a source resize or renderer change.
 
 Every upscale mode and frame generation can run through WebGPU or the native
-Windows renderer. Auto uses Native for protected capture or unavailable WebGPU;
+Windows renderer. The native Windows renderer is selectable and usable on
+Windows only. Off Windows, Auto stays on WebGPU and never falls back to the
+Windows renderer. On Windows, Auto uses Native for protected capture or
+unavailable WebGPU and falls back to Native when WebGPU presentation fails;
 forcing WebGPU keeps those failures explicit instead of silently changing
 backends.
 
@@ -84,7 +87,7 @@ browser, and then restores the original tab and page state.
 
 ## Local installation
 
-Install Node.js 22.12 or newer (see `.nvmrc` and `engines` in `package.json`), then build both browsers:
+Install Node.js 24 or newer (`.nvmrc` pins 26 for development; see also `engines` in `package.json`), then build both browsers:
 
 ```powershell
 npm ci

@@ -9,7 +9,7 @@ import {
   OFFICIAL_PRESET_GRAPHS,
   type PresetStep,
 } from '../shared/generated-preset-graph';
-import { DEFAULT_REALESRGAN_CAP_HEIGHT, isAnime4KMode } from '../shared/presets';
+import { DEFAULT_REALESRGAN_CAP_HEIGHT, isAnime4KMode, lowerQualityTier } from '../shared/presets';
 import { findEffect, resolveAiUpscaleEffect } from './effects-map';
 
 export { OFFICIAL_PRESET_GRAPHS };
@@ -21,14 +21,6 @@ function classNameForStep(step: PresetStep, quality: QualityTier): string {
     case 'RestoreSoft': return `CNNSoft${quality}`;
     case 'Upscale': return `CNNx2${quality}`;
     case 'DenoiseUpscale': return `DenoiseCNNx2${quality}`;
-  }
-}
-
-function lowerQualityTier(quality: QualityTier): QualityTier {
-  switch (quality) {
-    case 'UL': return 'VL';
-    case 'VL': return 'M';
-    case 'M': return 'M';
   }
 }
 

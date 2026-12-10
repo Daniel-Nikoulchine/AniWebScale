@@ -2,7 +2,7 @@ import './setup-worker-stub';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
 import { adaptiveRealEsrganTiling, planRealEsrganTiles } from '../src/shared/realesrgan-tile-geometry.js';
-import { planUniformTiles } from '../src/worker/realesrgan-inference-worker';
+import { planUniformTiles } from '../src/shared/realesrgan-tile-geometry';
 
 const SIZES: Array<[number, number, string]> = [
   [640, 360, '640x360'],

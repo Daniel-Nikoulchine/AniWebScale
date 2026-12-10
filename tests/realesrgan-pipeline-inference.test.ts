@@ -1,38 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InferenceSession } from 'onnxruntime-web';
 import { createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
-import { RealEsrganSessionFactory } from '../src/core/realesrgan-session';
 import { planReadback } from '../src/shared/realesrgan-readback';
 import type { RealEsrganModelAssets } from '../src/core/realesrgan-model-assets';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from '../src/core/realesrgan-runner';
 import type { RealEsrganStagingClaim } from '../src/core/realesrgan-staging-slots';
-
-const runtime = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock('onnxruntime-web', () => ({
-  env: { wasm: {} },
-  InferenceSession: { create: runtime.create },
-  Tensor: class {
-    constructor(
-      public readonly type: string,
-      public readonly data: unknown,
-      public readonly dims: number[],
-    ) {}
-  },
-}));
 
 const RESULT: RealEsrganFrameResult = {
   data: new Uint8Array(4),
   width: 2,
   height: 2,
 };
-
-function fakeSession(): InferenceSession {
-  return {
-    inputNames: ['input'],
-    outputNames: ['output'],
-    run: vi.fn(async () => ({ output: { data: new Float32Array([1, 2, 3, 4]) } })),
-  } as unknown as InferenceSession;
-}
 
 function makeTexture(width: number, height: number): GPUTexture {
   return {
@@ -78,8 +55,6 @@ function makeFakeDevice() {
 function makeModelAssets(): RealEsrganModelAssets {
   return {
     dynamicUrl: 'models/dynamic.onnx',
-    urlForShape: () => 'models/static.onnx',
-    fp16UrlForShape: () => 'models/dynamic-fp16.onnx',
   };
 }
 
@@ -88,7 +63,6 @@ interface BuildOptions {
   height?: number;
   runner?: RealEsrganInferenceRunner | null;
   modelAssets?: RealEsrganModelAssets | null;
-  getSession?: ((width: number, height: number) => Promise<InferenceSession>) | null;
   onRunnerDead?: (runner: RealEsrganInferenceRunner) => unknown;
 }
 
@@ -103,7 +77,7 @@ function buildPipeline(options: BuildOptions = {}): any {
       onRunnerDead: options.onRunnerDead,
     }
     : null;
-  const Ctor = createRealEsrganPipelineClass(binding, options.getSession ?? null, null);
+  const Ctor = createRealEsrganPipelineClass(binding);
   return new Ctor({
     device: makeFakeDevice() as unknown as GPUDevice,
     inputTexture: makeTexture(width, height),
@@ -140,7 +114,6 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  runtime.create.mockReset();
 });
 
 describe('pipeline inference paths', () => {
@@ -185,184 +158,6 @@ describe('pipeline inference paths', () => {
       .rejects.toThrow('RealESRGAN worker RGBA runner binding is unavailable.');
   });
 
-  it('delegates the requested shape and keys the full-shape warmup handle', async () => {
-    const session = fakeSession();
-    const getSession = vi.fn(async () => session);
-    const pipeline = buildPipeline({
-      width: 64,
-      height: 64,
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession,
-    });
-
-    await expect(pipeline.ensureFallbackSessionFor(8, 8)).resolves.toBe(session);
-    expect(getSession).toHaveBeenCalledWith(8, 8);
-
-    await expect(pipeline.ensureFallbackSession()).resolves.toBe(session);
-    expect(getSession).toHaveBeenLastCalledWith(64, 64);
-  });
-
-  it('passes a rejected build through so the next call retries', async () => {
-    const session = fakeSession();
-    const getSession = vi.fn()
-      .mockRejectedValueOnce(new Error('build failed'))
-      .mockResolvedValueOnce(session);
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession,
-    });
-    await expect(pipeline.ensureFallbackSessionFor(8, 8)).rejects.toThrow('build failed');
-    await expect(pipeline.ensureFallbackSessionFor(8, 8)).resolves.toBe(session);
-    expect(getSession).toHaveBeenCalledTimes(2);
-  });
-
-  it('rejects when no session factory is wired', async () => {
-    const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT) } });
-    await expect(pipeline.ensureFallbackSessionFor(8, 8))
-      .rejects.toThrow('RealESRGAN main-thread fallback session is unavailable.');
-  });
-
-  it('clears both deadlines after a successful frame', async () => {
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: async () => fakeSession(),
-    });
-    vi.useFakeTimers();
-    await expect(pipeline.runSessionInference(new Float32Array(3 * 4 * 4), 4, 4))
-      .resolves.toEqual(new Float32Array([1, 2, 3, 4]));
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('clears the build deadline when session creation rejects', async () => {
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: async () => { throw new Error('session creation failed'); },
-    });
-    vi.useFakeTimers();
-    await expect(pipeline.runSessionInference(new Float32Array(3), 1, 1))
-      .rejects.toThrow('session creation failed');
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('clears both deadlines when inference rejects', async () => {
-    const session = fakeSession();
-    vi.mocked(session.run).mockRejectedValueOnce(new Error('inference failed'));
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: async () => session,
-    });
-    vi.useFakeTimers();
-    await expect(pipeline.runSessionInference(new Float32Array(3), 1, 1))
-      .rejects.toThrow('inference failed');
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('still bounds a hung session build and retries on the next frame', async () => {
-    const getSession = vi.fn<() => Promise<InferenceSession>>()
-      .mockImplementationOnce(() => new Promise(() => undefined))
-      .mockResolvedValue(fakeSession());
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession,
-    });
-    vi.useFakeTimers();
-    const first = pipeline.runSessionInference(new Float32Array(3), 1, 1).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await first).toMatchObject({
-      message: 'RealESRGAN fallback session build timed out after 30000ms',
-      code: 'infer-retry',
-    });
-    await expect(pipeline.runSessionInference(new Float32Array(3), 1, 1))
-      .resolves.toEqual(new Float32Array([1, 2, 3, 4]));
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('still bounds a hung inference with a transient timeout', async () => {
-    const session = fakeSession();
-    vi.mocked(session.run).mockImplementationOnce(() => new Promise(() => undefined));
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: async () => session,
-    });
-    vi.useFakeTimers();
-    const failed = pipeline.runSessionInference(new Float32Array(3), 1, 1).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await failed).toMatchObject({
-      message: 'RealESRGAN session run timed out after 30000ms',
-      code: 'infer-retry',
-    });
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('builds a float32 tensor, runs the session and returns the output data', async () => {
-    const session = fakeSession();
-    const getSession = vi.fn(async () => session);
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession,
-    });
-    const tile = new Float32Array(3 * 4 * 4);
-
-    const out = await pipeline.runSessionInference(tile, 4, 4);
-
-    expect(getSession).toHaveBeenCalledWith(4, 4);
-    expect(out).toEqual(new Float32Array([1, 2, 3, 4]));
-    const run = session.run as unknown as ReturnType<typeof vi.fn>;
-    expect(run).toHaveBeenCalledOnce();
-    expect(Object.keys(run.mock.calls[0][0] as object)).toEqual(['input']);
-  });
-
-  it('throws when the session returns no output tensor', async () => {
-    const session = {
-      inputNames: ['input'],
-      outputNames: ['output'],
-      run: vi.fn(async () => ({})),
-    } as unknown as InferenceSession;
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: async () => session,
-    });
-
-    await expect(pipeline.runSessionInference(new Float32Array(3 * 4 * 4), 4, 4))
-      .rejects.toThrow('RealESRGAN inference returned no output tensor.');
-  });
-
-  it('retries a hung fallback build through the real session factory', async () => {
-    vi.useFakeTimers();
-    runtime.create.mockImplementationOnce(() => new Promise(() => {}));
-    const factory = new RealEsrganSessionFactory({
-      resolveModelUrl: name => name,
-      threading: { numThreads: 1 },
-      execution: { preferInt8: false },
-    });
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: (width, height) => factory.createSession('RealEsrganX4', width, height),
-    });
-    const first = pipeline.runSessionInference(new Float32Array(3), 1, 1).catch((error: Error) => error.message);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await first).toBe('RealESRGAN fallback session build timed out after 30000ms');
-    runtime.create.mockResolvedValue({
-      inputNames: ['input'], outputNames: ['output'],
-      run: async () => ({ output: { data: new Float32Array([1, 2, 3, 4]) } }),
-    });
-    const second = pipeline.runSessionInference(new Float32Array(3), 1, 1)
-      .then((data: Float32Array) => ({ ok: true, pixels: Array.from(data) }), (error: Error) => ({ ok: false, error: error.message }));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await second).toEqual({ ok: true, pixels: [1, 2, 3, 4] });
-  });
-
-  it('bounds fallback warmup even when an injected session provider never settles', async () => {
-    const pipeline = buildPipeline({
-      runner: { runFrame: vi.fn(async () => RESULT) },
-      getSession: () => new Promise(() => {}),
-    });
-    vi.useFakeTimers();
-    const failed = pipeline.ensureFallbackSession().catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(await failed).toMatchObject({ code: 'infer-retry' });
-    expect(vi.getTimerCount()).toBe(0);
-  });
 });
 
 describe('pipeline frame drain', () => {

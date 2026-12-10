@@ -6,14 +6,6 @@ import { RealEsrganFrameScheduler } from '../src/shared/realesrgan-pacing';
 import { RealEsrganFrameJobRunner } from '../src/core/realesrgan-frame-job';
 import { buildComposeBuffers, RealEsrganGpuComposer } from '../src/core/realesrgan-compose';
 import { DEFAULT_REALESRGAN_TILING, createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
-import { RealEsrganSessionFactory } from '../src/core/realesrgan-session';
-
-vi.mock('onnxruntime-web', () => ({
-  env: { wasm: {} },
-  InferenceSession: {
-    create: vi.fn(async (url: string) => ({ createdFrom: url })),
-  },
-}));
 
 describe('RealEsrganBufferPool', () => {
   it('reuses a released buffer of the same size', () => {
@@ -527,61 +519,6 @@ describe('RealEsrganGpuComposer tile upload', () => {
   });
 });
 
-describe('RealEsrganSessionFactory precision selection', () => {
-  async function ortCreateMock() {
-    const ort = await import('onnxruntime-web');
-    return ort.InferenceSession.create as unknown as ReturnType<typeof vi.fn>;
-  }
-
-  function makeFactory() {
-    return new RealEsrganSessionFactory({
-      resolveModelUrl: (file: string) => `url:${file}`,
-      modelAssetExists: async () => true,
-      threading: { numThreads: 1 },
-      execution: { preferInt8: true },
-    });
-  }
-
-  it('exposes the construction-time execution config as instance state', () => {
-    const factory = makeFactory();
-    expect(factory.execution).toEqual({ preferInt8: true });
-  });
-
-  it('resolves the int8 model for int8 and the fp32 model for fp32', async () => {
-    const create = await ortCreateMock();
-    create.mockClear();
-    const factory = makeFactory();
-    await factory.createSession('RealEsrganX4', 64, 64, 'int8');
-    await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
-    const urls = create.mock.calls.map(call => call[0] as string);
-    expect(urls).toContain('url:RealESR-AnimeVideo-v3_x4.int8.static.onnx');
-    expect(urls).toContain('url:RealESR-AnimeVideo-v3_x4.onnx');
-  });
-
-  it('caches per precision: same class+shape+precision builds once', async () => {
-    const create = await ortCreateMock();
-    create.mockClear();
-    const factory = makeFactory();
-    await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
-    await factory.createSession('RealEsrganX4', 64, 64, 'fp32');
-    expect(create).toHaveBeenCalledTimes(1);
-    await factory.createSession('RealEsrganX4', 64, 64, 'int8');
-    expect(create).toHaveBeenCalledTimes(2);
-    const urls = create.mock.calls.map(call => call[0] as string);
-    expect(urls[1]).toContain('.int8.');
-  });
-
-  it('falls back to the factory execution config without an explicit precision', async () => {
-    const create = await ortCreateMock();
-    create.mockClear();
-    const factory = makeFactory();
-    await factory.createSession('RealEsrganX4', 64, 64);
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(create.mock.calls[0][0] as string)
-      .toBe('url:RealESR-AnimeVideo-v3_x4.int8.static.onnx');
-  });
-});
-
 describe('RealEsrganPipeline through the fake GPU port', () => {
   function makeTexture(width: number, height: number, format: GPUTextureFormat = 'rgba8unorm'): GPUTexture {
     return {
@@ -664,7 +601,7 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
   });
 
   function buildPipeline(device: ReturnType<typeof makeFakeDevice>['device']) {
-    const Ctor = createRealEsrganPipelineClass(null, null, null);
+    const Ctor = createRealEsrganPipelineClass(null);
     return new Ctor({ device: device as unknown as GPUDevice, inputTexture: makeTexture(32, 32) });
   }
 

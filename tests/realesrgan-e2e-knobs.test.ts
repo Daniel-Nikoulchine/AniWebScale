@@ -64,24 +64,17 @@ describe('knob roundtrips (legacy rules pinned)', () => {
   });
 
   it('flags: only "1" arms, storage only on true', () => {
-    for (const query of ['srvggVulkan', 'forceWorker', 'forceOverload']) {
+    for (const query of ['srvggVulkan', 'forceWgpu', 'forceOverload']) {
       const knob = byQuery[query];
       expect(knobQueryFromEnv(knob, '1')).toBe('1');
       expect(knobQueryFromEnv(knob, '0')).toBeUndefined();
       expect(knobBridgeFromQuery(knob, '1')).toBe(true);
     }
     expect(roundtrip('1', 'srvggVulkan').storage).toEqual({ vulkanSrvgg: true });
-    expect(roundtrip('1', 'forceWorker').storage).toEqual({ e2eForceWorker: true });
+    expect(roundtrip('1', 'forceWgpu').storage).toEqual({ e2eForceWgpu: true });
     expect(roundtrip('1', 'forceOverload')).toEqual({
       query: '1', bridge: true, storage: null,
     });
-  });
-
-  it('modelFile passes through as a string', () => {
-    expect(roundtrip('custom.onnx', 'modelFile')).toEqual({
-      query: 'custom.onnx', bridge: 'custom.onnx', storage: { e2eModelFile: 'custom.onnx' },
-    });
-    expect(roundtrip(undefined, 'modelFile').query).toBeUndefined();
   });
 
   it('has no precision knob: it is device/EP-auto now', () => {

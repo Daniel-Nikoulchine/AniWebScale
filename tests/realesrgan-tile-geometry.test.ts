@@ -1,20 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
-vi.hoisted(() => {
-  (globalThis as { self?: unknown }).self = { postMessage: () => {} };
-});
+import { describe, expect, it } from 'vitest';
 import {
   adaptiveRealEsrganTiling,
   defaultOverlapFor,
-  defaultSingleTileMaxHeight,
   featherWindowForOverlap,
   planRealEsrganTiles,
   planUniformTiles as planCanonicalTiles,
   planWorkerFrame,
 } from '../src/shared/realesrgan-tile-geometry';
-import {
-  planUniformTiles as planWorkerTiles,
-  defaultSingleTileMaxHeight as workerSingleTileMaxHeight,
-} from '../src/worker/realesrgan-inference-worker';
 
 const GEOMETRIES: Array<[number, number]> = [
   [640, 360],
@@ -28,21 +20,11 @@ const GEOMETRIES: Array<[number, number]> = [
 
 describe('canonical geometry agreement', () => {
   for (const [w, h] of GEOMETRIES) {
-    it(`content plan matches worker plan at ${w}x${h}`, () => {
+    it(`uniform plan matches the adaptive plan at ${w}x${h}`, () => {
       const opts = adaptiveRealEsrganTiling(w, h);
       const content = planRealEsrganTiles(w, h, opts);
-      const worker = planWorkerTiles(w, h, opts.maxTileSize, opts.overlap, opts.singleTileMaxHeight);
-      expect(worker).toEqual(content.tiles);
-    });
-  }
-
-  for (const [w, h] of GEOMETRIES) {
-    it(`gate matches at ${w}x${h}`, () => {
-      for (const maxTile of [384, 512]) {
-        expect(workerSingleTileMaxHeight(w, h, maxTile)).toBe(
-          defaultSingleTileMaxHeight(w, h, maxTile),
-        );
-      }
+      const uniform = planCanonicalTiles(w, h, opts.maxTileSize, opts.overlap, opts.singleTileMaxHeight);
+      expect(uniform).toEqual(content.tiles);
     });
   }
 

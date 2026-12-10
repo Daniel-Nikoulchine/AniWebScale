@@ -1,12 +1,11 @@
 import { createGeneratedPipelineClass } from '../shared/anime4k-pipelines';
 import { REALESRGAN_CLASS_TO_MODEL_FILE } from '../shared/realesrgan-models';
+import { startPixelsWasmLoad } from '../shared/pixels-wasm';
 import { createRealEsrganPipelineClass } from './realesrgan-pipeline';
-import { setupRealEsrganBrowserRuntime } from './realesrgan-browser-setup';
 import { createProductionBroker, type RealEsrganInferenceRunner } from './realesrgan-runner-broker';
 import { loadRealEsrganModelAssets, type RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganRunnerBinding } from './realesrgan-pipeline';
 import type { GeneratedKernelSet, PipelineConstructor } from './pipeline-types';
-import type { InferenceSession } from 'onnxruntime-web';
 import { log } from '../utils/logger';
 
 type ModuleLoader = () => Promise<Record<string, unknown>>;
@@ -53,42 +52,30 @@ function createPipelineLoader(): PipelineLoader {
   const broker = createProductionBroker();
   const modelAssetsCache = new Map<string, Promise<RealEsrganModelAssets>>();
   const constructorCache = new Map<string, PipelineConstructor>();
-  const setupRuntime = setupRealEsrganBrowserRuntime;
 
   function realEsrganLoader(className: string): ConstructorLoader {
     return async () => {
-      let sessionFactory: Awaited<ReturnType<typeof setupRealEsrganBrowserRuntime>> | null = null;
-      try {
-        sessionFactory = await setupRuntime();
-      } catch (error) {
-        log.warn('[RealESRGAN] browser runtime setup failed; pipeline degrades to prime + fallback chain', error);
-      }
+      void startPixelsWasmLoad();
       let assets: RealEsrganModelAssets | null = null;
-      if (sessionFactory) {
-        try {
-          let modelAssets = modelAssetsCache.get(className);
-          if (!modelAssets) {
-            modelAssets = loadRealEsrganModelAssets(className, {
-              resolveUrl: path => chrome.runtime.getURL(path),
-              readStorageKey: async (key: string) => {
-                const stored = await chrome.storage.local.get<Record<string, unknown>>(key);
-                return stored[key];
-              },
-            });
-            void modelAssets.catch(() => modelAssetsCache.delete(className));
-            modelAssetsCache.set(className, modelAssets);
-          }
-          assets = await modelAssets;
-        } catch (error) {
-          log.warn('[RealESRGAN] model assets unavailable; pipeline degrades to the session path', error);
+      try {
+        let modelAssets = modelAssetsCache.get(className);
+        if (!modelAssets) {
+          modelAssets = Promise.resolve().then(() => loadRealEsrganModelAssets(className, {
+            resolveUrl: path => chrome.runtime.getURL(path),
+          }));
+          void modelAssets.catch(() => modelAssetsCache.delete(className));
+          modelAssetsCache.set(className, modelAssets);
         }
+        assets = await modelAssets;
+      } catch (error) {
+        log.warn('[RealESRGAN] model assets unavailable; pipeline runs without a runner', error);
       }
       let runner: RealEsrganInferenceRunner | null = null;
       if (assets) {
         try {
           runner = await broker.resolveRunner();
         } catch (error) {
-          log.warn('[RealESRGAN] runner resolution failed; pipeline degrades to the session path', error);
+          log.warn('[RealESRGAN] runner resolution failed; pipeline runs without a runner', error);
         }
       }
       const binding: RealEsrganRunnerBinding | null = runner && assets
@@ -98,11 +85,7 @@ function createPipelineLoader(): PipelineLoader {
           onRunnerDead: dead => broker.markRunnerDead(dead),
         }
         : null;
-      const getSession = sessionFactory
-        ? (width: number, height: number): Promise<InferenceSession> =>
-          sessionFactory.createSession(className, width, height)
-        : null;
-      return createRealEsrganPipelineClass(binding, getSession, sessionFactory?.execution ?? null);
+      return createRealEsrganPipelineClass(binding);
     };
   }
 

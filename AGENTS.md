@@ -33,9 +33,7 @@ extension keys into the website catalog.
   changing core logic (Enhancer lifecycle, Runner broker/guard, precision
   policy, site access, native sessions).
 - Webpack entries: `src/content.ts`, `src/background.ts`,
-  `src/page/fullscreen-bridge.ts`, `src/ui/{popup,options,onboarding,grant}/`,
-  plus the worker entry `src/worker/realesrgan-inference-worker.ts`
-  (emitted to `chunks/realesrgan-inference-worker.js`).
+  `src/page/fullscreen-bridge.ts`, `src/ui/{popup,options,onboarding,grant}/`.
 - Core enhancement logic lives in `src/core/`; pure decision modules in
   `src/shared/`; settings/storage helpers in `src/utils/`.
 
@@ -44,9 +42,11 @@ extension keys into the website catalog.
 - `.generated/` (pruned vendor bundle + model shards)
 - `src/shared/generated-*.ts` via `scripts/generate-*.mjs` and
   `scripts/prune-anime4k-webgpu.mjs`
-- Worker blocks copied from `src/shared/realesrgan-*.js` by
-  `scripts/generate-worker-tiling.mjs` — edit the canonical source, then
-  run the generator; `npm run check:presets` verifies sync
+- `models/realesrgan/realesrgan-wgsl-weights.bin` and
+  `src/shared/generated-wgsl-sr.ts` via
+  `scripts/export-realesrgan-wgsl.mjs` — edit the model's exported
+  weights only through the generator; `npm run check:presets` verifies
+  sync
 - `preset-graph.json` via `scripts/generate-preset-graph.mjs`
 
 ## Conventions

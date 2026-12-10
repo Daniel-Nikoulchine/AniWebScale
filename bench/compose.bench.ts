@@ -6,7 +6,7 @@ import {
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
 import { cachedFeatherRamp } from '../src/shared/realesrgan-compose-kernels';
-import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/worker/realesrgan-inference-worker';
+import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/shared/realesrgan-compose-kernels';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';

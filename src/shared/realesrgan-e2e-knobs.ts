@@ -24,8 +24,7 @@ export const E2E_KNOBS: ReadonlyArray<E2eKnob> = [
   { env: 'E2E_BACKEND', query: 'backend', bridge: 'backend', storage: 'backend', kind: 'backend' },
   { env: 'E2E_CAP_HEIGHT', query: 'cap', bridge: 'realesrganCapHeight', storage: 'realesrganCapHeight', kind: 'capHeight' },
   { env: 'E2E_VULKAN_SRVGG', query: 'srvggVulkan', bridge: 'vulkanSrvgg', storage: 'vulkanSrvgg', kind: 'flag' },
-  { env: 'E2E_FORCE_WORKER', query: 'forceWorker', bridge: 'forceWorker', storage: 'e2eForceWorker', kind: 'flag' },
-  { env: 'E2E_MODEL_FILE', query: 'modelFile', bridge: 'modelFile', storage: 'e2eModelFile', kind: 'string' },
+  { env: 'E2E_FORCE_WGPU', query: 'forceWgpu', bridge: 'forceWgpu', storage: 'e2eForceWgpu', kind: 'flag' },
   { env: 'E2E_FORCE_OVERLOAD', query: 'forceOverload', bridge: null, storage: null, kind: 'flag' },
 ];
 

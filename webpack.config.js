@@ -46,11 +46,7 @@ module.exports = (env, argv) => {
 
   const manifest = structuredClone(require('./manifest.json'));
   const extensionIdentities = require('./native/extension-identities.json');
-  const realEsrganAssets = require('./src/shared/realesrgan-assets.json');
   const modelCopyPatterns = [
-    ...Object.values(realEsrganAssets.classToModelFile),
-    ...Object.values(realEsrganAssets.classToInt8ModelFile),
-    ...Object.values(realEsrganAssets.classToFp16ModelFile ?? {}),
     'SOURCE_REVISION.json',
     'realesrgan-wgsl-weights.bin',
   ].map(file => ({ from: `models/realesrgan/${file}`, to: `models/realesrgan/${file}` }));
@@ -107,10 +103,6 @@ module.exports = (env, argv) => {
       grant: './src/ui/grant/grant.ts',
       content: './src/content.ts',
       background: './src/background.ts',
-      'realesrgan-inference-worker': {
-        import: './src/worker/realesrgan-inference-worker.ts',
-        filename: 'chunks/realesrgan-inference-worker.js',
-      }
     },
     output: {
       filename: '[name].js',
@@ -139,18 +131,11 @@ module.exports = (env, argv) => {
     resolve: {
       extensions: ['.ts', '.js'],
       alias: toWebpackAliases(),
-      conditionNames: ['onnxruntime-web-use-extern-wasm', 'webpack', 'browser', 'import', 'default'],
+      conditionNames: ['webpack', 'browser', 'import', 'default'],
     },
     optimization: {
       splitChunks: {
         cacheGroups: {
-          ort: {
-            test: /onnxruntime-web[\\/]/,
-            name: 'ort',
-            chunks: 'async',
-            enforce: true,
-            priority: 40,
-          },
           anime4kCommon: {
             test: /anime4k-webgpu[\\/]common\.js$/,
             name: 'anime4k-common',
@@ -200,18 +185,6 @@ module.exports = (env, argv) => {
         patterns: [
           { from: '*.png', context: 'public/icons', to: 'icons', globOptions: { ignore: ['**/icon400.png'] } },
           { from: 'public/_locales', to: '_locales' },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs',
-            to: 'ort/ort.webgpu.min.mjs',
-          },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
-            to: 'ort/ort-wasm-simd-threaded.jsep.mjs',
-          },
-          {
-            from: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
-            to: 'ort/ort-wasm-simd-threaded.jsep.wasm',
-          },
           { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
           ...modelCopyPatterns,
         ],

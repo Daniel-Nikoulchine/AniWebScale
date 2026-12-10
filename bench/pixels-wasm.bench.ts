@@ -2,7 +2,7 @@ import './setup-worker-stub';
 import { readFileSync, existsSync } from 'node:fs';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
-import { composeTilesToRgba8 } from '../src/worker/realesrgan-inference-worker';
+import { composeTilesToRgba8 } from '../src/shared/realesrgan-compose-kernels';
 
 interface PixelsModule {
   memory: WebAssembly.Memory;

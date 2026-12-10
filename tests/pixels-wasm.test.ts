@@ -6,11 +6,13 @@ vi.hoisted(() => {
 import {
   composeTilesToRgba8,
   downscaleRgba8Box,
-  planUniformTiles,
-  defaultSingleTileMaxHeight,
   splitBatchedOutput,
   stackTilesToBatch,
-} from '../src/worker/realesrgan-inference-worker';
+} from '../src/shared/realesrgan-compose-kernels';
+import {
+  planUniformTiles,
+  defaultSingleTileMaxHeight,
+} from '../src/shared/realesrgan-tile-geometry';
 import {
   composeTileResults,
   type InferredTile,

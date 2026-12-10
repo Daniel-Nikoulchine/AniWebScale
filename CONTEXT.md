@@ -64,18 +64,16 @@ tile upload writes tile buffers in place at their byte offsets (one
 instead of concatenating a fresh copy first.
 
 **Runner** — an inference backend behind `RealEsrganInferenceRunner`
-(worker with ORT session, own WGSL SR engine, or native Vulkan host via
+(own WGSL SR engine or native Vulkan host via
 `runFrame`/`runFrameRgba`). Runners are selected via the **Runner Broker**
 (`src/core/realesrgan-runner-broker.ts`): native-first with
-retry cooldown, then the WGSL SR runner, then worker fallback, E2E override. The interface carries its
+retry cooldown, then the WGSL SR runner, E2E override to force the WGSL runner. The interface carries its
 capabilities (target downscale, `maxInFlight`, RGBA fast path) as
 declared optional members — no duck typing. Longevity: runners
 are process-lifetime singletons of the broker; a runner-guard death verdict
 escalates via `markRunnerDead` to the broker (health owner), which
 discards the cache and re-selects on the next resolve. Policy and
-statistics vocabulary says **Runner**, not "worker" (the ORT worker is
-one adapter among several); only adapter-specific names (worker client,
-worker protocol) stay with the worker.
+statistics vocabulary says **Runner**.
 
 **WGSL SR Runner** — the own WGSL inference engine
 (`src/core/realesrgan-wgpu-engine.ts`, adapter in
@@ -95,22 +93,18 @@ the kernel reads weights from offset zero.
 
 **Runner Guard** — the failover policy (`src/core/realesrgan-runner-guard.ts`):
 transient timeouts get a budget, permanent errors and
-budget consumption disable the runner and warm up the
-main-thread fallback session. Classifies via error codes on
+budget consumption disable the runner for this pipeline. Classifies via error codes on
 rejections, never via message text. Transient is what is in
 `REALESRGAN_TRANSIENT_ERROR_CODES` (`worker-timeout`,
 `native-frame-failed`, `native-frame-timeout`).
 
 **Model Selection** — the asset module (`src/core/realesrgan-model-assets.ts`),
-which owns "which model file serves this frame": URL resolution per
-class (incl. E2E file override), one-time HEAD verification of the
-static-shape variants, and the per-frame pick (`urlForShape`). The
-session cascade (`realesrgan-session.ts`) keeps its own
-int8/fp16 probing for the main-thread fallback; both share the static-shape rule
-via the table in `realesrgan-models.ts`. A
-**Runner Binding** couples runner + model selection — the runner interface
-itself stays model-agnostic (the worker gets the URL per frame, the
-native host has its model baked in).
+which owns the class model URL resolution (the dynamic model URL per
+class from the registry in `realesrgan-models.ts`). A
+**Runner Binding** couples runner + model selection — the pipeline passes
+the resolved URL per frame and the runner interface itself stays
+model-agnostic (the native host has its model baked in, the WGSL engine
+runs its exported weights).
 
 **Frame Decision** — the pure per-frame decision core
 (`src/shared/realesrgan-frame-decision.ts`): letterbox sequence (verify →
@@ -122,27 +116,17 @@ does only GPU work.
 **Inference Path** — the pure decision
 (`src/shared/realesrgan-inference-path.ts`), in which form a frame enters
 inference (`tight-rgba | planar`) and which runner serves it
-(`runner-rgba | runner-planar | session`). The drain consumes the tag
+(`runner-rgba | runner-planar`). The drain consumes the tag
 and receives narrowed buffers back.
-
-**Session Fallback** — the main-thread ONNX session
-(`src/core/realesrgan-session.ts`), shape-pinned and cached per class.
-It serves frames when no runner is alive or the runner dies. The
-**Session Factory** (`RealEsrganSessionFactory`) is built by
-`setupRealEsrganBrowserRuntime()` and passed to the loader:
-configuration, cache, and cascade progress are instance state — "configure
-first, then session" is structural (no factory, no
-session), no longer just await discipline.
 
 **Pixels Wasm (Main Thread)** — the content-thread instance of
 `wasm/pixels.wasm` (`src/shared/pixels-wasm.ts`), started fire-and-forget
-by `setupRealEsrganBrowserRuntime()`. Its only main-thread consumer is
+by the pipeline loader. Its only main-thread consumer is
 the CPU compose: `composeTileResults` runs `compose_planar_exec` for
 uniform tiles when the module is ready; there is no JS fallback — when
 the module is unavailable the frame is dropped by pipeline-output. The
 single-tile shortcut is unchanged (returns the tile rgb directly, no
-module needed). A wasm trap disables the module for the session. The
-worker keeps its own instance for compose/downscale. Input/readback/pack
+module needed). A wasm trap disables the module. Input/readback/pack
 conversions stay in JS: measured end-to-end (incl. staging copies) they
 are tie-or-slower than the JS loops, while compose is 2-4x faster in wasm.
 The wasm pack steps (weighted normalize, RGBA byte pack) run as explicit
@@ -152,23 +136,12 @@ computes in f32 where it used to compute in f64, so individual bytes can
 differ by 1 LSB from the JS f64 pack on values whose scaled result lands
 exactly on a rounding boundary (about 0.02% of bytes on random data).
 
-**Precision (Auto)** — the model variant automatically chosen per device/EP;
-no user setting (`realesrganPrecision` removed). Policy in
-`setupRealEsrganBrowserRuntime()`/`RealEsrganExecutionConfig`: native
-Vulkan host → fp16 storage (own model); own WGSL SR engine → fp16
-compute (exported weights, see **WGSL SR Runner**); ORT worker (WebGPU) →
-fp16 model first (paired per shape by the model-asset module, GPU-buffer
-outputs preferred), falling back to the fp32 reference model when the
-fp16 session fails to compile or run; main-thread session → int8. The
-worker fp16 preference measured on an RX 6750 XT (ORT WebGPU, dynamic
-model): 1.29x at 853x480 batch 1 and 1.38x at 512x512 batch 6 against
-the fp32 CPU-output session, PSNR 46-49 dB against the fp32 output.
-The main-thread session
-cascade is WebGPU-only (no wasm-only level), so a device where the
-WebGPU EP fails loses the session fallback instead of degrading to
-the wasm EP. The actually
-used variant is reported by `RealEsrganPhaseStats.precision` (overlay +
-E2E stats).
+**Precision (Auto)** — the compute precision chosen per device at
+runner creation; no user setting (`realesrganPrecision` removed). Native
+Vulkan host → fp16 storage (own model). Own WGSL SR engine → fp16
+compute when the device advertises shader-f16, f32 compute otherwise
+(exported weights, see **WGSL SR Runner**). The reported variant is
+carried by `RealEsrganPhaseStats.precision` (overlay + E2E stats).
 
 **Frame Job** — the job orchestration (`src/core/realesrgan-frame-job.ts`)
 over the pacing scheduler. It owns the presentation watermark
@@ -178,12 +151,10 @@ never cosmetically paint over a newer result, but an older yet newest completed 
 is still shown), as well as delegation to the scheduler. Slot bookkeeping and
 adapter backpressure stay with their owners (pipeline staging, client).
 
-**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.ts`
-as the canonical tool with a generated worker copy): static models for
-exact shape match, dynamic models otherwise. The geometry tool also owns
-the main-thread planning API (`adaptiveRealEsrganTiling`,
-`planRealEsrganTiles`) and the feather window — one formula for all
-compose engines.
+**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.ts`):
+the geometry tool owns the planning API (`adaptiveRealEsrganTiling`,
+`planRealEsrganTiles`, `planUniformTiles`) and the feather window, one
+formula for all compose engines.
 
 **Auto-Cap** — the load control (`src/shared/realesrgan-auto-cap.ts`):
 sustained overload steps the live inference height down the ladder
@@ -203,8 +174,8 @@ skipped and the presented result is held.
 policy decisions. Fatal (no recovery: gate falls) vs. transient
 (retry covers it: gate counts); `auto-cap-step` is informative (belongs in
 neither set). Producers tag, the guard decides —
-producer-side classification by code, never by prose (worker replies
-carry `code`, the native client tags itself).
+producer-side classification by code, never by prose (the native
+client tags itself).
 
 **Fp32 Governor** — the load controller of the Linux ncnn host in fp32 storage mode
 (`--no-fp16`/`ANIWEBSCALE_NO_FP16=1`, elemsize 4 across the whole chain). Real

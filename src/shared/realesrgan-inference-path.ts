@@ -22,7 +22,6 @@ type RunnerPath =
   | { kind: 'runner-rgba'; modelUrl: string; rgba: Uint8Array }
   | { kind: 'worker-rgba'; modelUrl: string; rgba: Uint8Array }
   | { kind: 'runner-planar'; modelUrl: string; planar: Float32Array }
-  | { kind: 'session'; planar: Float32Array }
   | { kind: 'none'; hasRunnerBinding: boolean };
 
 interface RunnerPathState {
@@ -41,6 +40,5 @@ export function selectRunnerPath(state: RunnerPathState): RunnerPath {
     if (state.planar) return { kind: 'runner-planar', modelUrl, planar: state.planar };
     return { kind: 'none', hasRunnerBinding: true };
   }
-  if (state.planar) return { kind: 'session', planar: state.planar };
   return { kind: 'none', hasRunnerBinding: false };
 }

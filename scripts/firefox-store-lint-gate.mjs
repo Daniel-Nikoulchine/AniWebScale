@@ -33,18 +33,14 @@ const DANGEROUS_PATTERNS = [
   /\bnew\s+Function\s*\(/,
 ];
 
-const VENDOR_ALLOWLIST_PREFIXES = ['ort/', 'chunks/ort.js'];
+const VENDOR_ALLOWLIST_PREFIXES = [];
 
 export function isVendorAllowlisted(relativePath) {
-  return VENDOR_ALLOWLIST_PREFIXES.some((prefix) => relativePath.startsWith(prefix))
-    || /(^|\/)ort[^/]*\.js$/.test(relativePath);
+  return VENDOR_ALLOWLIST_PREFIXES.some((prefix) => relativePath.startsWith(prefix));
 }
 
 const VENDOR_WARNING_FILE_PATTERNS = [
-  /^ort\//,
-  /^chunks\/ort\.js$/,
   /\.mjs$/,
-  /ort[^/]*\.js$/,
 ];
 
 function isVendorWarning(warning) {

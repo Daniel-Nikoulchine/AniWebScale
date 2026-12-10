@@ -71,15 +71,15 @@ describe('selectRunnerPath', () => {
 
   it('treats a runner without model URL as no binding', () => {
     expect(selectRunnerPath({ runner, modelUrl: null, rgba: null, planar }))
-      .toEqual({ kind: 'session', planar });
+      .toEqual({ kind: 'none', hasRunnerBinding: false });
   });
 
-  it('serves planar to the main-thread session without a binding', () => {
+  it('reports none without a binding even with planar input', () => {
     const path = selectRunnerPath({ runner: null, modelUrl: null, rgba, planar });
-    expect(path).toEqual({ kind: 'session', planar });
+    expect(path).toEqual({ kind: 'none', hasRunnerBinding: false });
   });
 
-  it('reports none (session side) with neither binding nor planar input', () => {
+  it('reports none with neither binding nor planar input', () => {
     expect(selectRunnerPath({ runner: null, modelUrl: null, rgba: null, planar: null }))
       .toEqual({ kind: 'none', hasRunnerBinding: false });
   });

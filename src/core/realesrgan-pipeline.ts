@@ -1,4 +1,3 @@
-import type { InferenceSession } from 'onnxruntime-web';
 import type { RealEsrganPhaseStats, RealEsrganPrecision } from '../types';
 import { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
 import { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
@@ -8,8 +7,7 @@ import {
   unpackReadbackToPlanarRgb,
   type ReadbackFormat,
 } from '../shared/realesrgan-readback';
-import { adaptiveRealEsrganTiling } from '../shared/realesrgan-tile-geometry';
-import { inferTiledResults, type TiledInferenceResult } from '../shared/realesrgan-tensor';
+import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
 import {
   cropPlanarRect,
   cropRgbaRect,
@@ -35,10 +33,9 @@ import {
   withRealEsrganCode,
 } from '../shared/realesrgan-error-codes';
 import type { RealEsrganStagingSlots, RealEsrganStagingClaim } from './realesrgan-staging-slots';
-import type { RealEsrganInferenceRunner, RealEsrganFrameResult } from './realesrgan-worker-client';
+import type { RealEsrganInferenceRunner, RealEsrganFrameResult } from './realesrgan-runner';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import { RealEsrganFrameJobRunner } from './realesrgan-frame-job';
-import type { RealEsrganExecutionConfig } from './realesrgan-session';
 import { RealEsrganRunnerGuard } from './realesrgan-runner-guard';
 import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './pipeline-types';
 import { log } from '../utils/logger';
@@ -48,13 +45,9 @@ import {
   FATAL_INFERENCE_FAILURES,
   MAP_ASYNC_TIMEOUT_MS,
   POOL_MAX_TOTAL_BYTES,
-  SESSION_CREATE_TIMEOUT_MS,
-  SESSION_RUN_TIMEOUT_MS,
   STALE_SKIP_BEHIND,
   errorStack,
-  loadOrtTensor,
   runnerSupportsTargetDownscale,
-  withInferenceTimeout,
   type PipelineDescriptor,
   type RealEsrganRunnerBinding,
 } from './realesrgan-pipeline-helpers';
@@ -68,8 +61,6 @@ export type { RealEsrganRunnerBinding };
 
 export function createRealEsrganPipelineClass(
   binding: RealEsrganRunnerBinding | null = null,
-  getSession: ((width: number, height: number) => Promise<InferenceSession>) | null = null,
-  execution: RealEsrganExecutionConfig | null = null,
 ): PipelineConstructor {
   interface DrainOutcome {
     t1: number;
@@ -94,7 +85,6 @@ export function createRealEsrganPipelineClass(
       new RealEsrganFrameScheduler(),
     );
     private onRunnerDead: ((runner: RealEsrganInferenceRunner) => unknown) | null = null;
-    private readonly getSession: ((width: number, height: number) => Promise<InferenceSession>) | null;
     private readonly pool = new RealEsrganBufferPool(2, POOL_MAX_TOTAL_BYTES);
     private readonly inputWidth: number;
     private readonly inputHeight: number;
@@ -130,14 +120,10 @@ export function createRealEsrganPipelineClass(
           return;
         }
         log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_FAILED,
-          'runner inference failed; disabling runner, main-thread session takes over'), error);
+          'runner inference failed; disabling runner for this pipeline'), error);
         const dead = this.runner;
         this.runner = null;
         if (dead) await this.onRunnerDead?.(dead);
-      },
-      warmFallback: async () => {
-        if (this.destroyed) return;
-        await this.ensureFallbackSession();
       },
     });
     private frameCounter = 0;
@@ -161,11 +147,9 @@ export function createRealEsrganPipelineClass(
     private contextLostReported = false;
     private readonly onFatalInferenceFailure: (() => void) | null;
     private fatalReported = false;
-    private readonly execution: RealEsrganExecutionConfig | null;
 
     constructor({ device, inputTexture, params, targetDimensions, onDeviceContextLost, onFatalInferenceFailure }: PipelineDescriptor) {
       this.device = device;
-      this.execution = execution;
       this.inputTexture = inputTexture;
       this.onDeviceContextLost = onDeviceContextLost ?? null;
       this.onFatalInferenceFailure = onFatalInferenceFailure ?? null;
@@ -208,20 +192,11 @@ export function createRealEsrganPipelineClass(
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
       this.onRunnerDead = binding?.onRunnerDead ?? null;
-      this.getSession = getSession;
       const maxFrameDim = this.runner?.maxFrameDim;
       if (maxFrameDim !== undefined
         && (this.inferenceWidth > maxFrameDim || this.inferenceHeight > maxFrameDim)) {
-        log.warn(`[RealESRGAN] inference ${this.inferenceWidth}x${this.inferenceHeight} exceeds the runner limit ${maxFrameDim}; this video uses the main-thread session.`);
+        log.warn(`[RealESRGAN] inference ${this.inferenceWidth}x${this.inferenceHeight} exceeds the runner limit ${maxFrameDim}; this video runs without a runner.`);
         this.runner = null;
-      }
-      if (!this.runner && getSession) {
-        void this.ensureFallbackSession().then(
-          () => undefined,
-          (error) => {
-            log.warn('[RealESRGAN] fallback session warmup failed; first frame will build it', error);
-          },
-        );
       }
       if (this.runner) {
         this.runner.onFramePath = path => {
@@ -343,21 +318,6 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private ensureFallbackSessionFor(width: number, height: number): Promise<InferenceSession> {
-      if (!this.getSession) {
-        return Promise.reject(new Error('RealESRGAN main-thread fallback session is unavailable.'));
-      }
-      return withInferenceTimeout(
-        this.getSession(width, height),
-        SESSION_CREATE_TIMEOUT_MS,
-        `RealESRGAN fallback session build timed out after ${SESSION_CREATE_TIMEOUT_MS}ms`,
-      );
-    }
-
-    private ensureFallbackSession(): Promise<InferenceSession> {
-      return this.ensureFallbackSessionFor(this.inferenceWidth, this.inferenceHeight);
-    }
-
     private async runWorkerInference(
       modelUrl: string,
       modelUrlFp16: string | null,
@@ -411,22 +371,6 @@ export function createRealEsrganPipelineClass(
         modelUrl, width, height, rgba,
         targetWidth, targetHeight,
       ));
-    }
-
-    private async runSessionInference(tileRgb: Float32Array, tileWidth: number, tileHeight: number): Promise<Float32Array> {
-      const fallback = await this.ensureFallbackSessionFor(tileWidth, tileHeight);
-      const OrtTensor = await loadOrtTensor();
-      const inputName = fallback.inputNames[0] ?? 'input';
-      const outputName = fallback.outputNames[0] ?? 'output';
-      const input = new OrtTensor('float32', tileRgb, [1, 3, tileHeight, tileWidth]);
-      const outputs = await withInferenceTimeout(
-        fallback.run({ [inputName]: input }),
-        SESSION_RUN_TIMEOUT_MS,
-        `RealESRGAN session run timed out after ${SESSION_RUN_TIMEOUT_MS}ms`,
-      );
-      const result = outputs[outputName];
-      if (!result) throw new Error('RealESRGAN inference returned no output tensor.');
-      return result.data as Float32Array;
     }
 
     private async drainFrame(claim: RealEsrganStagingClaim, frame: number): Promise<void> {
@@ -525,12 +469,6 @@ export function createRealEsrganPipelineClass(
         });
         if (runnerPath.kind === 'runner-rgba' || runnerPath.kind === 'worker-rgba' || runnerPath.kind === 'runner-planar') {
           await this.drainRunnerFrame(outcome, runnerPath, frame, inferW, inferH, targetW, targetH, crop, cropActive);
-        } else if (runnerPath.kind === 'session') {
-          await this.drainSessionFrame(outcome, runnerPath, frame, inferW, inferH, crop, cropActive);
-        } else {
-          throw new Error(runnerPath.hasRunnerBinding
-            ? 'RealESRGAN drain has no inference input for the active path.'
-            : 'RealESRGAN drain has no planar input for the main-thread path.');
         }
       } catch (error) {
         this.handleInferenceError(error, outcome.stage);
@@ -630,8 +568,8 @@ export function createRealEsrganPipelineClass(
       if (!modelAssets) {
         throw new Error('RealESRGAN runner binding has no model assets.');
       }
-      const frameModelUrl = modelAssets.urlForShape(inferW, inferH);
-      const frameModelUrlFp16 = modelAssets.fp16UrlForShape(inferW, inferH);
+      const frameModelUrl = modelAssets.dynamicUrl;
+      const frameModelUrlFp16: string | null = null;
       let result: RealEsrganFrameResult;
       if (runnerPath.kind === 'runner-rgba') {
         result = await this.runNativeRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
@@ -677,40 +615,6 @@ export function createRealEsrganPipelineClass(
       }
       outcome.tCompose = performance.now() - outcome.t1;
       this.logOutputColorDiag(result);
-    }
-
-    private async drainSessionFrame(
-      outcome: DrainOutcome,
-      runnerPath: Extract<ReturnType<typeof selectRunnerPath>, { kind: 'session' }>,
-      frame: number,
-      inferW: number,
-      inferH: number,
-      crop: ReturnType<typeof decideFrameContent>['crop'],
-      cropActive: boolean,
-    ): Promise<void> {
-      const tiled = await inferTiledResults({
-        inputRgb: runnerPath.planar,
-        width: inferW,
-        height: inferH,
-        ...adaptiveRealEsrganTiling(inferW, inferH, DEFAULT_REALESRGAN_TILING),
-        infer: (tileRgb, tileWidth, tileHeight) => this.runSessionInference(tileRgb, tileWidth, tileHeight),
-      });
-      outcome.tKernel = performance.now() - outcome.t1;
-      if (this.destroyed) return;
-      outcome.t1 = performance.now();
-      outcome.stage = 'present';
-      if (this.frameJobs.claimPresentation(frame)) {
-        if (cropActive) {
-          outcome.composeUsedGpu = this.writeCroppedComposedResult(tiled, crop);
-        } else {
-          outcome.composeUsedGpu = this.writeComposedResult(tiled);
-        }
-        outcome.servedNative = false;
-        this.firstResultLanded = true;
-      } else {
-        this.frameJobs.notePresentedDropped();
-      }
-      outcome.tCompose = performance.now() - outcome.t1;
     }
 
     private async acquireReadback(
@@ -877,10 +781,7 @@ export function createRealEsrganPipelineClass(
     public getPhaseStats(): RealEsrganPhaseStats | null {
       const a = this.phaseAccumulator;
       if (!a || a.n === 0) return null;
-      const runnerServed = a.runnerCount * 2 >= a.n;
-      const precision: RealEsrganPrecision = runnerServed
-        ? 'fp32'
-        : (this.execution?.preferInt8 ? 'int8' : 'fp32');
+      const precision: RealEsrganPrecision = 'fp32';
       const snapshot: RealEsrganPhaseStats = {
         readbackMs: (a.c + a.r) / a.n,
         inferMs: a.k / a.n,

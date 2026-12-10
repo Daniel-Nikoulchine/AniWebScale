@@ -13,6 +13,7 @@ export interface RealEsrganWgslRunnerOptions {
 export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
   public readonly kind = 'wgpu' as const;
   public readonly maxInFlight = 1;
+  public readonly maxFrameDim = 2048;
   public onFramePath: ((path: string) => void) | null = null;
 
   private constructor(private readonly engine: RealEsrganWgpuEngine) {}
@@ -23,8 +24,10 @@ export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
       if (!gpu || typeof gpu.requestAdapter !== 'function') return null;
       const requestAdapter = options.requestAdapter ?? (() => gpu.requestAdapter({ powerPreference: 'high-performance' }));
       const adapter = await requestAdapter();
-      if (!adapter || !adapter.features.has('shader-f16')) return null;
-      const device = await adapter.requestDevice({ requiredFeatures: ['shader-f16'] });
+      if (!adapter) return null;
+      const device = await adapter.requestDevice({
+        requiredFeatures: adapter.features.has('shader-f16') ? ['shader-f16'] : [],
+      });
       const resolveUrl = options.resolveUrl ?? ((path: string) => chrome.runtime.getURL(path));
       const fetchImpl = options.fetchImpl ?? ((url: string) => fetch(url));
       const response = await fetchImpl(resolveUrl(WEIGHTS_PATH));

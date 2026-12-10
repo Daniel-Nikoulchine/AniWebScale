@@ -149,7 +149,7 @@ describe('firefox-store-lint-gate', () => {
         notices: [],
         warnings: [
           vendorWarning('ort/ort.webgpu.min.mjs'),
-          vendorWarning('chunks/ort.js'),
+          vendorWarning('vendor/legacy.mjs'),
           {
             code: 'UNSAFE_VAR_ASSIGNMENT',
             message: EXACT_WARNING.message,

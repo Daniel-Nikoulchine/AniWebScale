@@ -41,8 +41,8 @@ The Mode selector also exposes dedicated neural upscalers:
 
 Real-ESRGAN precision is selected automatically per device and execution
 provider — there is no precision dropdown: the native Vulkan host uses its
-fp16-storage model, the WebGPU worker uses the fp32 reference, and the WASM
-fallback session uses the INT8 model. The live overlay reports which variant
+fp16-storage model and the built-in WGSL engine runs in fp16 when the
+device supports shader-f16 and in fp32 otherwise. The live overlay reports which variant
 served the frames. The `Real-ESRGAN detail` setting caps the inference input
 height (480 / 432 / 405 / 360) and is auto-stepped down under sustained load.
 

@@ -1,11 +1,7 @@
-import {
-  REALESRGAN_ERROR_CODES,
-  withRealEsrganCode,
-} from '../shared/realesrgan-error-codes';
 import type { ReadbackFormat } from '../shared/realesrgan-readback';
 import type { PipelineGpuDevice } from './pipeline-types';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
-import type { RealEsrganInferenceRunner } from './realesrgan-worker-client';
+import type { RealEsrganInferenceRunner } from './realesrgan-runner';
 import { fullscreenQuadWGSL } from './renderer-presentation';
 
 interface RealEsrganTilingConfig {
@@ -34,40 +30,6 @@ export function errorStack(error: unknown): string {
 
 export const MAP_ASYNC_TIMEOUT_MS = 8000;
 export const STALE_SKIP_BEHIND = 6;
-export const SESSION_CREATE_TIMEOUT_MS = 30_000;
-export const SESSION_RUN_TIMEOUT_MS = 30_000;
-
-export async function withInferenceTimeout<T>(operation: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(withRealEsrganCode(
-          new Error(message), REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
-        )), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-type OrtTensorConstructor = typeof import('onnxruntime-web')['Tensor'];
-
-let ortTensorPromise: Promise<OrtTensorConstructor> | null = null;
-
-export function loadOrtTensor(): Promise<OrtTensorConstructor> {
-  ortTensorPromise ??= import('onnxruntime-web').then(
-    module => module.Tensor,
-    error => {
-      ortTensorPromise = null;
-      throw error;
-    },
-  );
-  return ortTensorPromise;
-}
-
 export const downscaleWGSL = `
 ${fullscreenQuadWGSL}
 @group(0) @binding(0) var sourceSampler: sampler;

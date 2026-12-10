@@ -58,7 +58,10 @@ function; no page composes it itself anymore.
 
 **Pipeline** — the GPU pipeline class (`createRealEsrganPipelineClass` in
 `src/core/realesrgan-pipeline.ts`), which serializes per frame readback, path selection,
-inference dispatch, and composition via staging slots.
+inference dispatch, and composition via staging slots. The GPU composer's
+tile upload writes tile buffers in place at their byte offsets (one
+`writeBuffer` for the contiguous batched case, one per tile otherwise)
+instead of concatenating a fresh copy first.
 
 **Runner** — an inference backend behind `RealEsrganInferenceRunner`
 (worker with ORT session or native Vulkan host via
@@ -126,6 +129,12 @@ module needed). A wasm trap disables the module for the session. The
 worker keeps its own instance for compose/downscale. Input/readback/pack
 conversions stay in JS: measured end-to-end (incl. staging copies) they
 are tie-or-slower than the JS loops, while compose is 2-4x faster in wasm.
+The wasm pack steps (weighted normalize, RGBA byte pack) run as explicit
+f32x4 SIMD loops in the crate, about 3-5x faster than the previous scalar
+loops on the same data. The single-tile pack (`compose_single_exec`)
+computes in f32 where it used to compute in f64, so individual bytes can
+differ by 1 LSB from the JS f64 pack on values whose scaled result lands
+exactly on a rounding boundary (about 0.02% of bytes on random data).
 
 **Precision (Auto)** — the model variant automatically chosen per device/EP;
 no user setting (`realesrganPrecision` removed). Policy in

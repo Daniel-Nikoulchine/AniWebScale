@@ -1,4 +1,6 @@
 
+import { packedRgbaView } from './realesrgan-pixels';
+
 export interface ContentRect {
   x: number;
   y: number;
@@ -62,7 +64,18 @@ export function detectContentRectRgba(
   if (data.length < width * height * 4) {
     throw new Error(`detectContentRectRgba: need ${width * height * 4} bytes, got ${data.length}.`);
   }
+  const words = threshold >= 0 && threshold < 127
+    ? packedRgbaView(data, Math.floor(data.byteLength / 4))
+    : null;
   const rowIsBlack = (y: number): boolean => {
+    if (words) {
+      const base = y * width;
+      const addMask = (127 - threshold) * 0x010101;
+      for (let p = base; p < base + width; p += 1) {
+        if ((((words[p]! & 0x00ffffff) & 0x7f7f7f) + addMask) & 0x808080) return false;
+      }
+      return true;
+    }
     const base = y * width * 4;
     for (let x = 0; x < width; x += 1) {
       const o = base + x * 4;
@@ -215,6 +228,30 @@ export function verifyCropHoldsRgba(
   crop: ContentRect,
   threshold = LETTERBOX_BYTE_THRESHOLD,
 ): boolean {
+  const words = threshold >= 0 && threshold < 127
+    ? packedRgbaView(data, Math.floor(data.byteLength / 4))
+    : null;
+  if (words) {
+    const addMask = (127 - threshold) * 0x010101;
+    const scanRow = (y: number, x0: number, x1: number): boolean => {
+      const base = y * width;
+      for (let p = base + x0; p < base + x1; p += 1) {
+        if ((((words[p]! & 0x00ffffff) & 0x7f7f7f) + addMask) & 0x808080) return false;
+      }
+      return true;
+    };
+    for (let y = 0; y < crop.y; y += 1) {
+      if (!scanRow(y, 0, width)) return false;
+    }
+    for (let y = crop.y + crop.height; y < height; y += 1) {
+      if (!scanRow(y, 0, width)) return false;
+    }
+    for (let y = crop.y; y < crop.y + crop.height; y += 1) {
+      if (!scanRow(y, 0, crop.x)) return false;
+      if (!scanRow(y, crop.x + crop.width, width)) return false;
+    }
+    return true;
+  }
   const pixelOver = (o: number): boolean =>
     data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold;
   for (let y = 0; y < crop.y; y += 1) {
@@ -249,28 +286,24 @@ export function verifyCropHoldsPlanar(
   threshold = LETTERBOX_FLOAT_THRESHOLD,
 ): boolean {
   const pixels = width * height;
-  const pixelOver = (p: number): boolean =>
-    data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold;
-  for (let y = 0; y < crop.y; y += 1) {
+  const scanRow = (y: number, x0: number, x1: number): boolean => {
     const base = y * width;
-    for (let x = 0; x < width; x += 1) {
-      if (pixelOver(base + x)) return false;
+    for (let p = base + x0; p < base + x1; p += 1) {
+      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
+        return false;
+      }
     }
+    return true;
+  };
+  for (let y = 0; y < crop.y; y += 1) {
+    if (!scanRow(y, 0, width)) return false;
   }
   for (let y = crop.y + crop.height; y < height; y += 1) {
-    const base = y * width;
-    for (let x = 0; x < width; x += 1) {
-      if (pixelOver(base + x)) return false;
-    }
+    if (!scanRow(y, 0, width)) return false;
   }
   for (let y = crop.y; y < crop.y + crop.height; y += 1) {
-    const base = y * width;
-    for (let x = 0; x < crop.x; x += 1) {
-      if (pixelOver(base + x)) return false;
-    }
-    for (let x = crop.x + crop.width; x < width; x += 1) {
-      if (pixelOver(base + x)) return false;
-    }
+    if (!scanRow(y, 0, crop.x)) return false;
+    if (!scanRow(y, crop.x + crop.width, width)) return false;
   }
   return true;
 }

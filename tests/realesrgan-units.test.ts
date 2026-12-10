@@ -4,7 +4,7 @@ import { adaptiveRealEsrganTiling, defaultSingleTileMaxHeight, planRealEsrganTil
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb, copyMappedRange } from '../src/shared/realesrgan-readback';
 import { RealEsrganFrameScheduler } from '../src/shared/realesrgan-pacing';
 import { RealEsrganFrameJobRunner } from '../src/core/realesrgan-frame-job';
-import { buildComposeBuffers } from '../src/core/realesrgan-compose';
+import { buildComposeBuffers, RealEsrganGpuComposer } from '../src/core/realesrgan-compose';
 import { DEFAULT_REALESRGAN_TILING, createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
 import { RealEsrganSessionFactory } from '../src/core/realesrgan-session';
 
@@ -395,6 +395,135 @@ describe('buildComposeBuffers', () => {
   it('validates tile rgb length', () => {
     const bad = new Float32Array(10);
     expect(() => buildComposeBuffers([{ x: 0, y: 0, width: 1, height: 1, rgb: bad }], 4)).toThrow();
+  });
+});
+
+interface RecordedWrite {
+  buffer: { size: number };
+  offset: number;
+  data: unknown;
+}
+
+function fakeComposerDevice() {
+  const writes: RecordedWrite[] = [];
+  const created: Array<{ size: number }> = [];
+  const device = {
+    limits: { maxStorageBufferBindingSize: 1 << 30 },
+    createShaderModule: () => ({}),
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createComputePipeline: () => ({}),
+    createBuffer: (descriptor: { size: number }) => {
+      const buffer = { size: descriptor.size, destroy: () => undefined };
+      created.push(buffer);
+      return buffer;
+    },
+    createBindGroup: () => ({}),
+    createCommandEncoder: () => ({
+      beginComputePass: () => ({
+        setPipeline: () => undefined,
+        setBindGroup: () => undefined,
+        dispatchWorkgroups: () => undefined,
+        end: () => undefined,
+      }),
+      finish: () => ({}),
+    }),
+    queue: {
+      writeBuffer: (buffer: { size: number }, offset: number, data: unknown) => {
+        writes.push({ buffer, offset, data });
+      },
+      submit: () => undefined,
+    },
+  };
+  const outputTexture = {
+    width: 64,
+    height: 64,
+    createView: () => ({}),
+  };
+  const composer = RealEsrganGpuComposer.tryCreate(
+    device as unknown as GPUDevice,
+    outputTexture as unknown as GPUTexture,
+  );
+  if (!composer) throw new Error('fake device composer creation failed');
+  const paramsBuffer = created[0]!;
+  return { composer, writes, created, paramsBuffer };
+}
+
+function dataWritesOf(writes: RecordedWrite[], created: Array<{ size: number }>): RecordedWrite[] {
+  const descAndParams = new Set([created[0], created[1]]);
+  return writes.filter(write => !descAndParams.has(write.buffer));
+}
+
+function descWriteOf(writes: RecordedWrite[], created: Array<{ size: number }>): RecordedWrite {
+  const desc = writes.find(write => write.buffer === created[1]);
+  if (!desc) throw new Error('no descriptor write recorded');
+  return desc;
+}
+
+describe('RealEsrganGpuComposer tile upload', () => {
+  beforeEach(() => {
+    vi.stubGlobal('GPUBufferUsage', { COPY_DST: 1, MAP_READ: 2, STORAGE: 4, UNIFORM: 8 });
+    vi.stubGlobal('GPUShaderStage', { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('uploads contiguous batched tiles in one write at their byte offsets', () => {
+    const { composer, writes, created } = fakeComposerDevice();
+    const backing = new Float32Array(12 + 96).fill(0.25);
+    const tiles = [
+      { x: 0, y: 0, width: 1, height: 1, rgb: backing.subarray(12, 60) },
+      { x: 1, y: 0, width: 1, height: 1, rgb: backing.subarray(60, 108) },
+    ];
+    expect(composer.compose(tiles, 8, 4, 4)).toBe(true);
+    const dataWrites = dataWritesOf(writes, created);
+    expect(dataWrites).toHaveLength(1);
+    expect(dataWrites[0]!.offset).toBe(0);
+    const view = dataWrites[0]!.data as Uint8Array;
+    expect(view.byteOffset).toBe(12 * 4);
+    expect(view.byteLength).toBe(96 * 4);
+    expect(view.buffer).toBe(backing.buffer);
+    const descs = descWriteOf(writes, created).data as Uint32Array;
+    expect(descs[4]).toBe(0);
+    expect(descs[12]).toBe(48);
+  });
+
+  it('uploads separate tile arrays with one write per tile', () => {
+    const { composer, writes, created } = fakeComposerDevice();
+    const first = new Float32Array(48).fill(0.5);
+    const second = new Float32Array(48).fill(0.75);
+    const tiles = [
+      { x: 0, y: 0, width: 1, height: 1, rgb: first },
+      { x: 1, y: 0, width: 1, height: 1, rgb: second },
+    ];
+    expect(composer.compose(tiles, 8, 4, 4)).toBe(true);
+    const dataWrites = dataWritesOf(writes, created);
+    expect(dataWrites).toHaveLength(2);
+    expect(dataWrites[0]).toMatchObject({ offset: 0 });
+    expect(dataWrites[0]!.data).toBe(first);
+    expect(dataWrites[1]).toMatchObject({ offset: 48 * 4 });
+    expect(dataWrites[1]!.data).toBe(second);
+    const descs = descWriteOf(writes, created).data as Uint32Array;
+    expect(descs[4]).toBe(0);
+    expect(descs[12]).toBe(48);
+  });
+
+  it('falls back to per-tile writes when views have a gap', () => {
+    const { composer, writes, created } = fakeComposerDevice();
+    const backing = new Float32Array(108);
+    const tiles = [
+      { x: 0, y: 0, width: 1, height: 1, rgb: backing.subarray(0, 48) },
+      { x: 1, y: 0, width: 1, height: 1, rgb: backing.subarray(60, 108) },
+    ];
+    expect(composer.compose(tiles, 8, 4, 4)).toBe(true);
+    const dataWrites = dataWritesOf(writes, created);
+    expect(dataWrites).toHaveLength(2);
+    expect(dataWrites[1]).toMatchObject({ offset: 48 * 4 });
+    const second = dataWrites[1]!.data as Float32Array;
+    expect(second.byteOffset).toBe(60 * 4);
+    expect(second.buffer).toBe(backing.buffer);
   });
 });
 

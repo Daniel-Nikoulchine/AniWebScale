@@ -160,16 +160,54 @@ export class RealEsrganGpuComposer {
   ): boolean {
     if (this.destroyed || tiles.length === 0) return false;
     if (outWidth > this.outputTexture.width || outHeight > this.outputTexture.height) return false;
-    const { descs, data } = buildComposeBuffers(tiles, featherWindow);
+    const descs = new Uint32Array(tiles.length * DESC_U32_PER_TILE);
+    const firstBuffer = tiles[0]!.rgb.buffer;
+    const spanStart = tiles[0]!.rgb.byteOffset;
+    let contiguous = true;
+    let cursor = spanStart;
+    let totalFloats = 0;
+    for (let index = 0; index < tiles.length; index += 1) {
+      const tile = tiles[index]!;
+      const upW = tile.width * 4;
+      const upH = tile.height * 4;
+      const expected = 3 * upW * upH;
+      if (tile.rgb.length !== expected) {
+        throw new Error(`buildComposeBuffers: tile ${index} expected ${expected} floats, got ${tile.rgb.length}.`);
+      }
+      if (tile.rgb.buffer !== firstBuffer || tile.rgb.byteOffset !== cursor) contiguous = false;
+      cursor = tile.rgb.byteOffset + tile.rgb.byteLength;
+      const dataOffset = contiguous
+        ? (tile.rgb.byteOffset - spanStart) / 4
+        : totalFloats;
+      const base = index * DESC_U32_PER_TILE;
+      descs[base] = tile.x * 4;
+      descs[base + 1] = tile.y * 4;
+      descs[base + 2] = upW;
+      descs[base + 3] = upH;
+      descs[base + 4] = dataOffset;
+      descs[base + 5] = featherWindow;
+      totalFloats += expected;
+    }
+    const spanBytes = contiguous ? cursor - spanStart : totalFloats * 4;
     const bindingLimit = this.device.limits?.maxStorageBufferBindingSize ?? Number.POSITIVE_INFINITY;
-    if (data.byteLength > bindingLimit) return false;
+    if (spanBytes > bindingLimit) return false;
 
     this.ensureDescBuffer(tiles.length);
-    this.ensureDataBuffer(data.length);
+    this.ensureDataBuffer(spanBytes / 4);
     const descBuffer = this.descBuffer!;
     const dataBuffer = this.dataBuffer!;
 
-    this.device.queue.writeBuffer(dataBuffer, 0, data);
+    if (contiguous) {
+      this.device.queue.writeBuffer(
+        dataBuffer, 0, new Uint8Array(firstBuffer, spanStart, spanBytes),
+      );
+    } else {
+      let offsetBytes = 0;
+      for (const tile of tiles) {
+        this.device.queue.writeBuffer(dataBuffer, offsetBytes, tile.rgb);
+        offsetBytes += tile.rgb.byteLength;
+      }
+    }
 
     this.device.queue.writeBuffer(this.paramsBuffer, 0, new Uint32Array([outWidth, outHeight, tiles.length, 0]));
     this.device.queue.writeBuffer(descBuffer, 0, descs);

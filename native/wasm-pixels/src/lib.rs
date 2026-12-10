@@ -48,8 +48,110 @@ fn checked_out_pixels(out_w: u32, out_h: u32) -> usize {
     pixels as usize
 }
 
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+unsafe fn pack_blocks_simd(
+    r_plane: &[f32],
+    g_plane: &[f32],
+    b_plane: &[f32],
+    weights: Option<&[f32]>,
+    out: &mut [u8],
+    blocks: usize,
+) {
+    use std::arch::wasm32::*;
+    let zero = f32x4_splat(0.0);
+    let one_f = f32x4_splat(1.0);
+    let scale = f32x4_splat(255.0);
+    let half = f32x4_splat(0.5);
+    let alpha = i32x4_splat(-1);
+    for blk in 0..blocks {
+        let base = blk * 4;
+        let mut rv = v128_load(r_plane.as_ptr().add(base) as *const v128);
+        let mut gv = v128_load(g_plane.as_ptr().add(base) as *const v128);
+        let mut bv = v128_load(b_plane.as_ptr().add(base) as *const v128);
+        if let Some(w) = weights {
+            let w_raw = v128_load(w.as_ptr().add(base) as *const v128);
+            let wv = v128_bitselect(one_f, w_raw, f32x4_eq(w_raw, zero));
+            rv = f32x4_div(rv, wv);
+            gv = f32x4_div(gv, wv);
+            bv = f32x4_div(bv, wv);
+        }
+        let channel = |v: v128| {
+            i32x4_trunc_sat_f32x4(f32x4_add(
+                f32x4_mul(f32x4_min(f32x4_max(v, zero), one_f), scale),
+                half,
+            ))
+        };
+        let r = channel(rv);
+        let g = channel(gv);
+        let b = channel(bv);
+        let rg = i8x16_shuffle::<0, 16, 4, 20, 8, 24, 12, 28, 0, 16, 4, 20, 8, 24, 12, 28>(r, g);
+        let ba = i8x16_shuffle::<0, 16, 4, 20, 8, 24, 12, 28, 0, 16, 4, 20, 8, 24, 12, 28>(b, alpha);
+        let packed = i8x16_shuffle::<0, 1, 16, 17, 2, 3, 18, 19, 4, 5, 20, 21, 6, 7, 22, 23>(rg, ba);
+        v128_store(out.as_mut_ptr().add(base * 4) as *mut v128, packed);
+    }
+}
+
+fn pack_planar(
+    r_plane: &[f32],
+    g_plane: &[f32],
+    b_plane: &[f32],
+    weights: Option<&[f32]>,
+    out: &mut [u8],
+) -> usize {
+    let n = r_plane
+        .len()
+        .min(g_plane.len())
+        .min(b_plane.len())
+        .min(out.len() / 4);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let blocks = n / 4;
+        if blocks > 0 {
+            #[allow(unused_unsafe)]
+            unsafe {
+                pack_blocks_simd(r_plane, g_plane, b_plane, weights, out, blocks);
+            }
+            return blocks * 4;
+        }
+    }
+    #[allow(unreachable_code)]
+    0
+}
+
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+unsafe fn normalize_blocks_simd(acc: &mut [f32], weights: &[f32], out_pixels: usize, blocks: usize) {
+    use std::arch::wasm32::*;
+    let zero = f32x4_splat(0.0);
+    let one_f = f32x4_splat(1.0);
+    for blk in 0..blocks {
+        let base = blk * 4;
+        let w_raw = v128_load(weights.as_ptr().add(base) as *const v128);
+        let wv = v128_bitselect(one_f, w_raw, f32x4_eq(w_raw, zero));
+        for plane in 0..3 {
+            let off = plane * out_pixels + base;
+            let v = v128_load(acc.as_ptr().add(off) as *const v128);
+            v128_store(acc.as_mut_ptr().add(off) as *mut v128, f32x4_div(v, wv));
+        }
+    }
+}
+
 fn normalize_acc(acc: &mut [f32], weights: &[f32], out_pixels: usize) {
-    for i in 0..out_pixels {
+    let mut start = 0;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let blocks = out_pixels / 4;
+        if blocks > 0 {
+            #[allow(unused_unsafe)]
+            unsafe {
+                normalize_blocks_simd(acc, weights, out_pixels, blocks);
+            }
+            start = blocks * 4;
+        }
+    }
+    #[allow(unreachable_code)]
+    for i in start..out_pixels {
         let w = if weights[i] == 0.0 { 1.0 } else { weights[i] };
         acc[i] /= w;
         acc[out_pixels + i] /= w;
@@ -184,7 +286,12 @@ pub extern "C" fn compose_exec(
     let c = composer();
     let out_pixels = accumulate_tiles(c, out_w, out_h, feather, ntiles, tile_out_w, tile_out_h);
     c.rgba.resize(4 * out_pixels, 0);
-    for i in 0..out_pixels {
+    let packed = {
+        let (acc_r, rest) = c.acc.split_at(out_pixels);
+        let (acc_g, acc_b) = rest.split_at(out_pixels);
+        pack_planar(acc_r, acc_g, acc_b, Some(&c.weights), &mut c.rgba)
+    };
+    for i in packed..out_pixels {
         let w = if c.weights[i] == 0.0 {
             1.0
         } else {
@@ -242,10 +349,16 @@ pub extern "C" fn compose_single_exec(pixels: u32) {
     c.rgba.resize(4 * out_pixels, 0);
     let (r_plane, rest) = c.batch_stage.split_at(out_pixels);
     let (g_plane, b_plane) = rest.split_at(out_pixels);
-    for (i, out) in c.rgba.chunks_exact_mut(4).enumerate() {
-        out[0] = (r_plane[i].max(0.0).min(1.0) as f64 * 255.0 + 0.5) as u8;
-        out[1] = (g_plane[i].max(0.0).min(1.0) as f64 * 255.0 + 0.5) as u8;
-        out[2] = (b_plane[i].max(0.0).min(1.0) as f64 * 255.0 + 0.5) as u8;
+    let packed = pack_planar(r_plane, g_plane, b_plane, None, &mut c.rgba);
+    for (((r, g), b), out) in r_plane[packed..]
+        .iter()
+        .zip(g_plane[packed..].iter())
+        .zip(b_plane[packed..].iter())
+        .zip(c.rgba[4 * packed..].chunks_exact_mut(4))
+    {
+        out[0] = (r.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
+        out[1] = (g.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
+        out[2] = (b.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
         out[3] = 255;
     }
 }

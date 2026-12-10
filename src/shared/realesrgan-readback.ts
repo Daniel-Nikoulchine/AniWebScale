@@ -109,35 +109,61 @@ export function unpackReadback(
   const u32 = packedRgbaView(padded);
   if (u32) {
     const strideU32 = bytesPerRow / 4;
-    for (let row = 0; row < height; row += 1) {
-      const srcRow = row * strideU32;
-      const dstRow = (row * width) * 4;
-      for (let col = 0; col < width; col += 1) {
-        const w0 = u32[srcRow + col * 2]!;
-        const w1 = u32[srcRow + col * 2 + 1]!;
-        const dstByte = dstRow + col * 4;
+    if (strideU32 === width * 2) {
+      const pixels = width * height;
+      for (let p = 0; p < pixels; p += 1) {
+        const w0 = u32[p * 2]!;
+        const w1 = u32[p * 2 + 1]!;
+        const dstByte = p * 4;
         result[dstByte] = lut[w0 & 0xffff]!;
         result[dstByte + 1] = lut[(w0 >>> 16) & 0xffff]!;
         result[dstByte + 2] = lut[w1 & 0xffff]!;
         result[dstByte + 3] = lut[(w1 >>> 16) & 0xffff]!;
       }
+      return result;
+    }
+    const padWords = strideU32 - width * 2;
+    let s = 0;
+    let d = 0;
+    for (let row = 0; row < height; row += 1) {
+      for (let col = 0; col < width; col += 1, s += 2, d += 4) {
+        const w0 = u32[s]!;
+        const w1 = u32[s + 1]!;
+        result[d] = lut[w0 & 0xffff]!;
+        result[d + 1] = lut[(w0 >>> 16) & 0xffff]!;
+        result[d + 2] = lut[w1 & 0xffff]!;
+        result[d + 3] = lut[(w1 >>> 16) & 0xffff]!;
+      }
+      s += padWords;
     }
     return result;
   }
   const u16 = uint16ViewOf(padded);
   if (u16) {
     const strideU16 = bytesPerRow / 2;
-    for (let row = 0; row < height; row += 1) {
-      const srcRow = row * strideU16;
-      const dstRow = (row * width) * 4;
-      for (let col = 0; col < width; col += 1) {
-        const srcU = srcRow + col * 4;
-        const dstByte = dstRow + col * 4;
+    if (strideU16 === width * 4) {
+      const pixels = width * height;
+      for (let p = 0; p < pixels; p += 1) {
+        const srcU = p * 4;
+        const dstByte = p * 4;
         result[dstByte] = lut[u16[srcU]!]!;
         result[dstByte + 1] = lut[u16[srcU + 1]!]!;
         result[dstByte + 2] = lut[u16[srcU + 2]!]!;
         result[dstByte + 3] = lut[u16[srcU + 3]!]!;
       }
+      return result;
+    }
+    const padHalfwords = strideU16 - width * 4;
+    let s = 0;
+    let d = 0;
+    for (let row = 0; row < height; row += 1) {
+      for (let col = 0; col < width; col += 1, s += 4, d += 4) {
+        result[d] = lut[u16[s]!]!;
+        result[d + 1] = lut[u16[s + 1]!]!;
+        result[d + 2] = lut[u16[s + 2]!]!;
+        result[d + 3] = lut[u16[s + 3]!]!;
+      }
+      s += padHalfwords;
     }
     return result;
   }
@@ -246,33 +272,53 @@ export function unpackReadbackToPlanarRgb(
   const u32f = packedRgbaView(padded);
   if (u32f) {
     const strideU32 = bytesPerRow / 4;
-    for (let row = 0; row < height; row += 1) {
-      const srcRow = row * strideU32;
-      const dstBase = row * width;
-      for (let col = 0; col < width; col += 1) {
-        const w0 = u32f[srcRow + col * 2]!;
-        const w1 = u32f[srcRow + col * 2 + 1]!;
-        const p = dstBase + col;
+    if (strideU32 === width * 2) {
+      for (let p = 0; p < pixels; p += 1) {
+        const w0 = u32f[p * 2]!;
+        const w1 = u32f[p * 2 + 1]!;
         data[p] = qlut[w0 & 0xffff]!;
         data[pixels + p] = qlut[(w0 >>> 16) & 0xffff]!;
         data[2 * pixels + p] = qlut[w1 & 0xffff]!;
       }
+      return { data, channels: 3 };
+    }
+    const padWords = strideU32 - width * 2;
+    let s = 0;
+    let p = 0;
+    for (let row = 0; row < height; row += 1) {
+      for (let col = 0; col < width; col += 1, s += 2, p += 1) {
+        const w0 = u32f[s]!;
+        const w1 = u32f[s + 1]!;
+        data[p] = qlut[w0 & 0xffff]!;
+        data[pixels + p] = qlut[(w0 >>> 16) & 0xffff]!;
+        data[2 * pixels + p] = qlut[w1 & 0xffff]!;
+      }
+      s += padWords;
     }
     return { data, channels: 3 };
   }
   const u16 = uint16ViewOf(padded);
   if (u16) {
     const strideU16 = bytesPerRow / 2;
-    for (let row = 0; row < height; row += 1) {
-      const srcRow = row * strideU16;
-      const dstBase = row * width;
-      for (let col = 0; col < width; col += 1) {
-        const srcU = srcRow + col * 4;
-        const p = dstBase + col;
+    if (strideU16 === width * 4) {
+      for (let p = 0; p < pixels; p += 1) {
+        const srcU = p * 4;
         data[p] = qlut[u16[srcU]!]!;
         data[pixels + p] = qlut[u16[srcU + 1]!]!;
         data[2 * pixels + p] = qlut[u16[srcU + 2]!]!;
       }
+      return { data, channels: 3 };
+    }
+    const padHalfwords = strideU16 - width * 4;
+    let s = 0;
+    let p = 0;
+    for (let row = 0; row < height; row += 1) {
+      for (let col = 0; col < width; col += 1, s += 4, p += 1) {
+        data[p] = qlut[u16[s]!]!;
+        data[pixels + p] = qlut[u16[s + 1]!]!;
+        data[2 * pixels + p] = qlut[u16[s + 2]!]!;
+      }
+      s += padHalfwords;
     }
     return { data, channels: 3 };
   }

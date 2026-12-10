@@ -367,7 +367,7 @@ describe('worker protocol', () => {
 
   it('infer falls back from fp16 to fp32 model when creation fails', async () => {
     const replies = getReplies();
-    const ort = makeFakeOrt({ createFailures: 1 });
+    const ort = makeFakeOrt({ createFailures: 2 });
     await initWorker(ort);
 
     const frame = new Float32Array(3 * 2 * 2).fill(0.5);
@@ -382,9 +382,13 @@ describe('worker protocol', () => {
     expect(replies[1].height).toBe(8);
     expect(replies[1].data).toBeInstanceOf(Uint8Array);
     expect(replies[1].data!.length).toBe(8 * 8 * 4);
-    expect(ort.__createCalls()).toBe(2);
-    expect(ort.__created[1].url).toBe('fp32.onnx');
-    expect(ort.__created[1].options.executionProviders).toContain('webgpu');
+    expect(ort.__createCalls()).toBe(3);
+    expect(ort.__created[0].url).toBe('fp16.onnx');
+    expect(ort.__created[0].options.preferredOutputLocation).toBe('gpu-buffer');
+    expect(ort.__created[1].url).toBe('fp16.onnx');
+    expect(ort.__created[2].url).toBe('fp32.onnx');
+    expect(ort.__created[2].options.executionProviders).toContain('webgpu');
+    expect(ort.__created[2].options.preferredOutputLocation).toBe('gpu-buffer');
   });
 
   it('infer composes to RGBA8 without a WebGPU device (CPU path)', async () => {

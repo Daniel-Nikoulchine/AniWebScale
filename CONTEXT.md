@@ -139,8 +139,14 @@ exactly on a rounding boundary (about 0.02% of bytes on random data).
 **Precision (Auto)** — the model variant automatically chosen per device/EP;
 no user setting (`realesrganPrecision` removed). Policy in
 `setupRealEsrganBrowserRuntime()`/`RealEsrganExecutionConfig`: native
-Vulkan host → fp16 storage (own model); ORT worker (WebGPU) →
-fp32 reference; main-thread session → int8. The main-thread session
+Vulkan host → fp16 storage (own model); ORT worker (WebGPU) → fp16
+model first (paired per shape by the model-asset module, GPU-buffer
+outputs preferred), falling back to the fp32 reference model when the
+fp16 session fails to compile or run; main-thread session → int8. The
+worker fp16 preference measured on an RX 6750 XT (ORT WebGPU, dynamic
+model): 1.29x at 853x480 batch 1 and 1.38x at 512x512 batch 6 against
+the fp32 CPU-output session, PSNR 46-49 dB against the fp32 output.
+The main-thread session
 cascade is WebGPU-only (no wasm-only level), so a device where the
 WebGPU EP fails loses the session fallback instead of degrading to
 the wasm EP. The actually

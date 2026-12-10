@@ -360,6 +360,7 @@ export function createRealEsrganPipelineClass(
 
     private async runWorkerInference(
       modelUrl: string,
+      modelUrlFp16: string | null,
       inputRgb: Float32Array,
       width: number,
       height: number,
@@ -371,13 +372,14 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN runner binding is unavailable.');
       }
       return this.runnerGuard.guard(() => runner.runFrame(
-        modelUrl, null, width, height, inputRgb,
+        modelUrl, modelUrlFp16, width, height, inputRgb,
         targetWidth, targetHeight,
       ));
     }
 
     private async runWorkerRgbaFrame(
       modelUrl: string,
+      modelUrlFp16: string | null,
       rgba: Uint8Array,
       width: number,
       height: number,
@@ -389,7 +391,7 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN worker RGBA runner binding is unavailable.');
       }
       return this.runnerGuard.guard(() => runner.runFrameRgbaInput!(
-        modelUrl, null, width, height, rgba, targetWidth, targetHeight,
+        modelUrl, modelUrlFp16, width, height, rgba, targetWidth, targetHeight,
       ));
     }
 
@@ -629,13 +631,14 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN runner binding has no model assets.');
       }
       const frameModelUrl = modelAssets.urlForShape(inferW, inferH);
+      const frameModelUrlFp16 = modelAssets.fp16UrlForShape(inferW, inferH);
       let result: RealEsrganFrameResult;
       if (runnerPath.kind === 'runner-rgba') {
         result = await this.runNativeRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
       } else if (runnerPath.kind === 'worker-rgba') {
-        result = await this.runWorkerRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
+        result = await this.runWorkerRgbaFrame(frameModelUrl, frameModelUrlFp16, runnerPath.rgba, inferW, inferH, targetW, targetH);
       } else {
-        result = await this.runWorkerInference(frameModelUrl, runnerPath.planar, inferW, inferH, targetW, targetH);
+        result = await this.runWorkerInference(frameModelUrl, frameModelUrlFp16, runnerPath.planar, inferW, inferH, targetW, targetH);
       }
       const targeted = targetW > 0 && targetH > 0;
       const expW = targeted ? targetW : inferW * 4;

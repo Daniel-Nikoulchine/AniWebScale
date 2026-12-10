@@ -705,7 +705,7 @@ async function runBatchedTiles(
 ): Promise<{ tiles: ComposedGeometryTile[]; batched: Float32Array }> {
   const batchCount = tiles.length;
   const sessInfo = await getSession(
-    message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, false,
+    message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, true,
   );
   probe.url = sessInfo.url;
   const session = sessInfo.session;
@@ -725,7 +725,7 @@ async function runBatchedTiles(
     const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
       purgeModelSessions(message.modelUrl);
       const fresh = await getSession(
-        message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, false,
+        message.modelUrl, message.modelUrlFp16, batchCount, tileH, tileW, tileH * 4, tileW * 4, true,
       );
       probe.url = fresh.url;
       return fresh;
@@ -747,7 +747,7 @@ async function runSequentialTiles(
   probe: { url: string | null },
 ): Promise<ComposedGeometryTile[]> {
   const sessInfo = await getSession(
-    message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, false,
+    message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, true,
   );
   probe.url = sessInfo.url;
   const session = sessInfo.session;
@@ -769,7 +769,7 @@ async function runSequentialTiles(
       const result = await runShapePinned(session, inputName, tensor, outputName, async () => {
         purgeModelSessions(message.modelUrl);
         const fresh = await getSession(
-          message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, false,
+          message.modelUrl, message.modelUrlFp16, 1, tileH, tileW, tileH * 4, tileW * 4, true,
         );
         probe.url = fresh.url;
         return fresh;

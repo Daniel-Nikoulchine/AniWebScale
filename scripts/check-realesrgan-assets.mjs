@@ -35,6 +35,7 @@ const modelDir = join(repoRoot, 'models', 'realesrgan');
 const sourceFiles = new Set([
   ...Object.values(registry.classToModelFile ?? {}),
   ...Object.values(registry.classToInt8ModelFile ?? {}),
+  ...Object.values(registry.classToFp16ModelFile ?? {}),
 ]);
 for (const file of sourceFiles) {
   if (!existsSync(join(modelDir, file))) fail(`source asset missing: models/realesrgan/${file}`);

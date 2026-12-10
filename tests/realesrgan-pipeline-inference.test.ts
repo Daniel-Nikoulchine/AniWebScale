@@ -79,6 +79,7 @@ function makeModelAssets(): RealEsrganModelAssets {
   return {
     dynamicUrl: 'models/dynamic.onnx',
     urlForShape: () => 'models/static.onnx',
+    fp16UrlForShape: () => 'models/dynamic-fp16.onnx',
   };
 }
 
@@ -148,13 +149,13 @@ describe('pipeline inference paths', () => {
     const pipeline = buildPipeline({ runner: { runFrame } });
     const input = new Float32Array(3 * 8 * 8);
 
-    await expect(pipeline.runWorkerInference('u', input, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrame).toHaveBeenCalledWith('u', null, 8, 8, input, 0, 0);
+    await expect(pipeline.runWorkerInference('u', 'u-fp16', input, 8, 8, 0, 0)).resolves.toBe(RESULT);
+    expect(runFrame).toHaveBeenCalledWith('u', 'u-fp16', 8, 8, input, 0, 0);
   });
 
   it('runWorkerInference throws without a runner', async () => {
     const pipeline = buildPipeline();
-    await expect(pipeline.runWorkerInference('u', new Float32Array(3), 1, 1, 0, 0))
+    await expect(pipeline.runWorkerInference('u', null, new Float32Array(3), 1, 1, 0, 0))
       .rejects.toThrow('RealESRGAN runner binding is unavailable.');
   });
 
@@ -176,11 +177,11 @@ describe('pipeline inference paths', () => {
       runner: { kind: 'worker', runFrame: vi.fn(async () => RESULT), runFrameRgbaInput },
     });
     const rgba = new Uint8Array(4);
-    await expect(pipeline.runWorkerRgbaFrame('u', rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrameRgbaInput).toHaveBeenCalledWith('u', null, 8, 8, rgba, 0, 0);
+    await expect(pipeline.runWorkerRgbaFrame('u', 'u-fp16', rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
+    expect(runFrameRgbaInput).toHaveBeenCalledWith('u', 'u-fp16', 8, 8, rgba, 0, 0);
 
     const plain = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT) } });
-    await expect(plain.runWorkerRgbaFrame('u', rgba, 8, 8, 0, 0))
+    await expect(plain.runWorkerRgbaFrame('u', null, rgba, 8, 8, 0, 0))
       .rejects.toThrow('RealESRGAN worker RGBA runner binding is unavailable.');
   });
 

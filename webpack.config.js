@@ -50,6 +50,7 @@ module.exports = (env, argv) => {
   const modelCopyPatterns = [
     ...Object.values(realEsrganAssets.classToModelFile),
     ...Object.values(realEsrganAssets.classToInt8ModelFile),
+    ...Object.values(realEsrganAssets.classToFp16ModelFile ?? {}),
     'SOURCE_REVISION.json',
   ].map(file => ({ from: `models/realesrgan/${file}`, to: `models/realesrgan/${file}` }));
 

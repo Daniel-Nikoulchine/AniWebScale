@@ -6,6 +6,9 @@
   "classToInt8ModelFile": {
     "RealEsrganX4": "RealESR-AnimeVideo-v3_x4.int8.static.onnx"
   },
+  "classToFp16ModelFile": {
+    "RealEsrganX4": "RealESR-AnimeVideo-v3_x4.fp16.onnx"
+  },
   "staticShapes": [
     { "width": 853, "height": 480, "file": "RealESR-AnimeVideo-v3_x4.static-480x853.onnx" },
     { "width": 640, "height": 480, "file": "RealESR-AnimeVideo-v3_x4.static-480x640.onnx" },

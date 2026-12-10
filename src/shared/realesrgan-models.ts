@@ -8,6 +8,10 @@ const REALESRGAN_CLASS_TO_INT8_MODEL_FILE: Record<string, string> = {
   ...assetRegistry.classToInt8ModelFile,
 };
 
+const REALESRGAN_CLASS_TO_FP16_MODEL_FILE: Record<string, string> = {
+  ...assetRegistry.classToFp16ModelFile,
+};
+
 interface RealEsrganStaticShape {
   width: number;
   height: number;
@@ -37,6 +41,10 @@ export function realEsrganInt8ModelFileForClass(className: string): string {
   const file = REALESRGAN_CLASS_TO_INT8_MODEL_FILE[className];
   if (!file) throw new Error(`Unknown RealESRGAN INT8 pipeline class: ${className}`);
   return file;
+}
+
+export function realEsrganFp16ModelFileForClass(className: string): string | null {
+  return REALESRGAN_CLASS_TO_FP16_MODEL_FILE[className] ?? null;
 }
 
 export function realEsrganModelFileForClass(className: string): string {

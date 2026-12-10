@@ -25,6 +25,15 @@ describe('loadRealEsrganModelAssets', () => {
     expect(verified.filter(url => url.includes('static-')).length).toBe(4);
   });
 
+  it('pairs the fp16 dynamic model with dynamic shapes only', async () => {
+    const assets = await loadRealEsrganModelAssets(CLASS, {
+      resolveUrl: path => `ext://${path}`,
+      verifyAsset: async url => url.endsWith('static-480x853.onnx'),
+    });
+    expect(assets.fp16UrlForShape(640, 480)).toBe('ext://models/realesrgan/RealESR-AnimeVideo-v3_x4.fp16.onnx');
+    expect(assets.fp16UrlForShape(853, 480)).toBeNull();
+  });
+
   it('honors the model-file override only in E2E builds', async () => {
     const assets = await loadRealEsrganModelAssets(CLASS, {
       resolveUrl: path => `ext://${path}`,

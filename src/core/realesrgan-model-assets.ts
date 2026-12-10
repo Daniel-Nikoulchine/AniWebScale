@@ -2,6 +2,7 @@ import { log } from '../utils/logger';
 import {
   REALESRGAN_CLASS_TO_MODEL_FILE,
   REALESRGAN_STATIC_SHAPES,
+  realEsrganFp16ModelFileForClass,
   selectRealEsrganModelUrl,
 } from '../shared/realesrgan-models';
 import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs';
@@ -11,6 +12,7 @@ const E2E_MODEL_FILE_STORAGE_KEY = E2E_KNOBS.find(knob => knob.env === 'E2E_MODE
 export interface RealEsrganModelAssets {
   readonly dynamicUrl: string;
   urlForShape(width: number, height: number): string;
+  fp16UrlForShape(width: number, height: number): string | null;
 }
 
 interface RealEsrganModelAssetsOptions {
@@ -53,9 +55,15 @@ export async function loadRealEsrganModelAssets(
     if (await verify(url)) staticUrls[`${width}x${height}`] = url;
   }));
 
+  const fp16File = modelFile === baseFile ? realEsrganFp16ModelFileForClass(className) : null;
+  const fp16Url = fp16File ? options.resolveUrl(`models/realesrgan/${fp16File}`) : null;
   return {
     dynamicUrl,
     urlForShape: (width: number, height: number) =>
       selectRealEsrganModelUrl(dynamicUrl, staticUrls, width, height),
+    fp16UrlForShape: (width: number, height: number) =>
+      (fp16Url !== null && selectRealEsrganModelUrl(dynamicUrl, staticUrls, width, height) === dynamicUrl
+        ? fp16Url
+        : null),
   };
 }

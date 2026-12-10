@@ -6,7 +6,7 @@ function isEnabled(): boolean {
   return explicitlyEnabled || (typeof __ANIME4K_E2E__ !== 'undefined' && __ANIME4K_E2E__);
 }
 
-export function setEnabled(enabled: boolean): void {
+function setEnabled(enabled: boolean): void {
   explicitlyEnabled = enabled;
 }
 

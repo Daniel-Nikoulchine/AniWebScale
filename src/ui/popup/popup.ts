@@ -11,7 +11,7 @@ import {
   revokeSiteAccess,
 } from '../../site-access';
 import { renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
-import { refreshModeUi } from '../mode-ui';
+import { createModeUiUpdater } from '../mode-ui';
 import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
 import { collectRenderSettings, createSettingsController, syncRenderSettings } from '../settings-controller';
@@ -132,8 +132,7 @@ async function initPopup(): Promise<void> {
   });
 
   version.textContent = chrome.runtime.getManifest().version;
-  const updateModeUi = () => {
-    refreshModeUi({
+  const updateModeUi = createModeUiUpdater({
     mode,
     quality,
     backend,
@@ -141,8 +140,7 @@ async function initPopup(): Promise<void> {
     frameGeneration,
     description: modeDescription,
     nativeWarning,
-    });
-  };
+  });
 
   let refreshRevision = 0;
   async function refreshPopupSettings(): Promise<void> {

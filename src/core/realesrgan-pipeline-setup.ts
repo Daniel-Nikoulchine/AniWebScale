@@ -9,7 +9,7 @@ import {
 import { RealEsrganPipelineOutput } from './realesrgan-pipeline-output';
 import { RealEsrganStagingSlots } from './realesrgan-staging-slots';
 
-export interface RealEsrganPipelineSetupArgs {
+interface RealEsrganPipelineSetupArgs {
   device: PipelineGpuDevice;
   inputTexture: GPUTexture;
   params: { [key: string]: unknown } | undefined;
@@ -21,7 +21,7 @@ export interface RealEsrganPipelineSetupArgs {
   onPresentedDropped: () => void;
 }
 
-export interface RealEsrganPipelineSetup {
+interface RealEsrganPipelineSetup {
   readonly inputWidth: number;
   readonly inputHeight: number;
   readonly readbackFormat: ReadbackFormat;

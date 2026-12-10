@@ -117,8 +117,8 @@ describe('RealEsrganWgpuEngine', () => {
   });
 
   it('runs a frame through conversion, all layers, and the final stage', async () => {
-    const width = 640;
-    const height = 360;
+    const width = 64;
+    const height = 36;
     const stagingBytes = new Uint8Array(64 * width * height);
     for (let i = 0; i < stagingBytes.length; i++) stagingBytes[i] = i % 251;
     const { device, dispatches } = makeFakeDevice({ half: true, stagingBytes });

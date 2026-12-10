@@ -1,4 +1,3 @@
-export const pixelsBegin = 'pixels-begin';
 let byteToF32Table: Float32Array | null = null;
 export function ensureByteToF32(): Float32Array {
   if (!byteToF32Table) {
@@ -31,8 +30,3 @@ export function packedRgbaView(bytes: Uint8Array, length?: number): Uint32Array 
     return null;
   }
 }
-
-export function packRgbaWord(r: number, g: number, b: number): number {
-  return (r | (g << 8) | (b << 16) | 0xff000000) >>> 0;
-}
-export const pixelsEnd = 'pixels-end';

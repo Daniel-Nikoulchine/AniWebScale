@@ -14,7 +14,7 @@ import {
 } from '../../utils/settings-change';
 import { themeManager, type ThemeMode } from '../theme-manager';
 import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
-import { refreshModeUi } from '../mode-ui';
+import { createModeUiUpdater } from '../mode-ui';
 import { createSettingsController, syncRenderSettings } from '../settings-controller';
 import { containsRenderSettingChange } from '../../utils/settings-change';
 import { log } from '../../utils/logger';
@@ -146,16 +146,14 @@ async function initOptions(): Promise<void> {
   window.addEventListener('scroll', updateNavActive, { passive: true });
   updateNavActive();
 
-  const updateModeUi = () => {
-    refreshModeUi({
+  const updateModeUi = createModeUiUpdater({
     mode,
     quality,
     backend,
     realesrganCap,
     frameGeneration,
     compatibilityHint,
-    });
-  };
+  });
   const settingsController = createSettingsController({
     controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
     additionalControls: [verboseLogging],

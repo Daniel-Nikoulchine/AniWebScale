@@ -5,8 +5,7 @@ export interface GeometryTile {
   height: number;
 }
 
-export const tileGeometryBegin = 'tile-geometry-begin';
-export function tileAxis(size: number, maxTile: number, overlap: number): number[] {
+function tileAxis(size: number, maxTile: number, overlap: number): number[] {
   if (size <= maxTile) return [0];
   const stride = maxTile - overlap;
   const positions: number[] = [];
@@ -71,28 +70,6 @@ export function planUniformTiles(
   }
   return tiles;
 }
-
-interface WorkerFrameGeometry {
-  maxTileSize: number;
-  overlap: number;
-  singleTileMaxHeight: number;
-  tiles: GeometryTile[];
-  featherWindow: number;
-}
-
-export function planWorkerFrame(width: number, height: number): WorkerFrameGeometry {
-  const maxTileSize = width * height >= 1920 * 1080 ? 384 : 512;
-  const overlap = defaultOverlapFor(maxTileSize);
-  const singleTileMaxHeight = defaultSingleTileMaxHeight(width, height, maxTileSize);
-  return {
-    maxTileSize,
-    overlap,
-    singleTileMaxHeight,
-    tiles: planUniformTiles(width, height, maxTileSize, overlap, singleTileMaxHeight),
-    featherWindow: featherWindowForOverlap(overlap),
-  };
-}
-export const tileGeometryEnd = 'tile-geometry-end';
 
 interface TilePlanOptions {
   maxTileSize: number;

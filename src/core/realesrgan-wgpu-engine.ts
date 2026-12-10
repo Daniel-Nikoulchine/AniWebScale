@@ -165,7 +165,7 @@ interface SizeConfig {
   convBindGroups: GPUBindGroup[];
 }
 
-export interface WgslSrFrameResult {
+interface WgslSrFrameResult {
   data: Uint8Array<ArrayBuffer>;
   width: number;
   height: number;

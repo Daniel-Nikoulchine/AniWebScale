@@ -16,14 +16,6 @@ import {
 const STYLE_ID = 'anime4k-fullscreen-layout-style';
 let activeManager: FullscreenLayoutManager | null = null;
 
-export function activeFullscreenLayout(): FullscreenLayoutManager | null {
-  return activeManager;
-}
-
-export function resetActiveFullscreenLayout(): void {
-  activeManager = null;
-}
-
 function claimActiveManager(manager: FullscreenLayoutManager): void {
   activeManager = manager;
 }

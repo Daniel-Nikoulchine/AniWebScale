@@ -1,7 +1,6 @@
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
-import { rgbPlanarToPaddedRgba } from '../src/shared/realesrgan-tensor';
-import { cachedFeatherRamp, extractTilePlanar } from '../src/shared/realesrgan-compose-kernels';
+import { extractTilePlanar, rgbPlanarToPaddedRgba } from '../src/shared/realesrgan-tensor';
 import { planReadback } from '../src/shared/realesrgan-readback';
 
 function makePlanar(w: number, h: number): Float32Array {
@@ -43,17 +42,5 @@ describe('extractTilePlanar', () => {
   });
   bench('256x256 tile from 640x360', () => {
     extractTilePlanar(planar640, 640, 360, 64, 32, 256, 256);
-  });
-});
-
-describe('cachedFeatherRamp', () => {
-  bench('length 2048 window 48 (typical 512*4)', () => {
-    cachedFeatherRamp(2048, 48);
-  });
-  bench('length 1536 window 48 (384*4)', () => {
-    cachedFeatherRamp(1536, 48);
-  });
-  bench('length 256 window 8 (small tile)', () => {
-    cachedFeatherRamp(256, 8);
   });
 });

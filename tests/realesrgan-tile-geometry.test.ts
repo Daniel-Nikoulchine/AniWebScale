@@ -5,7 +5,6 @@ import {
   featherWindowForOverlap,
   planRealEsrganTiles,
   planUniformTiles as planCanonicalTiles,
-  planWorkerFrame,
 } from '../src/shared/realesrgan-tile-geometry';
 
 const GEOMETRIES: Array<[number, number]> = [
@@ -27,18 +26,6 @@ describe('canonical geometry agreement', () => {
       expect(uniform).toEqual(content.tiles);
     });
   }
-
-  it('worker frame geometry matches the adaptive policy', () => {
-    for (const [w, h] of GEOMETRIES) {
-      const frame = planWorkerFrame(w, h);
-      const opts = adaptiveRealEsrganTiling(w, h);
-      expect(frame.maxTileSize).toBe(opts.maxTileSize);
-      expect(frame.overlap).toBe(opts.overlap);
-      expect(frame.singleTileMaxHeight).toBe(opts.singleTileMaxHeight);
-      expect(frame.tiles).toEqual(planRealEsrganTiles(w, h, opts).tiles);
-      expect(frame.featherWindow).toBe(featherWindowForOverlap(opts.overlap));
-    }
-  });
 
   it('feather rule holds: overlap 24 always yields window 48', () => {
     expect(defaultOverlapFor(512)).toBe(24);

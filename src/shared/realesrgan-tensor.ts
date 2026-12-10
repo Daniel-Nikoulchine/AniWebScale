@@ -1,6 +1,5 @@
 import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry';
 import { packedRgbaView } from './realesrgan-pixels';
-import { extractTilePlanar } from './realesrgan-compose-kernels';
 import { composePlanarTilesWasm, readyPixelsModule } from './pixels-wasm';
 
 function packPlanarRgba(
@@ -73,6 +72,33 @@ export function rgbPlanarToPaddedRgba(
     throw new Error(`rgbPlanarToPaddedRgba: out buffer must hold ${expected} bytes, got ${result.length}.`);
   }
   return packPlanarRgba(planar, width, height, bytesPerRow, result);
+}
+
+export function extractTilePlanar(
+  inputRgb: Float32Array,
+  sourceWidth: number,
+  sourceHeight: number,
+  x: number,
+  y: number,
+  tileWidth: number,
+  tileHeight: number,
+  outBuffer?: Float32Array,
+): Float32Array {
+  const sourcePixels = sourceWidth * sourceHeight;
+  const tilePixels = tileWidth * tileHeight;
+  const out = outBuffer ?? new Float32Array(3 * tilePixels);
+  if (out.length !== 3 * tilePixels) {
+    throw new Error(`extractTilePlanar: out buffer must hold ${3 * tilePixels} floats, got ${out.length}.`);
+  }
+  for (let c = 0; c < 3; c += 1) {
+    const srcPlane = inputRgb.subarray(c * sourcePixels, (c + 1) * sourcePixels);
+    const dstPlane = out.subarray(c * tilePixels, (c + 1) * tilePixels);
+    for (let row = 0; row < tileHeight; row += 1) {
+      const srcOffset = (y + row) * sourceWidth + x;
+      dstPlane.set(srcPlane.subarray(srcOffset, srcOffset + tileWidth), row * tileWidth);
+    }
+  }
+  return out;
 }
 
 type TileInference = (

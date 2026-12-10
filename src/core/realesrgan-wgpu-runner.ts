@@ -4,7 +4,7 @@ import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesr
 
 const WEIGHTS_PATH = 'models/realesrgan/realesrgan-wgsl-weights.bin';
 
-export interface RealEsrganWgslRunnerOptions {
+interface RealEsrganWgslRunnerOptions {
   resolveUrl?: (path: string) => string;
   fetchImpl?: (url: string) => Promise<Response>;
   requestAdapter?: () => Promise<GPUAdapter | null>;

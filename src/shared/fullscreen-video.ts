@@ -21,11 +21,6 @@ function ensureFullscreenChangeListener(): void {
   });
 }
 
-export function resetFullscreenApiTracking(now: number = Date.now()): void {
-  fullscreenSeen = false;
-  fullscreenExitAt = now - (FULLSCREEN_EXIT_GRACE_MS + 1);
-}
-
 export function isWithinFullscreenExitGrace(): boolean {
   return fullscreenSeen
     && fullscreenExitAt > 0

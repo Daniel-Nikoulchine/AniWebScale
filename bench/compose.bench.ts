@@ -5,8 +5,6 @@ import {
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { cachedFeatherRamp } from '../src/shared/realesrgan-compose-kernels';
-import { composeTilesToRgba8, stackTilesToBatch, splitBatchedOutput, downscaleRgba8Box, unpackRgbaToTileBatch } from '../src/shared/realesrgan-compose-kernels';
 import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
@@ -17,12 +15,6 @@ function makeTileRgb(tileW: number, tileH: number, seed: number): Float32Array {
   const a = new Float32Array(3 * upW * upH);
   for (let i = 0; i < a.length; i++) a[i] = ((i * 17 + seed) % 256) / 255;
   return a;
-}
-
-function makePlanarInput(w: number, h: number): Float32Array {
-  const p = new Float32Array(3 * w * h);
-  for (let i = 0; i < p.length; i++) p[i] = (i % 256) / 255;
-  return p;
 }
 
 function buildTiledResult(tileCount: number, tileW: number, tileH: number): TiledInferenceResult {
@@ -54,25 +46,9 @@ function buildWorkerTiles(tileCount: number, tileW: number, tileH: number) {
   return r.tiles.map(t => ({ x: t.x, y: t.y, width: t.width, height: t.height, rgb: t.rgb }));
 }
 
-const tiled1 = buildTiledResult(1, 64, 64);
-const tiled4 = buildTiledResult(4, 64, 64);
-const tiled9 = buildTiledResult(9, 64, 64);
 const workerTiles1 = buildWorkerTiles(1, 64, 64);
 const workerTiles4 = buildWorkerTiles(4, 64, 64);
 const workerTiles9 = buildWorkerTiles(9, 64, 64);
-
-const planar720 = makePlanarInput(1280, 720);
-const tiles720_512 = (() => {
-  const tiles = [];
-  const overlap = 24;
-  const maxTile = 512;
-  const xs = [0, 512 - overlap, 1280 - 512];
-  const ys = [0, 512 - overlap, 720 - 512];
-  const uniqXs = [...new Set(xs)].filter(x => x >= 0 && x + maxTile <= 1280);
-  const uniqYs = [...new Set(ys)].filter(y => y >= 0 && y + maxTile <= 720);
-  for (const y of uniqYs) for (const x of uniqXs) tiles.push({ x, y, width: 512, height: 512 });
-  return tiles;
-})();
 
 const readback640Plan = planReadback(640, 360, 'rgba8unorm');
 const padded640 = new Uint8Array(readback640Plan.byteLength);
@@ -85,29 +61,6 @@ const pooledOut720 = new Uint8Array(1280 * 720 * 4);
 
 const pool = new RealEsrganBufferPool(2);
 
-const planar360 = makePlanarInput(640, 360);
-const fullFrameTile360 = [{ x: 0, y: 0, width: 640, height: 360 }];
-
-describe('stackTilesToBatch', () => {
-  const pooledBatch = new Float32Array(tiles720_512.length * 3 * 512 * 512);
-  bench('1280x720 6 tiles 512x512', () => {
-    stackTilesToBatch(planar720, 1280, 720, tiles720_512);
-  });
-  bench('1280x720 6 tiles 512x512 pooled out', () => {
-    stackTilesToBatch(planar720, 1280, 720, tiles720_512, pooledBatch);
-  });
-  bench('640x360 1 tile 640x360 (single batch)', () => {
-    stackTilesToBatch(planar360, 640, 360, fullFrameTile360);
-  });
-});
-
-describe('splitBatchedOutput', () => {
-  const batched = new Float32Array(6 * 3 * 512 * 4 * 512 * 4);
-  bench('split 6 tiles 512', () => {
-    splitBatchedOutput(batched, tiles720_512);
-  });
-});
-
 describe('buildComposeBuffers (GPU compose prep)', () => {
   bench('1 tile 64x64 -> 256x256', () => {
     buildComposeBuffers(workerTiles1, 48);
@@ -117,18 +70,6 @@ describe('buildComposeBuffers (GPU compose prep)', () => {
   });
   bench('9 tiles 64x64', () => {
     buildComposeBuffers(workerTiles9, 48);
-  });
-});
-
-describe('composeTilesToRgba8 (worker CPU path)', () => {
-  bench('1 tile 64x64', () => {
-    composeTilesToRgba8(workerTiles1, tiled1.outWidth, tiled1.outHeight, 48);
-  });
-  bench('4 tiles 64x64', () => {
-    composeTilesToRgba8(workerTiles4, tiled4.outWidth, tiled4.outHeight, 48);
-  });
-  bench('9 tiles 64x64', () => {
-    composeTilesToRgba8(workerTiles9, tiled9.outWidth, tiled9.outHeight, 48);
   });
 });
 
@@ -150,34 +91,6 @@ describe('readback — plan / unpack', () => {
   });
   bench('unpackReadbackToPlanarRgb 640x360 fused', () => {
     unpackReadbackToPlanarRgb(padded640, 640, 360, 'rgba8unorm');
-  });
-});
-
-describe('cachedFeatherRamp (reused in compose inner loop)', () => {
-  bench('2048 window 48', () => { void cachedFeatherRamp(2048, 48); });
-  bench('1024 window 48', () => { void cachedFeatherRamp(1024, 48); });
-});
-
-describe('downscaleRgba8Box (worker JS path)', () => {
-  const src = new Uint8Array(2560 * 1440 * 4);
-  for (let i = 0; i < src.length; i += 1) src[i] = (i * 13) & 0xff;
-  bench('pow2 2560x1440 -> 1280x720', () => {
-    downscaleRgba8Box(src, 2560, 1440, 1280, 720);
-  }, { time: 400, warmupTime: 150, iterations: 5 });
-  bench('general 2560x1440 -> 1920x1080', () => {
-    downscaleRgba8Box(src, 2560, 1440, 1920, 1080);
-  }, { time: 400, warmupTime: 150, iterations: 5 });
-});
-
-describe('unpack + stack fusion (worker RGBA input)', () => {
-  const pooledBatch720 = new Float32Array(tiles720_512.length * 3 * 512 * 512);
-  bench('old: unpack planar + stack 1280x720 6 tiles', () => {
-    const planar = unpackReadbackToPlanarRgb(padded720, 1280, 720, 'rgba8unorm');
-    stackTilesToBatch(planar.data, 1280, 720, tiles720_512);
-  });
-  bench('fused: unpack tight + unpackRgbaToTileBatch 1280x720 6 tiles', () => {
-    const tight = unpackReadback(padded720, 1280, 720, 'rgba8unorm', new Uint8Array(1280 * 720 * 4));
-    unpackRgbaToTileBatch(tight, 1280, 720, tiles720_512, pooledBatch720);
   });
 });
 

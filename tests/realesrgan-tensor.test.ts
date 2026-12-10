@@ -5,7 +5,6 @@ import {
   isSingleFullCoverTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
-import { cachedFeatherRamp } from '../src/shared/realesrgan-compose-kernels';
 import { planReadback } from '../src/shared/realesrgan-readback';
 
 function refRgbToRgba(planar: Float32Array, width: number, height: number): Uint8Array {
@@ -105,8 +104,15 @@ describe('composeTileResults single-tile fast lane', () => {
     for (let i = 0; i < rgb.length; i += 1) rgb[i] = rand();
     const full = new Float32Array(3 * pixels);
     const weights = new Float32Array(pixels);
-    const fx = cachedFeatherRamp(upW, 48);
-    const fy = cachedFeatherRamp(upH, 48);
+    const ramp = (length: number): Float32Array => {
+      const r = new Float32Array(length);
+      for (let i = 0; i < length; i += 1) {
+        r[i] = Math.min(Math.min(i, length - 1 - i) + 1, 48);
+      }
+      return r;
+    };
+    const fx = ramp(upW);
+    const fy = ramp(upH);
     for (let row = 0; row < upH; row += 1) {
       for (let col = 0; col < upW; col += 1) {
         const w = Math.min(fx[col]!, fy[row]!);

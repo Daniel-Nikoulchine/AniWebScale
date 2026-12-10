@@ -87,7 +87,7 @@ interface SettingsControllerOptions {
   };
 }
 
-export interface SettingsController {
+interface SettingsController {
   saveNow: () => Promise<SettingsApplyResult>;
 }
 

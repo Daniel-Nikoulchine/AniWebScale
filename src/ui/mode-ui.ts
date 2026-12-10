@@ -13,6 +13,12 @@ interface ModeUiElements {
   compatibilityHint?: HTMLElement;
 }
 
+export function createModeUiUpdater(elements: ModeUiElements): () => void {
+  return () => {
+    refreshModeUi(elements);
+  };
+}
+
 export function refreshModeUi(elements: ModeUiElements): void {
   const selectedMode = elements.mode.value as EnhancementMode;
   const processingDisabled = !isProcessingEnabled(

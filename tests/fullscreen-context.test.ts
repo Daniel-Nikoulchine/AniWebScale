@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { electFullscreenCandidate, fullscreenContext } from '../src/core/fullscreen-context';
 import type { FullscreenCandidate } from '../src/core/fullscreen-context';
-import {
-  isVideoInFullscreenContext,
-  resetFullscreenApiTracking,
-} from '../src/shared/fullscreen-video';
+import { isVideoInFullscreenContext } from '../src/shared/fullscreen-video';
+import { expireFullscreenApiTracking } from './fullscreen-api-tracking';
 
 interface Rect {
   left: number;
@@ -65,7 +63,7 @@ function installCrossOriginHosterFrame(): void {
 }
 
 afterEach(() => {
-  resetFullscreenApiTracking();
+  expireFullscreenApiTracking();
   fullscreenContext.setCandidateSource(() => []);
   vi.unstubAllGlobals();
 });

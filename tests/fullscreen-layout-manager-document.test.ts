@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { choosePlayerSurface } from '../src/shared/player-surface';
-import { FullscreenLayoutManager, resetActiveFullscreenLayout } from '../src/core/fullscreen-layout-manager';
+import { FullscreenLayoutManager } from '../src/core/fullscreen-layout-manager';
+
+let managers: FullscreenLayoutManager[] = [];
+
+function createManager(video: HTMLVideoElement): FullscreenLayoutManager {
+  const manager = new FullscreenLayoutManager(video);
+  managers.push(manager);
+  return manager;
+}
 
 afterEach(() => {
-  resetActiveFullscreenLayout();
+  for (const manager of managers) manager.exit();
+  managers = [];
   document.body.innerHTML = '';
 });
 
@@ -15,7 +24,7 @@ describe('document-wide fullscreen layout', () => {
     const player = document.getElementById('player')!;
     video.getBoundingClientRect = () => new DOMRect(0, 0, 320, 180);
     player.getBoundingClientRect = () => new DOMRect(0, 0, 320, 180);
-    const manager = new FullscreenLayoutManager(video);
+    const manager = createManager(video);
     try {
       manager.enter(document[fullscreenRoot]);
       expect(player.getAttribute('data-anime4k-fullscreen-root')).toBe('true');
@@ -38,7 +47,7 @@ it.each(['body', 'main'] as const)('isolates an unwrapped video from unrelated %
   const originalChildren = Array.from(parent.childNodes);
   video.getBoundingClientRect = () => new DOMRect(0, 0, 320, 180);
   parent.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 900);
-  const manager = new FullscreenLayoutManager(video);
+  const manager = createManager(video);
   try {
     manager.enter(document.documentElement);
     const root = document.querySelector('[data-anime4k-fullscreen-root]')!;

@@ -4,17 +4,12 @@ vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
 });
 import {
-  composeTilesToRgba8,
-  downscaleRgba8Box,
-  splitBatchedOutput,
-  stackTilesToBatch,
-} from '../src/shared/realesrgan-compose-kernels';
-import {
   planUniformTiles,
   defaultSingleTileMaxHeight,
 } from '../src/shared/realesrgan-tile-geometry';
 import {
   composeTileResults,
+  extractTilePlanar,
   type InferredTile,
   type TiledInferenceResult,
 } from '../src/shared/realesrgan-tensor';
@@ -79,7 +74,104 @@ function composeViaWasm(
   return u8().slice(ptr, ptr + len);
 }
 
-function composeViaJs(
+function stackTiles(
+  frame: Float32Array,
+  frameW: number,
+  frameH: number,
+  tiles: Array<{ x: number; y: number; width: number; height: number }>,
+): Float32Array {
+  const tilePixels = tiles[0]!.width * tiles[0]!.height;
+  const batch = new Float32Array(tiles.length * 3 * tilePixels);
+  tiles.forEach((tile, index) => {
+    extractTilePlanar(
+      frame, frameW, frameH, tile.x, tile.y, tile.width, tile.height,
+      batch.subarray(index * 3 * tilePixels, (index + 1) * 3 * tilePixels),
+    );
+  });
+  return batch;
+}
+
+function splitBatch(
+  batched: Float32Array,
+  tiles: Array<{ x: number; y: number; width: number; height: number }>,
+): InferredTile[] {
+  const upPixels = tiles[0]!.width * 4 * (tiles[0]!.height * 4);
+  return tiles.map((tile, index) => ({
+    ...tile,
+    rgb: batched.subarray(index * 3 * upPixels, (index + 1) * 3 * upPixels),
+  }));
+}
+
+function fakeModelOutput(
+  frame: Float32Array,
+  frameW: number,
+  frameH: number,
+  tiles: Array<{ x: number; y: number; width: number; height: number }>,
+): Float32Array {
+  const batch = stackTiles(frame, frameW, frameH, tiles);
+  const fakeOut = new Float32Array(batch.length * 16);
+  for (let i = 0; i < fakeOut.length; i += 1) {
+    fakeOut[i] = Math.min(1, batch[i % batch.length]! * 2);
+  }
+  return fakeOut;
+}
+
+function composePlanarOracle(tiled: TiledInferenceResult): Float32Array {
+  const outWidth = tiled.outWidth;
+  const outHeight = tiled.outHeight;
+  const outPixels = outWidth * outHeight;
+  const acc = new Float32Array(3 * outPixels);
+  const weights = new Float32Array(outPixels);
+  const ramp = (index: number, length: number): number =>
+    Math.min(Math.min(index, length - 1 - index) + 1, tiled.featherWindow);
+  for (const tile of tiled.tiles) {
+    const upW = tile.width * 4;
+    const upH = tile.height * 4;
+    const tilePixels = upW * upH;
+    for (let row = 0; row < upH; row += 1) {
+      const wy = ramp(row, upH);
+      const srcRow = row * upW;
+      const outRowBase = (tile.y * 4 + row) * outWidth + tile.x * 4;
+      for (let col = 0; col < upW; col += 1) {
+        const weight = Math.min(ramp(col, upW), wy);
+        const srcIndex = srcRow + col;
+        const outIndex = outRowBase + col;
+        acc[outIndex] = acc[outIndex]! + tile.rgb[srcIndex]! * weight;
+        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tile.rgb[tilePixels + srcIndex]! * weight;
+        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tile.rgb[2 * tilePixels + srcIndex]! * weight;
+        weights[outIndex] = weights[outIndex]! + weight;
+      }
+    }
+  }
+  for (let i = 0; i < outPixels; i += 1) {
+    const w = weights[i] || 1;
+    acc[i] = acc[i]! / w;
+    acc[outPixels + i] = acc[outPixels + i]! / w;
+    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
+  }
+  return acc;
+}
+
+function referenceComposeToRgba8(
+  tiles: InferredTile[],
+  outW: number,
+  outH: number,
+  feather: number,
+): Uint8Array {
+  const planar = composePlanarOracle({ tiles, featherWindow: feather, outWidth: outW, outHeight: outH });
+  const outPixels = outW * outH;
+  const rgba = new Uint8Array(4 * outPixels);
+  const byte = (value: number): number => (((value <= 0 ? 0 : value >= 1 ? 1 : value) * 255) + 0.5) | 0;
+  for (let i = 0; i < outPixels; i += 1) {
+    rgba[i * 4] = byte(planar[i]!);
+    rgba[i * 4 + 1] = byte(planar[outPixels + i]!);
+    rgba[i * 4 + 2] = byte(planar[2 * outPixels + i]!);
+    rgba[i * 4 + 3] = 255;
+  }
+  return rgba;
+}
+
+function composeViaReference(
   frame: Float32Array,
   frameW: number,
   frameH: number,
@@ -88,12 +180,48 @@ function composeViaJs(
   outH: number,
   feather: number,
 ): Uint8Array {
-  const batch = stackTilesToBatch(frame, frameW, frameH, tiles);
-  const fakeOut = new Float32Array(batch.length * 16);
-  for (let i = 0; i < fakeOut.length; i += 1) {
-    fakeOut[i] = Math.min(1, batch[i % batch.length] * 2);
+  const fakeOut = fakeModelOutput(frame, frameW, frameH, tiles);
+  return referenceComposeToRgba8(splitBatch(fakeOut, tiles), outW, outH, feather);
+}
+
+function referenceDownscaleBox(
+  rgba: Uint8Array,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): Uint8Array {
+  const out = new Uint8Array(dstW * dstH * 4);
+  for (let dy = 0; dy < dstH; dy += 1) {
+    const yStart = (dy * srcH) / dstH;
+    const yEnd = ((dy + 1) * srcH) / dstH;
+    for (let dx = 0; dx < dstW; dx += 1) {
+      const xStart = (dx * srcW) / dstW;
+      const xEnd = ((dx + 1) * srcW) / dstW;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let area = 0;
+      for (let sy = Math.floor(yStart); sy < yEnd && sy < srcH; sy += 1) {
+        const yOverlap = Math.min(sy + 1, yEnd) - Math.max(sy, yStart);
+        for (let sx = Math.floor(xStart); sx < xEnd && sx < srcW; sx += 1) {
+          const xOverlap = Math.min(sx + 1, xEnd) - Math.max(sx, xStart);
+          const weight = xOverlap * yOverlap;
+          const srcOffset = (sy * srcW + sx) * 4;
+          r += rgba[srcOffset]! * weight;
+          g += rgba[srcOffset + 1]! * weight;
+          b += rgba[srcOffset + 2]! * weight;
+          area += weight;
+        }
+      }
+      const dstOffset = (dy * dstW + dx) * 4;
+      out[dstOffset] = Math.round(r / area);
+      out[dstOffset + 1] = Math.round(g / area);
+      out[dstOffset + 2] = Math.round(b / area);
+      out[dstOffset + 3] = 255;
+    }
   }
-  return composeTilesToRgba8(splitBatchedOutput(fakeOut, tiles), outW, outH, feather);
+  return out;
 }
 
 function downscaledViaWasm(w: number, h: number, dw: number, dh: number, seed: number): { rgba: Uint8Array; out: Uint8Array } {
@@ -187,17 +315,13 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
     const frame = new Float32Array(3 * W * H).fill(0.5);
     const tileOutW = tiles[0]!.width * 4;
     const tileOutH = tiles[0]!.height * 4;
-    const batch = stackTilesToBatch(frame, W, H, tiles);
-    const fakeOut = new Float32Array(batch.length * 16);
-    for (let i = 0; i < fakeOut.length; i += 1) {
-      fakeOut[i] = Math.min(1, batch[i % batch.length]! * 2);
-    }
-    const expected = composeTilesToRgba8(splitBatchedOutput(fakeOut, tiles), W * 4, H * 4, 48);
+    const fakeOut = fakeModelOutput(frame, W, H, tiles);
+    const expected = referenceComposeToRgba8(splitBatch(fakeOut, tiles), W * 4, H * 4, 48);
     const actual = composeViaWasm(fakeOut, tileDescs(tiles), tileOutW, tileOutH, W * 4, H * 4, 48);
     expect(actual).toEqual(expected);
   });
 
-  it('matches the JS reference at high PSNR on procedural frames', () => {
+  it('matches the scalar reference at high PSNR on procedural frames', () => {
     const W = 64;
     const H = 600;
     const gate = defaultSingleTileMaxHeight(W, H, 512);
@@ -208,88 +332,44 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
     for (let i = 0; i < frame.length; i += 1) frame[i] = rand();
     const tileOutW = tiles[0]!.width * 4;
     const tileOutH = tiles[0]!.height * 4;
-    const expected = composeViaJs(frame, W, H, tiles, W * 4, H * 4, 48);
-    const batch = stackTilesToBatch(frame, W, H, tiles);
-    const fakeOut = new Float32Array(batch.length * 16);
-    for (let i = 0; i < fakeOut.length; i += 1) {
-      fakeOut[i] = Math.min(1, batch[i % batch.length]! * 2);
-    }
+    const expected = composeViaReference(frame, W, H, tiles, W * 4, H * 4, 48);
+    const fakeOut = fakeModelOutput(frame, W, H, tiles);
     const actual = composeViaWasm(fakeOut, tileDescs(tiles), tileOutW, tileOutH, W * 4, H * 4, 48);
     const db = psnr(expected, actual);
-    console.info(`[pixels-wasm] PSNR vs JS reference: ${db === Infinity ? 'inf' : db.toFixed(1)} dB`);
+    console.info(`[pixels-wasm] PSNR vs scalar reference: ${db === Infinity ? 'inf' : db.toFixed(1)} dB`);
     expect(db).toBeGreaterThanOrEqual(90);
   });
 
   it('reuses scratch across frames (growth path: small then large)', () => {
     const small = new Float32Array(3 * 4 * 600).fill(0.25);
     const tilesS = planUniformTiles(4, 600, 512, 24, defaultSingleTileMaxHeight(4, 600, 512));
-    const batchS = stackTilesToBatch(small, 4, 600, tilesS);
-    const fakeS = new Float32Array(batchS.length * 16);
-    for (let i = 0; i < fakeS.length; i += 1) fakeS[i] = Math.min(1, batchS[i % batchS.length]! * 2);
+    const fakeS = fakeModelOutput(small, 4, 600, tilesS);
     const outS = composeViaWasm(fakeS, tileDescs(tilesS), tilesS[0]!.width * 4, tilesS[0]!.height * 4, 16, 2400, 48);
     expect(outS.length).toBe(16 * 2400 * 4);
     expect(outS.every((value, index) => value === (index % 4 === 3 ? 255 : 128))).toBe(true);
     const big = new Float32Array(3 * 64 * 600).fill(0.75);
     const tilesB = planUniformTiles(64, 600, 512, 24, defaultSingleTileMaxHeight(64, 600, 512));
-    const batchB = stackTilesToBatch(big, 64, 600, tilesB);
-    const fakeB = new Float32Array(batchB.length * 16);
-    for (let i = 0; i < fakeB.length; i += 1) fakeB[i] = Math.min(1, batchB[i % batchB.length]! * 2);
+    const fakeB = fakeModelOutput(big, 64, 600, tilesB);
     const outB = composeViaWasm(fakeB, tileDescs(tilesB), tilesB[0]!.width * 4, tilesB[0]!.height * 4, 256, 2400, 48);
     expect(outB.length).toBe(256 * 2400 * 4);
     expect(outB.every(value => value === 255)).toBe(true);
   });
 
-  it('downscale_exec is byte-identical to the JS box downscale on pow2 ratios', () => {
+  it('downscale_exec is byte-identical to the scalar box downscale on pow2 ratios', () => {
     for (const [w, h, dw, dh, seed] of [[64, 48, 32, 24, 1], [64, 48, 16, 12, 2], [256, 256, 64, 64, 8]] as const) {
       const { rgba, out } = downscaledViaWasm(w, h, dw, dh, seed);
-      expect(out).toEqual(downscaleRgba8Box(rgba, w, h, dw, dh));
+      expect(out).toEqual(referenceDownscaleBox(rgba, w, h, dw, dh));
     }
   });
 
-  it('downscale_exec is byte-identical to the JS box downscale on general ratios', () => {
+  it('downscale_exec is byte-identical to the scalar box downscale on general ratios', () => {
     for (const [w, h, dw, dh, seed] of [[63, 47, 29, 19, 3], [128, 96, 100, 75, 4], [320, 240, 213, 157, 6], [17, 13, 5, 4, 7]] as const) {
       const { rgba, out } = downscaledViaWasm(w, h, dw, dh, seed);
-      expect(out).toEqual(downscaleRgba8Box(rgba, w, h, dw, dh));
+      expect(out).toEqual(referenceDownscaleBox(rgba, w, h, dw, dh));
     }
   });
 
 });
-
-function composePlanarOracle(tiled: TiledInferenceResult): Float32Array {
-  const outWidth = tiled.outWidth;
-  const outHeight = tiled.outHeight;
-  const outPixels = outWidth * outHeight;
-  const acc = new Float32Array(3 * outPixels);
-  const weights = new Float32Array(outPixels);
-  const ramp = (index: number, length: number): number =>
-    Math.min(Math.min(index, length - 1 - index) + 1, tiled.featherWindow);
-  for (const tile of tiled.tiles) {
-    const upW = tile.width * 4;
-    const upH = tile.height * 4;
-    const tilePixels = upW * upH;
-    for (let row = 0; row < upH; row += 1) {
-      const wy = ramp(row, upH);
-      const srcRow = row * upW;
-      const outRowBase = (tile.y * 4 + row) * outWidth + tile.x * 4;
-      for (let col = 0; col < upW; col += 1) {
-        const weight = Math.min(ramp(col, upW), wy);
-        const srcIndex = srcRow + col;
-        const outIndex = outRowBase + col;
-        acc[outIndex] = acc[outIndex]! + tile.rgb[srcIndex]! * weight;
-        acc[outPixels + outIndex] = acc[outPixels + outIndex]! + tile.rgb[tilePixels + srcIndex]! * weight;
-        acc[2 * outPixels + outIndex] = acc[2 * outPixels + outIndex]! + tile.rgb[2 * tilePixels + srcIndex]! * weight;
-        weights[outIndex] = weights[outIndex]! + weight;
-      }
-    }
-  }
-  for (let i = 0; i < outPixels; i += 1) {
-    const w = weights[i] || 1;
-    acc[i] = acc[i]! / w;
-    acc[outPixels + i] = acc[outPixels + i]! / w;
-    acc[2 * outPixels + i] = acc[2 * outPixels + i]! / w;
-  }
-  return acc;
-}
 
 describe.skipIf(!pixelsAvailable)('pixels.wasm compose_planar', () => {
   afterEach(() => {

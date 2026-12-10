@@ -8,13 +8,13 @@ import {
   isVideoInFullscreenContext,
   isWithinFullscreenExitGrace,
   rectOccupiesViewport,
-  resetFullscreenApiTracking,
   videoFillsOwnViewport,
   viewportOccupiesScreen,
 } from '../src/shared/fullscreen-video';
+import { expireFullscreenApiTracking } from './fullscreen-api-tracking';
 
 afterEach(() => {
-  resetFullscreenApiTracking();
+  expireFullscreenApiTracking();
   vi.unstubAllGlobals();
 });
 

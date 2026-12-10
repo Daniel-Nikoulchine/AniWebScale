@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  activeFullscreenLayout,
-  FullscreenLayoutManager,
-  resetActiveFullscreenLayout,
-} from '../src/core/fullscreen-layout-manager';
+import { FullscreenLayoutManager } from '../src/core/fullscreen-layout-manager';
 
 class FakeElement {
   attributes = new Map<string, string>();
@@ -41,8 +37,17 @@ function installDocument() {
   return { document, style: () => styleElement, documentElement };
 }
 
+let managers: FullscreenLayoutManager[] = [];
+
+function createManager(video: HTMLVideoElement): FullscreenLayoutManager {
+  const manager = new FullscreenLayoutManager(video);
+  managers.push(manager);
+  return manager;
+}
+
 afterEach(() => {
-  resetActiveFullscreenLayout();
+  for (const manager of managers) manager.exit();
+  managers = [];
   vi.unstubAllGlobals();
 });
 
@@ -54,7 +59,7 @@ describe('fullscreen layout manager enter/exit transaction', () => {
     const video = new FakeElement();
     const fullscreen = new FakeHTMLElement();
 
-    const manager = new FullscreenLayoutManager(video as unknown as HTMLVideoElement);
+    const manager = createManager(video as unknown as HTMLVideoElement);
     manager.enter(fullscreen as unknown as HTMLElement);
 
     expect(documentElement.attributes.get('data-anime4k-fullscreen-document')).toBe('true');
@@ -72,7 +77,7 @@ describe('fullscreen layout manager enter/exit transaction', () => {
   });
 
   it('hands over from the active manager to the next one', () => {
-    installDocument();
+    const { documentElement } = installDocument();
     vi.stubGlobal('ShadowRoot', class {});
     vi.stubGlobal('HTMLElement', FakeHTMLElement);
     const videoOne = new FakeElement();
@@ -80,44 +85,70 @@ describe('fullscreen layout manager enter/exit transaction', () => {
     const rootOne = new FakeHTMLElement();
     const rootTwo = new FakeHTMLElement();
 
-    const first = new FullscreenLayoutManager(videoOne as unknown as HTMLVideoElement);
+    const first = createManager(videoOne as unknown as HTMLVideoElement);
     first.enter(rootOne as unknown as HTMLElement);
     expect(rootOne.attributes.has('data-anime4k-fullscreen-root')).toBe(true);
 
-    const second = new FullscreenLayoutManager(videoTwo as unknown as HTMLVideoElement);
+    const second = createManager(videoTwo as unknown as HTMLVideoElement);
     second.enter(rootTwo as unknown as HTMLElement);
 
     expect(rootOne.attributes.has('data-anime4k-fullscreen-root')).toBe(false);
+    expect(videoOne.attributes.has('data-anime4k-fullscreen-video')).toBe(false);
     expect(rootTwo.attributes.has('data-anime4k-fullscreen-root')).toBe(true);
+    expect(videoTwo.attributes.has('data-anime4k-fullscreen-video')).toBe(true);
+    expect(documentElement.attributes.get('data-anime4k-fullscreen-document')).toBe('true');
   });
 
   it('ignores enter without a fullscreen element', () => {
-    installDocument();
+    const { style, documentElement } = installDocument();
     vi.stubGlobal('ShadowRoot', class {});
     vi.stubGlobal('HTMLElement', FakeHTMLElement);
-    const manager = new FullscreenLayoutManager(new FakeElement() as unknown as HTMLVideoElement);
+    const video = new FakeElement();
+    const root = new FakeHTMLElement();
+    const manager = createManager(video as unknown as HTMLVideoElement);
 
     manager.enter(null);
-    expect(activeFullscreenLayout()).toBeNull();
-    const root = new FakeHTMLElement();
+    expect(root.attributes.has('data-anime4k-fullscreen-root')).toBe(false);
+    expect(video.attributes.has('data-anime4k-fullscreen-video')).toBe(false);
+    expect(documentElement.attributes.has('data-anime4k-fullscreen-document')).toBe(false);
+    expect(style()).toBeNull();
+
     manager.enter(root as unknown as HTMLElement);
-    expect(activeFullscreenLayout()).toBe(manager);
     expect(root.attributes.get('data-anime4k-fullscreen-root')).toBe('true');
+    expect(video.attributes.get('data-anime4k-fullscreen-video')).toBe('true');
+    expect(documentElement.attributes.get('data-anime4k-fullscreen-document')).toBe('true');
+    expect(style()).not.toBeNull();
+    expect(style()?.removed).toBe(false);
   });
 
-  it('exposes the single active layout and resets the singleton', () => {
-    installDocument();
+  it('clears the active layout on exit so the manager can enter again', () => {
+    const { style, documentElement } = installDocument();
     vi.stubGlobal('ShadowRoot', class {});
     vi.stubGlobal('HTMLElement', FakeHTMLElement);
-    resetActiveFullscreenLayout();
-    expect(activeFullscreenLayout()).toBeNull();
+    expect(documentElement.attributes.has('data-anime4k-fullscreen-document')).toBe(false);
+    expect(style()).toBeNull();
 
-    const manager = new FullscreenLayoutManager(new FakeElement() as unknown as HTMLVideoElement);
+    const video = new FakeElement();
+    const manager = createManager(video as unknown as HTMLVideoElement);
     const root = new FakeHTMLElement();
     manager.enter(root as unknown as HTMLElement);
-    expect(activeFullscreenLayout()).toBe(manager);
+    expect(root.attributes.get('data-anime4k-fullscreen-root')).toBe('true');
+    expect(video.attributes.get('data-anime4k-fullscreen-video')).toBe('true');
+    expect(documentElement.attributes.get('data-anime4k-fullscreen-document')).toBe('true');
 
     manager.exit();
-    expect(activeFullscreenLayout()).toBeNull();
+    expect(root.attributes.has('data-anime4k-fullscreen-root')).toBe(false);
+    expect(video.attributes.has('data-anime4k-fullscreen-video')).toBe(false);
+    expect(documentElement.attributes.has('data-anime4k-fullscreen-document')).toBe(false);
+    expect(style()?.removed).toBe(true);
+
+    manager.enter(root as unknown as HTMLElement);
+    expect(root.attributes.get('data-anime4k-fullscreen-root')).toBe('true');
+    expect(video.attributes.get('data-anime4k-fullscreen-video')).toBe('true');
+    expect(documentElement.attributes.get('data-anime4k-fullscreen-document')).toBe('true');
+
+    manager.exit();
+    expect(root.attributes.has('data-anime4k-fullscreen-root')).toBe(false);
+    expect(documentElement.attributes.has('data-anime4k-fullscreen-document')).toBe(false);
   });
 });

@@ -335,9 +335,6 @@
   "languageAuto": {
     "message": "Auto (browser language)"
   },
-  "languageDescription": {
-    "message": "Language of the extension interface."
-  },
   "liveStatistics": {
     "message": "Live statistics"
   },

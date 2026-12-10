@@ -119,9 +119,6 @@
   "languageAuto": {
     "message": "Automatisch (Browsersprache)"
   },
-  "languageDescription": {
-    "message": "Sprache der Erweiterungsoberfläche."
-  },
   "liveStatistics": {
     "message": "Live-Statistiken"
   },

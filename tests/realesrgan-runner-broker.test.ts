@@ -42,6 +42,7 @@ interface Harness {
 function makeHarness(options: {
   native?: Array<RealEsrganInferenceRunner | null>;
   worker?: RealEsrganInferenceRunner | null;
+  wgpu?: RealEsrganInferenceRunner | null;
   e2eOverrides?: boolean;
 } = {}): Harness {
   const nativeQueue = [...(options.native ?? [fakeRunner('native')])];
@@ -64,6 +65,14 @@ function makeHarness(options: {
         workerCreated = true;
         return worker;
       },
+      ...('wgpu' in options
+        ? {
+          createWgslRunner: async () => {
+            const wgpu = options.wgpu ?? null;
+            return wgpu === null ? null : { ...wgpu };
+          },
+        }
+        : {}),
     },
     options.e2eOverrides ?? false,
   );
@@ -126,6 +135,26 @@ describe('RealEsrganRunnerBroker', () => {
     expect(second).not.toBe(first);
     expect(await second!.runFrame('model', null, 1, 1, new Float32Array(3)))
       .toEqual({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 });
+  });
+
+  it('prefers the wgpu runner over the worker when native is missing', async () => {
+    const wgpu = fakeRunner('wgpu');
+    const h = makeHarness({ native: [null], wgpu });
+    const runner = await h.broker.resolveRunner();
+    expect(runner).not.toBe(h.worker);
+    expect(runner?.kind).toBe('worker');
+    expect(await runner!.runFrame('model', null, 1, 1, new Float32Array(3)))
+      .toEqual({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 });
+  });
+
+  it('markRunnerDead drops the cached wgpu runner so it respawns fresh', async () => {
+    const wgpu = fakeRunner('wgpu');
+    const h = makeHarness({ native: [null], wgpu });
+    const first = await h.broker.resolveRunner();
+    await h.broker.markRunnerDead(first!);
+    const second = await h.broker.resolveRunner();
+    expect(second).not.toBe(first);
+    expect(second).not.toBe(h.worker);
   });
 
   it('resolves null when neither runner exists', async () => {

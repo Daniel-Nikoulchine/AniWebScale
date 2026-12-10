@@ -65,6 +65,7 @@ const expectedCopyFroms = [
   'wasm/pixels.wasm',
   ...[...sourceFiles].map(file => `models/realesrgan/${file}`),
   'models/realesrgan/SOURCE_REVISION.json',
+  'models/realesrgan/realesrgan-wgsl-weights.bin',
 ];
 for (const from of expectedCopyFroms) {
   if (!copyPatterns.includes(from)) fail(`webpack copy rules miss from:"${from}"`);

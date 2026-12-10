@@ -2,6 +2,7 @@ import { REALESRGAN_PIXELS_WASM_CHUNK } from '../shared/realesrgan-models';
 import { E2E_KNOBS } from '../shared/realesrgan-e2e-knobs';
 import { RealEsrganWorkerClient } from './realesrgan-worker-client';
 import { RealEsrganNativeVulkanClient } from './realesrgan-native-vulkan-client';
+import { RealEsrganWgslRunner } from './realesrgan-wgpu-runner';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner';
 
 export type { RealEsrganInferenceRunner };
@@ -25,6 +26,7 @@ interface RealEsrganBrokerPrimitives {
   now?: () => number;
   createNativeRunner?: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
   createWorkerRunner?: (pixelsWasmPath: string, verboseLogging?: boolean) => Promise<RealEsrganInferenceRunner | null>;
+  createWgslRunner?: () => Promise<RealEsrganInferenceRunner | null>;
 }
 
 async function readFlag(
@@ -44,9 +46,11 @@ export class RealEsrganRunnerBroker {
   private readonly now: () => number;
   private readonly createNativeRunner: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
   private readonly createWorkerRunner: (pixelsWasmPath: string, verboseLogging?: boolean) => Promise<RealEsrganInferenceRunner | null>;
+  private readonly createWgslRunner: () => Promise<RealEsrganInferenceRunner | null>;
   private readonly e2eOverrides: boolean;
   private nativePromise: Promise<RealEsrganInferenceRunner | null> | null = null;
   private workerPromise: Promise<RealEsrganInferenceRunner | null> | null = null;
+  private wgpuPromise: Promise<RealEsrganInferenceRunner | null> | null = null;
   private nativeMissAt = 0;
 
   constructor(primitives: RealEsrganBrokerPrimitives = {}, e2eOverrides?: boolean) {
@@ -60,6 +64,8 @@ export class RealEsrganRunnerBroker {
         maxConcurrentRequests: 1,
         ...(verboseLogging ? { verboseLogging: true } : {}),
       }));
+    this.createWgslRunner = primitives.createWgslRunner
+      ?? (() => RealEsrganWgslRunner.create());
     this.e2eOverrides = e2eOverrides
       ?? (typeof __ANIME4K_E2E__ !== 'undefined' && __ANIME4K_E2E__);
   }
@@ -70,6 +76,8 @@ export class RealEsrganRunnerBroker {
     }
     const native = await this.getNativeRunner();
     if (native) return native;
+    const wgpu = await this.getWgslRunner();
+    if (wgpu) return wgpu;
     return this.getWorkerRunner();
   }
 
@@ -90,6 +98,23 @@ export class RealEsrganRunnerBroker {
       })();
     }
     return this.nativePromise;
+  }
+
+  private getWgslRunner(): Promise<RealEsrganInferenceRunner | null> {
+    if (!this.wgpuPromise) {
+      const attempt = this.createWgslRunner();
+      this.wgpuPromise = attempt.then(
+        runner => {
+          if (!runner) this.wgpuPromise = null;
+          return runner;
+        },
+        error => {
+          this.wgpuPromise = null;
+          throw error;
+        },
+      );
+    }
+    return this.wgpuPromise;
   }
 
   private getWorkerRunner(): Promise<RealEsrganInferenceRunner | null> {
@@ -122,6 +147,9 @@ export class RealEsrganRunnerBroker {
       }
       if (this.workerPromise && await this.workerPromise.then(r => r === deadRunner, () => false)) {
         this.workerPromise = null;
+      }
+      if (this.wgpuPromise && await this.wgpuPromise.then(r => r === deadRunner, () => false)) {
+        this.wgpuPromise = null;
       }
     })();
   }

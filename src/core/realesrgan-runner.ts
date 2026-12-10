@@ -9,7 +9,7 @@ export interface RealEsrganFrameResult {
   tiles?: TiledInferenceResult;
 }
 
-type RealEsrganRunnerKind = 'worker' | 'native';
+type RealEsrganRunnerKind = 'worker' | 'native' | 'wgpu';
 
 export interface RealEsrganInferenceRunner {
   runFrame(

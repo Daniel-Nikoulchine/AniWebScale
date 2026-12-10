@@ -64,10 +64,10 @@ tile upload writes tile buffers in place at their byte offsets (one
 instead of concatenating a fresh copy first.
 
 **Runner** — an inference backend behind `RealEsrganInferenceRunner`
-(worker with ORT session or native Vulkan host via
+(worker with ORT session, own WGSL SR engine, or native Vulkan host via
 `runFrame`/`runFrameRgba`). Runners are selected via the **Runner Broker**
 (`src/core/realesrgan-runner-broker.ts`): native-first with
-retry cooldown, worker fallback, E2E override. The interface carries its
+retry cooldown, then the WGSL SR runner, then worker fallback, E2E override. The interface carries its
 capabilities (target downscale, `maxInFlight`, RGBA fast path) as
 declared optional members — no duck typing. Longevity: runners
 are process-lifetime singletons of the broker; a runner-guard death verdict
@@ -76,6 +76,22 @@ discards the cache and re-selects on the next resolve. Policy and
 statistics vocabulary says **Runner**, not "worker" (the ORT worker is
 one adapter among several); only adapter-specific names (worker client,
 worker protocol) stay with the worker.
+
+**WGSL SR Runner** — the own WGSL inference engine
+(`src/core/realesrgan-wgpu-engine.ts`, adapter in
+`realesrgan-wgpu-runner.ts`): the exported AnimeVideo x4 graph (18 convs,
+17 PReLUs, DepthToSpace, nearest resize, add, clip) as tap-major f16 WGSL
+conv kernels with fused PReLU, ping-pong feature buffers, and a fused
+final stage. Weights come from `realesrgan-wgsl-weights.bin`, exported by
+`scripts/export-realesrgan-wgsl.mjs` from the fp32 ONNX (metadata in
+`src/shared/generated-wgsl-sr.ts`); the file is verified by
+`check:presets`. Measured on an RX 6750 XT at 853x480: 41.7 ms end to end
+against 155.8 ms for the ORT fp32 session and 104 ms for ORT fp16 with
+GPU-buffer outputs, PSNR about 48 dB against the ORT fp32 output. One
+non-obvious kernel cost: addressing weights through a uniform-carried
+base offset inside the inner loop measured 4x slower than a zero base
+with per-layer weight buffers, so each layer owns a weight buffer and
+the kernel reads weights from offset zero.
 
 **Runner Guard** — the failover policy (`src/core/realesrgan-runner-guard.ts`):
 transient timeouts get a budget, permanent errors and
@@ -139,8 +155,9 @@ exactly on a rounding boundary (about 0.02% of bytes on random data).
 **Precision (Auto)** — the model variant automatically chosen per device/EP;
 no user setting (`realesrganPrecision` removed). Policy in
 `setupRealEsrganBrowserRuntime()`/`RealEsrganExecutionConfig`: native
-Vulkan host → fp16 storage (own model); ORT worker (WebGPU) → fp16
-model first (paired per shape by the model-asset module, GPU-buffer
+Vulkan host → fp16 storage (own model); own WGSL SR engine → fp16
+compute (exported weights, see **WGSL SR Runner**); ORT worker (WebGPU) →
+fp16 model first (paired per shape by the model-asset module, GPU-buffer
 outputs preferred), falling back to the fp32 reference model when the
 fp16 session fails to compile or run; main-thread session → int8. The
 worker fp16 preference measured on an RX 6750 XT (ORT WebGPU, dynamic

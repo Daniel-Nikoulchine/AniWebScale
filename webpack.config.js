@@ -52,6 +52,7 @@ module.exports = (env, argv) => {
     ...Object.values(realEsrganAssets.classToInt8ModelFile),
     ...Object.values(realEsrganAssets.classToFp16ModelFile ?? {}),
     'SOURCE_REVISION.json',
+    'realesrgan-wgsl-weights.bin',
   ].map(file => ({ from: `models/realesrgan/${file}`, to: `models/realesrgan/${file}` }));
 
   if (isE2EBuild) {

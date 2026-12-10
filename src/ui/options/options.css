@@ -103,7 +103,8 @@ button { min-height: 40px; border: 1px solid var(--outline-variant); border-radi
 .status-badge.unavailable { color: var(--ink-soft); background: var(--surface-container); }
 :root.dark .status-badge.available { color: #b8e6d8; }
 
-.diagnostics-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.diagnostics-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 14px; }
+.diagnostics-actions button { align-self: flex-end; }
 .diagnostics-actions button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--outline-variant)); background: transparent; }
 .diagnostics-actions button.danger:hover:not(:disabled) { background: var(--pink-soft); }
 .help-link { margin: 14px 0 0; }

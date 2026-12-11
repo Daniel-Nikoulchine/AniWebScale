@@ -87,7 +87,7 @@ std::optional<std::uint64_t> output_fingerprint(
 
 int main() {
   expect(anime4k::models::effects().size() == 13, "model package exposes the Anime4K effects");
-  expect(anime4k::models::presets().size() == 18, "model package exposes all 18 native upscale presets");
+  expect(anime4k::models::presets().size() == 27, "model package exposes all 27 native upscale presets");
 
   D3D_FEATURE_LEVEL feature_level{};
   ComPtr<ID3D11Device> device;
@@ -225,6 +225,6 @@ int main() {
     std::cerr << failures << " model pipeline test(s) failed\n";
     return EXIT_FAILURE;
   }
-  std::cout << "All 18 native Anime4K model graphs executed successfully\n";
+  std::cout << "All 27 native Anime4K model graphs executed successfully\n";
   return EXIT_SUCCESS;
 }

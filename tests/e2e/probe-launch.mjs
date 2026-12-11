@@ -6,7 +6,8 @@ import path from 'node:path';
 import { chromium } from '@playwright/test';
 
 const exe = chromium.executablePath();
-console.log(`[probe] executable: ${exe} exists=${existsSync(exe)}`);
+const extensionPath = path.join(process.cwd(), 'dist-chrome');
+console.log(`[probe] executable exists=${existsSync(exe)} manifest=${existsSync(path.join(extensionPath, 'manifest.json'))}`);
 
 function withTimeout(promise, ms, label) {
   return Promise.race([
@@ -28,19 +29,39 @@ async function tryLaunch(label, options) {
   }
 }
 
-const headedPlain = await tryLaunch('headed-plain', { executablePath: exe, channel: 'chromium', headless: false });
-if (headedPlain) await headedPlain.close().catch(() => {});
+const extArgs = [
+  `--disable-extensions-except=${extensionPath}`,
+  `--load-extension=${extensionPath}`,
+  '--lang=en-US',
+  '--autoplay-policy=no-user-gesture-required',
+];
+const gpuArgs = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'];
 
-const headedNoSandbox = await tryLaunch('headed-nosandbox', {
+for (let attempt = 1; attempt <= 3; attempt += 1) {
+  const ctx = await tryLaunch(`headed-exact-${attempt}`, {
+    executablePath: exe,
+    channel: 'chromium',
+    headless: false,
+    args: [...extArgs, ...gpuArgs],
+  });
+  if (ctx) await ctx.close().catch(() => {});
+}
+
+const extOnly = await tryLaunch('headed-ext-only', {
   executablePath: exe,
   channel: 'chromium',
   headless: false,
-  args: ['--no-sandbox'],
+  args: extArgs,
 });
-if (headedNoSandbox) await headedNoSandbox.close().catch(() => {});
+if (extOnly) await extOnly.close().catch(() => {});
 
-const headedDefault = await tryLaunch('headed-default', { headless: false });
-if (headedDefault) await headedDefault.close().catch(() => {});
+const gpuOnly = await tryLaunch('headed-gpu-only', {
+  executablePath: exe,
+  channel: 'chromium',
+  headless: false,
+  args: gpuArgs,
+});
+if (gpuOnly) await gpuOnly.close().catch(() => {});
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -59,17 +80,11 @@ if (headlessCtx) {
   try {
     const page = await headlessCtx.newPage();
     await page.goto(`http://127.0.0.1:${port}/`);
-    const info = await withTimeout(page.evaluate(async () => {
+    const settle = await withTimeout(page.evaluate(async () => {
       if (!navigator.gpu) return 'no navigator.gpu';
       const adapter = await navigator.gpu.requestAdapter();
       if (!adapter) return 'adapter null';
-      const result = await adapter.requestAdapterInfo().catch(() => null);
-      return `adapter ok vendor=${result?.vendor} architecture=${result?.architecture} description=${result?.description}`;
-    }), 15_000, 'headless webgpu probe');
-    console.log(`[probe] headless-localhost: ${info}`);
-    const settle = await withTimeout(page.evaluate(async () => {
-      const adapter = await navigator.gpu.requestAdapter();
-      if (!adapter) return 'no adapter';
+      const info = adapter.info ?? {};
       const device = await adapter.requestDevice();
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
@@ -81,7 +96,7 @@ if (headlessCtx) {
       pass.end();
       device.queue.submit([encoder.finish()]);
       await device.queue.onSubmittedWorkDone();
-      return 'submitted work settled';
+      return `settled vendor=${info.vendor} architecture=${info.architecture} description=${info.description}`;
     }).catch(error => `compute failed: ${String(error).split('\n')[0]}`), 20_000, 'headless compute probe');
     console.log(`[probe] headless-localhost: ${settle}`);
   } catch (error) {

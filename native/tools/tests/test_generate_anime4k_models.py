@@ -35,12 +35,12 @@ class GeneratorTests(unittest.TestCase):
         )
         self.assertEqual(207, self.manifest["counts"]["compute_passes"])
 
-    def test_all_18_presets_reference_real_effects(self) -> None:
+    def test_all_27_presets_reference_real_effects(self) -> None:
         available = {effect["id"] for effect in self.manifest["effect_variants"]}
         available.update(effect["id"] for effect in self.manifest["shared_effects"])
         presets = self.manifest["presets"]
-        self.assertEqual(18, len(presets))
-        self.assertEqual(18, len({preset["id"] for preset in presets}))
+        self.assertEqual(27, len(presets))
+        self.assertEqual(27, len({preset["id"] for preset in presets}))
         for preset in presets:
             self.assertTrue(set(preset["effects"]).issubset(available))
 
@@ -64,23 +64,28 @@ class GeneratorTests(unittest.TestCase):
             "Upscale": "upscale",
             "DenoiseUpscale": "denoise_upscale",
         }
-        actual = {}
-        canonical_modes = set(graph["modes"])
-        for preset in self.manifest["presets"]:
-            if preset["mode"] not in canonical_modes:
-                continue
-            quality = preset["quality"].lower()
-            actual[preset["id"]] = [
-                "clamp" if effect == "clamp" else effect.removesuffix(f"_{quality}")
-                for effect in preset["effects"]
-            ]
-        self.assertEqual(
-            {
-                preset_id: [step_to_family[step] for step in steps]
-                for preset_id, steps in expected.items()
-            },
-            actual,
-        )
+        lower_quality = {"UL": "VL", "VL": "M", "M": "M"}
+        expected_effects = {}
+        for mode, steps in graph["modes"].items():
+            for quality in graph["qualities"]:
+                effect_ids = []
+                past_first_upscale = False
+                for step in steps:
+                    family = step_to_family[step]
+                    step_quality = (
+                        lower_quality[quality]
+                        if mode.endswith("_FAST") and past_first_upscale
+                        else quality
+                    )
+                    effect_ids.append(
+                        "clamp" if family == "clamp" else f"{family}_{step_quality.lower()}"
+                    )
+                    if family in ("upscale", "denoise_upscale"):
+                        past_first_upscale = True
+                expected_effects[f"{mode}_{quality}"] = effect_ids
+        actual = {preset["id"]: preset["effects"] for preset in self.manifest["presets"]}
+        self.assertEqual(expected_effects, actual)
+        self.assertEqual(set(expected), set(actual))
 
     def test_generated_shaders_have_complete_sm5_bindings(self) -> None:
         hlsl_files = {

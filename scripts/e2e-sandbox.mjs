@@ -39,6 +39,13 @@ function parseArgs(argv) {
 }
 
 const { type, command } = parseArgs(process.argv.slice(2));
+
+if (process.platform === 'win32' && command[0] === 'playwright') {
+  const cliPath = path.join(workspace, 'node_modules', '@playwright', 'test', 'cli.js');
+  if (existsSync(cliPath)) {
+    command.splice(0, 1, process.execPath, cliPath);
+  }
+}
 const useBwrap = process.env.E2E_NO_BWRAP !== '1' && which('bwrap');
 const useXvfb = type === 'firefox' && process.env.E2E_USE_XVFB === '1' && which('xvfb-run') && which('Xvfb');
 

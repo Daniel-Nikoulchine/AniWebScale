@@ -7,7 +7,6 @@ import { chromium } from '@playwright/test';
 
 const exe = chromium.executablePath();
 const extensionPath = path.join(process.cwd(), 'dist-chrome');
-const extensionId = 'dlomjcbmgkfaebhplgoihbjfclaagike';
 console.log(`[probe] executable exists=${existsSync(exe)} manifest=${existsSync(path.join(extensionPath, 'manifest.json'))}`);
 
 function withTimeout(promise, ms, label) {
@@ -17,50 +16,79 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
+async function tryLaunch(label, options) {
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'probe-profile-'));
+  const started = Date.now();
+  try {
+    const context = await withTimeout(chromium.launchPersistentContext(profile, options), 20_000, label);
+    console.log(`[probe] ${label}: launch OK in ${Date.now() - started}ms`);
+    return context;
+  } catch (error) {
+    console.log(`[probe] ${label}: FAILED after ${Date.now() - started}ms: ${String(error).split('\n')[0]}`);
+    return null;
+  }
+}
+
+const extArgs = [
+  `--disable-extensions-except=${extensionPath}`,
+  `--load-extension=${extensionPath}`,
+  '--lang=en-US',
+  '--autoplay-policy=no-user-gesture-required',
+];
+const gpuArgs = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'];
+
+for (let attempt = 1; attempt <= 2; attempt += 1) {
+  const ctx = await tryLaunch(`headed-exact-${attempt}`, {
+    executablePath: exe,
+    channel: 'chromium',
+    headless: false,
+    args: [...extArgs, ...gpuArgs],
+  });
+  if (ctx) await ctx.close().catch(() => {});
+}
+
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html' });
-  res.end('<!doctype html><title>probe</title><video id="v" muted></video>');
+  res.end('<!doctype html><title>probe</title>probe');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
 
-const profile = await mkdtemp(path.join(os.tmpdir(), 'probe-profile-'));
-const started = Date.now();
-try {
-  const context = await withTimeout(chromium.launchPersistentContext(profile, {
-    executablePath: exe,
-    channel: 'chromium',
-    headless: true,
-    locale: 'en-US',
-    viewport: { width: 1280, height: 900 },
-    args: [
-      `--disable-extensions-except=${extensionPath}`,
-      `--load-extension=${extensionPath}`,
-      '--lang=en-US',
-      '--autoplay-policy=no-user-gesture-required',
-      '--enable-unsafe-webgpu',
-      '--ignore-gpu-blocklist',
-    ],
-  }), 30_000, 'headless-exact');
-  console.log(`[probe] headless-exact: launch OK in ${Date.now() - started}ms workers=${context.serviceWorkers().length}`);
-
-  const optionsPage = await context.newPage();
-  await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
-  await optionsPage.waitForTimeout(3_000);
-  console.log(`[probe] headless-exact: after options page workers=${context.serviceWorkers().map(w => w.url()).join(',') || '(none)'}`);
-  await optionsPage.close();
-
-  const page = await context.newPage();
-  await page.goto(`http://127.0.0.1:${port}/`);
+const headlessCtx = await tryLaunch('headless-exact', {
+  executablePath: exe,
+  channel: 'chromium',
+  headless: true,
+  args: [...extArgs, ...gpuArgs],
+});
+if (headlessCtx) {
   try {
-    await page.waitForSelector('[data-anime4k-overlay-host]', { state: 'attached', timeout: 15_000 });
-    console.log('[probe] headless-exact: overlay injected');
-  } catch {
-    console.log(`[probe] headless-exact: overlay NOT injected workers=${context.serviceWorkers().map(w => w.url()).join(',') || '(none)'}`);
+    const page = await headlessCtx.newPage();
+    await page.goto(`http://127.0.0.1:${port}/`);
+    const settle = await withTimeout(page.evaluate(async () => {
+      if (!navigator.gpu) return 'no navigator.gpu';
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) return 'adapter null';
+      const device = await adapter.requestDevice();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(await device.createComputePipelineAsync({
+        layout: 'auto',
+        compute: { module: device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' }) },
+      }));
+      pass.dispatchWorkgroups(1);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      return `settled vendor=${adapter.info?.vendor} architecture=${adapter.info?.architecture}`;
+    }).catch(error => `compute failed: ${String(error).split('\n')[0]}`), 20_000, 'headless compute probe');
+    console.log(`[probe] headless-exact: ${settle}`);
+    const popup = await headlessCtx.newPage();
+    await popup.goto('chrome-extension://dlomjcbmgkfaebhplgoihbjfclaagike/popup.html');
+    console.log(`[probe] headless-exact: popup page OK workers=${headlessCtx.serviceWorkers().length}`);
+  } catch (error) {
+    console.log(`[probe] headless-exact: probe FAILED: ${String(error).split('\n')[0]}`);
   }
-  await context.close();
-} catch (error) {
-  console.log(`[probe] headless-exact: FAILED after ${Date.now() - started}ms: ${String(error).split('\n')[0]}`);
+  await headlessCtx.close().catch(() => {});
 }
 
 server.close();

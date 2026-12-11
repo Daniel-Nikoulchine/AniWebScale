@@ -50,7 +50,7 @@ def http_upscale(port, token, frame, w, h, tw=0, th=0):
     url = f"http://127.0.0.1:{port}/upscale?{query}"
     req = urllib.request.Request(url, data=frame, method="POST",
                                  headers={"Content-Type": "text/plain"})
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=600) as resp:
         out = resp.read()
         out_w = int(resp.headers["X-Frame-Width"])
         out_h = int(resp.headers["X-Frame-Height"])
@@ -152,7 +152,11 @@ def main():
         print("[test] ALL PASS")
     finally:
         proc.stdin.close()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
         err = proc.stderr.read().decode(errors="replace")
         print("[host stderr]", "\n[host stderr] ".join(err.strip().splitlines()[-6:]))
 

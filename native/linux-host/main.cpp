@@ -681,7 +681,8 @@ int main(int argc, char** argv) {
         if (idle_timeout_s > 0) {
             const uint64_t idle_ms = core.idle_ms();
             const uint64_t budget_ms = (uint64_t)idle_timeout_s * 1000;
-            if (idle_ms >= budget_ms) {
+            const bool expired = idle_ms >= budget_ms;
+            if (expired && !core.busy()) {
                 fprintf(stderr, "[host] idle timeout after %llu ms (%llu frames served): exiting, browser re-spawns on next frame\n",
                         (unsigned long long)idle_ms,
                         (unsigned long long)core.frames_served());
@@ -689,9 +690,9 @@ int main(int argc, char** argv) {
                         core.device()->get_heap_budget(), core.heap_budget_start_mb());
                 break;
             }
-            read_deadline_ms = steady_ms() + (budget_ms - idle_ms);
+            if (!expired) read_deadline_ms = steady_ms() + (budget_ms - idle_ms);
             struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
-            const uint64_t wait_ms = budget_ms - idle_ms;
+            const uint64_t wait_ms = expired ? 1000ULL : budget_ms - idle_ms;
             int pr = poll(&pfd, 1, wait_ms > 60000ULL ? 60000 : (int)wait_ms);
             if (pr == 0) continue;
             if (pr < 0) {

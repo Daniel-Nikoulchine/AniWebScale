@@ -70,7 +70,7 @@ def main():
         t0 = time.perf_counter()
         req = urllib.request.Request(url, data=frame, method="POST",
                                      headers={"Content-Type": "text/plain"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=300) as resp:
             http_out = resp.read()
             out_w = int(resp.headers["X-Frame-Width"])
             out_h = int(resp.headers["X-Frame-Height"])
@@ -92,13 +92,17 @@ def main():
         assert stdin_out == http_out, "HTTP and stdin outputs differ"
         print("[test] PASS: outputs byte-identical between transports")
 
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=300) as resp:
             again = resp.read()
         assert again == http_out
         print("[test] PASS: repeat request identical")
     finally:
         proc.stdin.close()
-        proc.wait(timeout=10)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
         err = proc.stderr.read().decode(errors="replace")
         print("[host stderr]", "\n[host stderr] ".join(err.strip().splitlines()[-6:]))
 

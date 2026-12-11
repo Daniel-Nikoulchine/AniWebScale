@@ -44,6 +44,9 @@ public:
                      std::vector<unsigned char>& out, int& out_w, int& out_h,
                      std::string& err_msg, const std::string& engine = "",
                      std::string* err_stage = nullptr) {
+        in_flight_.fetch_add(1, std::memory_order_relaxed);
+        note_activity();
+        InFlightGuard in_flight_guard{*this};
         std::lock_guard<std::mutex> lock(upscale_mutex_);
         if (err_stage != nullptr && err_stage->empty()) *err_stage = "upload";
         bool ok = false;
@@ -96,6 +99,7 @@ public:
     void note_activity() { last_activity_ms_.store(now_ms(), std::memory_order_relaxed); }
     uint64_t idle_ms() const { return now_ms() - last_activity_ms_.load(std::memory_order_relaxed); }
     uint64_t frames_served() const { return frames_served_.load(std::memory_order_relaxed); }
+    bool busy() const { return in_flight_.load(std::memory_order_relaxed) > 0; }
 
     ncnn::VulkanDevice* device() const { return runtime_.device(); }
     ncnn::VkAllocator* blob_allocator() const { return runtime_.blob_allocator(); }
@@ -177,9 +181,15 @@ private:
     std::vector<unsigned char> fp32_scaled_;
     TiledComposer tiled_composer_;
 
+    struct InFlightGuard {
+        UpscaleCore& core;
+        ~InFlightGuard() { core.in_flight_.fetch_sub(1, std::memory_order_relaxed); }
+    };
+
     std::mutex upscale_mutex_;
     std::atomic<uint64_t> last_activity_ms_{now_ms()};
     std::atomic<uint64_t> frames_served_{0};
+    std::atomic<int> in_flight_{0};
 };
 
 }

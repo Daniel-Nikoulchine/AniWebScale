@@ -7,6 +7,7 @@ import { chromium } from '@playwright/test';
 
 const exe = chromium.executablePath();
 const extensionPath = path.join(process.cwd(), 'dist-chrome');
+const extensionId = 'dlomjcbmgkfaebhplgoihbjfclaagike';
 console.log(`[probe] executable exists=${existsSync(exe)} manifest=${existsSync(path.join(extensionPath, 'manifest.json'))}`);
 
 function withTimeout(promise, ms, label) {
@@ -18,7 +19,7 @@ function withTimeout(promise, ms, label) {
 
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html' });
-  res.end('<!doctype html><title>probe</title>probe');
+  res.end('<!doctype html><title>probe</title><video id="v" muted></video>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const port = server.address().port;
@@ -41,36 +42,22 @@ try {
       '--ignore-gpu-blocklist',
     ],
   }), 30_000, 'headless-exact');
-  console.log(`[probe] headless-exact: launch OK in ${Date.now() - started}ms`);
-  const swStarted = Date.now();
-  try {
-    const worker = await withTimeout(context.waitForEvent('serviceworker', { timeout: 15_000 }), 16_000, 'serviceworker');
-    console.log(`[probe] headless-exact: service worker OK in ${Date.now() - swStarted}ms url=${worker.url()}`);
-  } catch (error) {
-    console.log(`[probe] headless-exact: service worker FAILED: ${String(error).split('\n')[0]} workers=${context.serviceWorkers().length}`);
-  }
+  console.log(`[probe] headless-exact: launch OK in ${Date.now() - started}ms workers=${context.serviceWorkers().length}`);
+
+  const optionsPage = await context.newPage();
+  await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
+  await optionsPage.waitForTimeout(3_000);
+  console.log(`[probe] headless-exact: after options page workers=${context.serviceWorkers().map(w => w.url()).join(',') || '(none)'}`);
+  await optionsPage.close();
+
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${port}/`);
-  const info = await withTimeout(page.evaluate(async () => {
-    const gpu = !navigator.gpu ? 'no navigator.gpu' : await (async () => {
-      const adapter = await navigator.gpu.requestAdapter();
-      if (!adapter) return 'adapter null';
-      const device = await adapter.requestDevice();
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(await device.createComputePipelineAsync({
-        layout: 'auto',
-        compute: { module: device.createShaderModule({ code: '@compute @workgroup_size(1) fn main() {}' }) },
-      }));
-      pass.dispatchWorkgroups(1);
-      pass.end();
-      device.queue.submit([encoder.finish()]);
-      await device.queue.onSubmittedWorkDone();
-      return `settled vendor=${adapter.info?.vendor} architecture=${adapter.info?.architecture}`;
-    })();
-    return `gpu=${gpu} fullscreenEnabled=${document.fullscreenEnabled} secureContext=${window.isSecureContext}`;
-  }).catch(error => `probe failed: ${String(error).split('\n')[0]}`), 25_000, 'headless page probe');
-  console.log(`[probe] headless-exact: ${info}`);
+  try {
+    await page.waitForSelector('[data-anime4k-overlay-host]', { state: 'attached', timeout: 15_000 });
+    console.log('[probe] headless-exact: overlay injected');
+  } catch {
+    console.log(`[probe] headless-exact: overlay NOT injected workers=${context.serviceWorkers().map(w => w.url()).join(',') || '(none)'}`);
+  }
   await context.close();
 } catch (error) {
   console.log(`[probe] headless-exact: FAILED after ${Date.now() - started}ms: ${String(error).split('\n')[0]}`);

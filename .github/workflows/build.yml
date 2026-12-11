@@ -169,13 +169,6 @@ jobs:
       - name: Ensure Rust wasm target
         run: rustup target add wasm32-unknown-unknown
 
-      - name: Probe Chromium launch
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .tmp/ms-playwright
-        run: |
-          npm run build:chrome
-          node tests/e2e/probe-launch.mjs
-
       - name: Chrome extension E2E
         env:
           ANIME4K_REQUIRE_E2E_CAPABILITIES: "1"

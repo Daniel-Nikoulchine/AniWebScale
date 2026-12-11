@@ -92,7 +92,7 @@ def max_channel_diff(a, b):
 
 
 def main():
-    proc = subprocess.Popen([HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    proc = subprocess.Popen([HOST, "--idle-timeout", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     try:
         framed(proc, {"type": "hello", "protocolVersion": 3, "requestId": "h1"})

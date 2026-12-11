@@ -27,7 +27,7 @@
     "nativeMessaging"
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'"
   },
   "optional_host_permissions": [
     "http://*/*",

@@ -58,6 +58,10 @@ for (const definition of sources) {
     const generated = `/* Generated model shard. Do not edit. */\nexport default ${JSON.stringify(values[name])};\n`;
     const current = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : null;
     if (current === generated) continue;
+    if (checkOnly && current === null) {
+      console.warn(`anime4k models: ${filename} is a git-ignored build output not present in this checkout, skipping freshness check.`);
+      continue;
+    }
     if (checkOnly) {
       throw new Error(`Generated model shard ${filename} is out of date. Run npm run generate:model-shards.`);
     }

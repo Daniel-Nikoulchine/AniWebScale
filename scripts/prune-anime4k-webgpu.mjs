@@ -145,12 +145,15 @@ for (const [bundleName, exportNames] of Object.entries(bundles)) {
   const { generated, retainedCount } = renderBundle(exportNames);
   const current = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : null;
   if (current !== generated) {
-    if (checkOnly) {
+    if (checkOnly && current === null) {
+      console.warn(`anime4k-webgpu/${bundleName}: git-ignored build output not present in this checkout, skipping freshness check.`);
+    } else if (checkOnly) {
       throw new Error(`The ${bundleName} anime4k-webgpu bundle is out of date. Run npm run generate:anime4k-vendor.`);
+    } else {
+      fs.mkdirSync(outputDirectory, { recursive: true });
+      fs.writeFileSync(outputPath, generated);
+      changed = true;
     }
-    fs.mkdirSync(outputDirectory, { recursive: true });
-    fs.writeFileSync(outputPath, generated);
-    changed = true;
   }
   console.log(`anime4k-webgpu/${bundleName}: retained ${retainedCount} modules (${generated.length} bytes)`);
 }

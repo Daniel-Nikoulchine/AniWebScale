@@ -241,6 +241,7 @@ test('presents enhancement modes with readable names and relevant controls', asy
     expect(await mode.locator('option').evaluateAll((options) =>
       options.every((option) => (option as HTMLOptionElement).title.length > 0),
     )).toBe(true);
+    await popup.locator('[data-view="advanced"]').click();
     await expect(popup.locator('#extension-enabled')).toBeChecked();
     await expect(popup.getByText('make every frame sparkle', { exact: true })).toHaveCount(0);
     await expect(popup.locator('.badge')).toHaveCount(0);

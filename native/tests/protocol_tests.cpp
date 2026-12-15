@@ -76,7 +76,7 @@ void test_request_validation() {
       R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","captureX":10,"captureWidth":1280,"captureHeight":720})");
   expect(!anime4k::protocol::validate_browser_request(incomplete_crop).valid, "incomplete capture region is rejected");
   auto stale_protocol_version = parse_or_fail(
-      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M"})");
+      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M"})");
   expect(!anime4k::protocol::validate_browser_request(stale_protocol_version).valid,
       "protocol v3 requests are rejected");
   auto update_configuration = parse_or_fail(

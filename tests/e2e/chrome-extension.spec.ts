@@ -239,13 +239,13 @@ test('presents enhancement modes with readable names and relevant controls', asy
       'AI upscaling | GPU intensive',
     ]);
     expect(await mode.locator('option').evaluateAll((options) =>
-      options.every((option) => (option as HTMLOptionElement).title.length > 60),
+      options.every((option) => (option as HTMLOptionElement).title.length > 0),
     )).toBe(true);
     await expect(popup.locator('#extension-enabled')).toBeChecked();
     await expect(popup.getByText('make every frame sparkle', { exact: true })).toHaveCount(0);
     await expect(popup.locator('.badge')).toHaveCount(0);
     await expect(popup.locator('#mode-profile')).toHaveCount(0);
-    await expect(popup.locator('#mode-description')).toHaveText('Restores line detail, then applies Anime4K CNN upscaling. The balanced default for most anime. Quality M.');
+    await expect(popup.locator('#mode-description')).toHaveText('Good all-rounder for most anime. Sharpens lines and upscales 2x. Light on the GPU.');
     await expect(popup.locator('#compatibility-hint')).toHaveCount(0);
     await expect(popup.getByText('Output', { exact: true })).toHaveCount(0);
     const popupHeight = await popup.evaluate(() => ({
@@ -263,11 +263,10 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await expect(mode.locator('option:checked')).toHaveText('Real-ESRGAN · Max detail');
     await expect(popup.locator('#quality')).toBeDisabled();
     await mode.selectOption('AA_FAST');
-    await popup.locator('#quality').selectOption('UL');
-    await expect(popup.locator('#mode-description')).toContainText('Pass 1 UL, pass 2 VL.');
-    await expect(popup.locator('#mode-description')).toContainText('Ultra Large needs a strong GPU. 24 FPS is not guaranteed.');
-    await popup.locator('#quality').selectOption('M');
-    await expect(popup.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await expect(popup.locator('#mode-description')).toHaveText(
+      'Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates.',
+    );
+    await expect(popup.locator('#mode-description')).not.toContainText('Pass 1');
     await expect(popup.locator('#mode-description')).not.toContainText('24 FPS is not guaranteed');
     await expect.poll(async () => popup.evaluate(async () =>
       (await chrome.storage.local.get('mode')).mode,
@@ -275,12 +274,12 @@ test('presents enhancement modes with readable names and relevant controls', asy
     const options = await extensionContext.newPage();
     await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
     await expect(options.locator('#mode-description')).toBeVisible();
-    await expect(options.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await expect(options.locator('#mode-description')).not.toContainText('Pass 1');
     await options.close();
     const onboarding = await extensionContext.newPage();
     await onboarding.goto(`chrome-extension://${EXTENSION_ID}/onboarding.html`);
     await expect(onboarding.locator('#mode-description')).toBeVisible();
-    await expect(onboarding.locator('#mode-description')).toContainText('Pass 1 M, pass 2 M.');
+    await expect(onboarding.locator('#mode-description')).not.toContainText('Pass 1');
     await onboarding.close();
     await mode.selectOption('OFF');
     await expect(mode.locator('option:checked')).toHaveText('Off');

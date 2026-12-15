@@ -184,7 +184,7 @@ bool CaptureRenderer::initialize_d3d(std::string& error) {
   if (device_ != nullptr) {
     const HRESULT removal_reason = device_->GetDeviceRemovedReason();
     const bool complete = context_ != nullptr && vertex_shader_ != nullptr && present_shader_ != nullptr
-        && sampler_ != nullptr && winrt_device_ != nullptr && anime4k_pipeline_ != nullptr
+        && sampler_ != nullptr && winrt_device_ != nullptr && anime4k_pipeline_ != nullptr;
     if (!d3d::requires_device_recreation(S_OK, removal_reason) && complete) return true;
     if (FAILED(removal_reason)) {
       win32::debug_log(

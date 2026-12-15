@@ -1,7 +1,8 @@
 import type { EnhancementMode } from '../types';
 import { isProcessingEnabled, isQualityTier, modeUsesQuality } from '../shared/presets';
 import { renderModeDescription } from './mode-select';
-import { syncQualitySegments } from './enhancement-controls';
+import { profileForSettings, syncProfileSegments, syncQualitySegments, type MixedViewControls } from './enhancement-controls';
+import { message } from './i18n';
 
 interface ModeUiElements {
   mode: HTMLSelectElement;
@@ -10,6 +11,7 @@ interface ModeUiElements {
   realesrganCap?: HTMLSelectElement | undefined;
   frameGeneration: HTMLInputElement;
   description?: HTMLElement;
+  mixedView?: MixedViewControls | undefined;
   nativeWarning?: HTMLElement;
   compatibilityHint?: HTMLElement;
 }
@@ -49,9 +51,20 @@ export function refreshModeUi(elements: ModeUiElements): void {
     }
   }
 
+  const selectedQuality = isQualityTier(elements.quality.value) ? elements.quality.value : 'M';
   if (elements.description) {
-    const selectedQuality = isQualityTier(elements.quality.value) ? elements.quality.value : 'M';
     renderModeDescription(selectedMode, elements.description, selectedQuality);
+  }
+  if (elements.mixedView) {
+    syncProfileSegments(elements.mixedView.profileButtons, selectedMode, selectedQuality);
+    if (!elements.mixedView.isAdvanced()
+      && profileForSettings(selectedMode, selectedQuality) === null
+      && elements.description) {
+      elements.description.textContent = message(
+        'profileCustomDescription',
+        'Custom setting from Advanced. Choose a profile here or keep your setting.',
+      );
+    }
   }
   if (elements.nativeWarning) {
     elements.nativeWarning.style.display = !processingDisabled

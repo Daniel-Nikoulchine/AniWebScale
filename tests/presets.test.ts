@@ -161,6 +161,18 @@ describe('official Anime4K presets', () => {
     expect(resolveEnhancementGraph('REALESRGAN', 'M')[0].params).toMatchObject({
       maxInferenceHeight: 480,
     });
+    expect(resolveEnhancementGraph('REALESRGAN', 'M', 720)[0].params).toMatchObject({
+      maxInferenceHeight: 720,
+    });
+    expect(resolveEnhancementGraph('REALESRGAN', 'M', 1080)[0].params).toMatchObject({
+      maxInferenceHeight: 1080,
+    });
+    expect(resolveEnhancementGraph('REALESRGAN', 'M', 1440)[0].params).toMatchObject({
+      maxInferenceHeight: 1440,
+    });
+    expect(resolveEnhancementGraph('REALESRGAN', 'M', 2160)[0].params).toMatchObject({
+      maxInferenceHeight: 2160,
+    });
     expect(resolveEnhancementGraph('REALESRGAN', 'M', 432)[0].params).toMatchObject({
       maxInferenceHeight: 432,
     });

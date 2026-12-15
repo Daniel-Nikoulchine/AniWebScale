@@ -8,7 +8,7 @@ import {
   ANIME4K_MODES as GENERATED_ANIME4K_MODES,
   QUALITY_TIERS as GENERATED_QUALITY_TIERS,
 } from './generated-preset-graph';
-import { REALESRGAN_CAP_LADDER, type RealEsrganCapHeight } from './realesrgan-auto-cap';
+import type { RealEsrganCapHeight } from './realesrgan-auto-cap';
 
 export const ANIME4K_MODES: readonly Anime4KMode[] = GENERATED_ANIME4K_MODES;
 export const QUALITY_TIERS: readonly QualityTier[] = GENERATED_QUALITY_TIERS;
@@ -21,7 +21,7 @@ export const ENHANCEMENT_MODES: readonly EnhancementMode[] = [
   ...AI_UPSCALE_MODES,
 ];
 
-export const DEFAULT_REALESRGAN_CAP_HEIGHT: RealEsrganCapHeight = REALESRGAN_CAP_LADDER[0];
+export const DEFAULT_REALESRGAN_CAP_HEIGHT: RealEsrganCapHeight = 480;
 
 export const MODE_TO_ID: Record<EnhancementMode, string> = {
   OFF: 'disabled',

@@ -40,6 +40,8 @@ describe('knobStorageFromBridge', () => {
   });
 
   it('capHeight: numbers pass through unchanged', () => {
+    expect(knobStorageFromBridge(byEnv['E2E_CAP_HEIGHT']!, 2160)).toEqual({ realesrganCapHeight: 2160 });
+    expect(knobStorageFromBridge(byEnv['E2E_CAP_HEIGHT']!, 720)).toEqual({ realesrganCapHeight: 720 });
     expect(knobStorageFromBridge(byEnv['E2E_CAP_HEIGHT']!, 432)).toEqual({ realesrganCapHeight: 432 });
     expect(knobStorageFromBridge(byEnv['E2E_CAP_HEIGHT']!, 360)).toEqual({ realesrganCapHeight: 360 });
     expect(knobStorageFromBridge(byEnv['E2E_CAP_HEIGHT']!, undefined)).toBeNull();

@@ -26,7 +26,7 @@ function makeControls(): RenderControlElements {
     mode: makeSelect(['OFF', 'A', 'B']),
     quality: makeSelect(['M', 'VL', 'UL']),
     backend: makeSelect(['auto', 'webgpu', 'native']),
-    realesrganCap: makeSelect(['480', '432', '405', '360']),
+    realesrganCap: makeSelect(['2160', '1440', '1080', '720', '480', '432', '405', '360']),
     statistics,
     frameGeneration,
   };

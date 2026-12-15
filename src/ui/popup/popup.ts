@@ -22,10 +22,9 @@ async function initPopup(): Promise<void> {
   await initI18n();
   localizeDocument();
 
-  const controls = renderEnhancementSelects(
-    document.getElementById('enhancement-controls') as HTMLDivElement,
-  );
-  const { mode, quality, backend, realesrganCap, description: modeDescription } = controls;
+  const enhancementRoot = document.getElementById('enhancement-controls') as HTMLDivElement;
+  const controls = renderEnhancementSelects(enhancementRoot, 'A', { mixedView: true });
+  const { mode, quality, backend, realesrganCap, description: modeDescription, mixedView } = controls;
   const extensionEnabled = renderToggle(
     document.getElementById('extension-toggle') as HTMLDivElement,
     {
@@ -139,7 +138,9 @@ async function initPopup(): Promise<void> {
     frameGeneration,
     description: modeDescription,
     nativeWarning,
+    mixedView,
   });
+  enhancementRoot.addEventListener('mixedviewchange', updateModeUi);
 
   let refreshRevision = 0;
   async function refreshPopupSettings(): Promise<void> {

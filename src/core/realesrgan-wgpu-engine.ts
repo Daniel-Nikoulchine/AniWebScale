@@ -13,7 +13,7 @@ import { log } from '../utils/logger';
 const WORKGROUP_X = 16;
 const WORKGROUP_Y = 4;
 const UNIFORM_STRIDE_BYTES = 256;
-const MAX_INPUT_PIXELS = 1_048_576;
+export const MAX_INPUT_PIXELS = 1_048_576;
 const MAX_INPUT_DIM = 2048;
 
 const regionParams = `regions: array<vec4u, ${MAX_REGIONS + 1}>,`;

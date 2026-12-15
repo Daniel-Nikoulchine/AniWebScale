@@ -28,7 +28,7 @@ function makeFakeDevice() {
     createBindGroup: vi.fn(() => ({})),
     createPipelineLayout: vi.fn(() => ({})),
     createRenderPipeline: vi.fn(() => ({})),
-    createComputePipeline: vi.fn(() => { throw new Error('no compute support'); }),
+    createComputePipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => ({})) })),
     createShaderModule: vi.fn(() => ({})),
     createSampler: vi.fn(() => ({})),
     createTexture: vi.fn((descriptor: GPUTextureDescriptor) => {
@@ -167,6 +167,18 @@ describe('pipeline inference paths', () => {
     expect(runTexture).toHaveBeenCalledOnce();
     expect(texture.markPresented).toHaveBeenCalledWith(null);
     expect(pipeline.inferenceErrors).toBe(1);
+  });
+
+  it('uses the texture path only at or below the runner texture pixel limit', () => {
+    const runner = {
+      runFrame: vi.fn(async () => RESULT),
+      runTexture: vi.fn(async () => undefined),
+      maxTexturePixels: 2048,
+    };
+    const small = buildPipeline({ width: 32, height: 32, runner });
+    expect(small.textureFrame).not.toBeNull();
+    const large = buildPipeline({ width: 64, height: 64, runner });
+    expect(large.textureFrame).toBeNull();
   });
 
   it('runWorkerInference delegates to the runner through the guard', async () => {

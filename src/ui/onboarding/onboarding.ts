@@ -17,13 +17,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   localizeDocument();
   const finish = document.getElementById('finish') as HTMLButtonElement;
   const stored = await getSettings().catch(() => null);
+  const enhancementRoot = document.getElementById('enhancement-controls') as HTMLDivElement;
   const controls = renderEnhancementSelects(
-    document.getElementById('enhancement-controls') as HTMLDivElement,
+    enhancementRoot,
     stored?.mode ?? 'A',
-    { includeRealEsrganCap: false, qualityControl: 'segmented' },
+    { includeRealEsrganCap: false, qualityControl: 'segmented', mixedView: true },
   );
   renderComparePreview(document.getElementById('compare-preview') as HTMLDivElement);
-  const { mode, quality, backend, description } = controls;
+  const { mode, quality, backend, description, mixedView } = controls;
   if (stored) {
     quality.value = stored.quality;
     backend.value = stored.backend;
@@ -41,7 +42,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   language.addEventListener('change', () => {
     void setUiLanguage(language.value as UiLanguage).then(() => {
       localizeDocument();
-      refreshModeUi({ mode, quality, backend, frameGeneration, description });
+      refreshModeUi({ mode, quality, backend, frameGeneration, description, mixedView });
     });
   });
 
@@ -58,9 +59,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const updateModeUi = () => {
-    refreshModeUi({ mode, quality, backend, frameGeneration, description });
+    refreshModeUi({ mode, quality, backend, frameGeneration, description, mixedView });
     status.textContent = '';
   };
+  enhancementRoot.addEventListener('mixedviewchange', updateModeUi);
   mode.addEventListener('change', updateModeUi);
   quality.addEventListener('change', updateModeUi);
   backend.addEventListener('change', updateModeUi);

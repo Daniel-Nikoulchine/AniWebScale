@@ -2,6 +2,9 @@
   "advancedSettings": {
     "message": "Advanced settings"
   },
+  "advancedModeQuality": {
+    "message": "Mode and quality"
+  },
   "aiModeGroup": {
     "message": "AI upscaling | GPU intensive"
   },
@@ -37,6 +40,9 @@
   },
   "backendWebGpu": {
     "message": "WebGPU (hardware acceleration required)"
+  },
+  "backToSimpleSelection": {
+    "message": "← Back to simple selection"
   },
   "blocked": {
     "message": "Blocked"
@@ -89,6 +95,15 @@
   "enhancementMode": {
     "message": "Enhancement mode"
   },
+  "enhancementView": {
+    "message": "View"
+  },
+  "enhancementViewAdvanced": {
+    "message": "Advanced"
+  },
+  "enhancementViewSimple": {
+    "message": "Simple"
+  },
   "extensionDisabledStatus": {
     "message": "Extension disabled."
   },
@@ -112,6 +127,9 @@
   },
   "frameMotion2xEvenOff": {
     "message": "Motion-aware 2x, even while enhancement is off."
+  },
+  "imageEnhancement": {
+    "message": "Image enhancement"
   },
   "language": {
     "message": "Language"
@@ -209,6 +227,9 @@
   "onboardingTitle": {
     "message": "Sharper anime, in real time."
   },
+  "openAdvancedSelection": {
+    "message": "Advanced selection: Mode and quality"
+  },
   "optionsSavedNotApplied": {
     "message": "Settings saved, but could not be applied. Reload the video tab."
   },
@@ -217,6 +238,18 @@
   },
   "permissions": {
     "message": "Permissions"
+  },
+  "profileAiMax": {
+    "message": "AI Max"
+  },
+  "profileBalanced": {
+    "message": "Balanced"
+  },
+  "profileCustomDescription": {
+    "message": "Custom setting from Advanced. Choose a profile here or keep your setting."
+  },
+  "profileStrong": {
+    "message": "Strong"
   },
   "quality": {
     "message": "Quality"
@@ -386,11 +419,23 @@
   "realesrganCap": {
     "message": "Real-ESRGAN detail"
   },
+  "realesrganCap2160": {
+    "message": "2160p · 4K · Maximum detail"
+  },
+  "realesrganCap1440": {
+    "message": "1440p · Very high detail"
+  },
+  "realesrganCap1080": {
+    "message": "1080p · High detail"
+  },
+  "realesrganCap720": {
+    "message": "720p · Balanced detail"
+  },
   "realesrganCap480": {
-    "message": "480p · Maximum detail"
+    "message": "480p · Standard detail"
   },
   "realesrganCap432": {
-    "message": "432p · Balanced"
+    "message": "432p · Lower detail"
   },
   "realesrganCap405": {
     "message": "405p · Faster"

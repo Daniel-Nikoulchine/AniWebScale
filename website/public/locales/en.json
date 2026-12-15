@@ -879,10 +879,10 @@
     "message": "Real-ESRGAN detail"
   },
   "realesrganCap480": {
-    "message": "480p · Maximum detail"
+    "message": "480p · Standard detail"
   },
   "realesrganCap432": {
-    "message": "432p · Balanced"
+    "message": "432p · Lower detail"
   },
   "realesrganCap405": {
     "message": "405p · Faster"
@@ -1042,5 +1042,50 @@
   },
   "previewCompareLabel": {
     "message": "Compare original and enhanced frame"
+  },
+  "realesrganCap720": {
+    "message": "720p · Balanced detail"
+  },
+  "realesrganCap2160": {
+    "message": "2160p · 4K · Maximum detail"
+  },
+  "realesrganCap1440": {
+    "message": "1440p · Very high detail"
+  },
+  "realesrganCap1080": {
+    "message": "1080p · High detail"
+  },
+  "advancedModeQuality": {
+    "message": "Mode and quality"
+  },
+  "backToSimpleSelection": {
+    "message": "← Back to simple selection"
+  },
+  "enhancementView": {
+    "message": "View"
+  },
+  "enhancementViewAdvanced": {
+    "message": "Advanced"
+  },
+  "enhancementViewSimple": {
+    "message": "Simple"
+  },
+  "imageEnhancement": {
+    "message": "Image enhancement"
+  },
+  "openAdvancedSelection": {
+    "message": "Advanced selection: Mode and quality"
+  },
+  "profileAiMax": {
+    "message": "AI Max"
+  },
+  "profileBalanced": {
+    "message": "Balanced"
+  },
+  "profileCustomDescription": {
+    "message": "Custom setting from Advanced. Choose a profile here or keep your setting."
+  },
+  "profileStrong": {
+    "message": "Strong"
   }
 }

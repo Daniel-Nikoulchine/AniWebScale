@@ -1,7 +1,14 @@
-import type { EnhancementMode } from '../types';
+import type { EnhancementMode, QualityTier } from '../types';
 import { isWindowsPlatform } from '../shared/backend-selection';
 import { populateModeSelect } from './mode-select';
 import { message } from './i18n';
+
+export type EnhancementProfile = 'balanced' | 'strong' | 'ai';
+
+export interface MixedViewControls {
+  profileButtons: HTMLButtonElement[];
+  isAdvanced: () => boolean;
+}
 
 interface EnhancementSelects {
   mode: HTMLSelectElement;
@@ -9,6 +16,7 @@ interface EnhancementSelects {
   backend: HTMLSelectElement;
   description: HTMLParagraphElement;
   realesrganCap?: HTMLSelectElement;
+  mixedView?: MixedViewControls;
 }
 
 interface ToggleSpec {
@@ -35,11 +43,41 @@ const BACKEND_OPTIONS: readonly SelectOption[] = [
 ];
 
 const REALESRGAN_CAP_OPTIONS: readonly SelectOption[] = [
-  { value: '480', key: 'realesrganCap480', fallback: '480p · Maximum detail' },
-  { value: '432', key: 'realesrganCap432', fallback: '432p · Balanced' },
+  { value: '2160', key: 'realesrganCap2160', fallback: '2160p · 4K · Maximum detail' },
+  { value: '1440', key: 'realesrganCap1440', fallback: '1440p · Very high detail' },
+  { value: '1080', key: 'realesrganCap1080', fallback: '1080p · High detail' },
+  { value: '720', key: 'realesrganCap720', fallback: '720p · Balanced detail' },
+  { value: '480', key: 'realesrganCap480', fallback: '480p · Standard detail' },
+  { value: '432', key: 'realesrganCap432', fallback: '432p · Lower detail' },
   { value: '405', key: 'realesrganCap405', fallback: '405p · Faster' },
   { value: '360', key: 'realesrganCap360', fallback: '360p · Lowest load' },
 ];
+
+const ENHANCEMENT_PROFILES: Record<EnhancementProfile, { mode: EnhancementMode; quality?: QualityTier }> = {
+  balanced: { mode: 'A', quality: 'M' },
+  strong: { mode: 'AA', quality: 'VL' },
+  ai: { mode: 'REALESRGAN' },
+};
+
+export function profileForSettings(mode: EnhancementMode, quality: QualityTier): EnhancementProfile | null {
+  if (mode === 'REALESRGAN') return 'ai';
+  if (mode === 'A' && quality === 'M') return 'balanced';
+  if (mode === 'AA' && quality === 'VL') return 'strong';
+  return null;
+}
+
+export function syncProfileSegments(
+  buttons: readonly HTMLButtonElement[],
+  mode: EnhancementMode,
+  quality: QualityTier,
+): void {
+  const activeProfile = profileForSettings(mode, quality);
+  buttons.forEach(button => {
+    const active = button.dataset.profile === activeProfile;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
 
 function isWindowsBrowser(): boolean {
   const platform = navigator.platform ?? '';
@@ -92,7 +130,7 @@ export function syncQualitySegments(quality: HTMLSelectElement): void {
 export function renderEnhancementSelects(
   root: HTMLElement,
   requestedMode: EnhancementMode = 'A',
-  options: { includeRealEsrganCap?: boolean; qualityControl?: 'select' | 'segmented' } = {},
+  options: { includeRealEsrganCap?: boolean; qualityControl?: 'select' | 'segmented'; mixedView?: boolean } = {},
 ): EnhancementSelects {
   root.replaceChildren();
 
@@ -176,9 +214,125 @@ export function renderEnhancementSelects(
   rendererFields.className = 'enhancement-renderer-grid';
   rendererFields.append(backendLabel);
 
-  fields.append(modeLabel, qualityLabel);
+  let mixedView: MixedViewControls | undefined;
+  if (!options.mixedView) {
+    fields.append(modeLabel, qualityLabel);
+  } else {
+    const viewField = document.createElement('label');
+    viewField.className = 'mixed-view-field';
+    const viewTitle = document.createElement('span');
+    viewTitle.dataset.i18n = 'enhancementView';
+    viewTitle.textContent = message('enhancementView', 'View');
+    const viewSegments = document.createElement('div');
+    viewSegments.className = 'quality-segments mixed-view-segments';
+    viewSegments.setAttribute('role', 'radiogroup');
+    viewSegments.setAttribute('aria-label', message('enhancementView', 'View'));
+    const viewButtons = ([
+      { view: 'simple', key: 'enhancementViewSimple', fallback: 'Simple' },
+      { view: 'advanced', key: 'enhancementViewAdvanced', fallback: 'Advanced' },
+    ] as const).map(spec => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'quality-segment';
+      button.dataset.view = spec.view;
+      button.dataset.i18n = spec.key;
+      button.textContent = message(spec.key, spec.fallback);
+      button.setAttribute('aria-pressed', String(spec.view === 'simple'));
+      button.classList.toggle('active', spec.view === 'simple');
+      button.addEventListener('click', () => setMixedView(spec.view));
+      return button;
+    });
+    viewSegments.append(...viewButtons);
+    viewField.append(viewTitle, viewSegments);
+
+    const simpleView = document.createElement('div');
+    simpleView.className = 'mixed-simple-view';
+    const simpleField = document.createElement('label');
+    const simpleTitle = document.createElement('span');
+    simpleTitle.dataset.i18n = 'imageEnhancement';
+    simpleTitle.textContent = message('imageEnhancement', 'Image enhancement');
+    const profileSegments = document.createElement('div');
+    profileSegments.className = 'quality-segments mixed-profiles';
+    profileSegments.setAttribute('role', 'radiogroup');
+    profileSegments.setAttribute('aria-label', message('imageEnhancement', 'Image enhancement'));
+    const profileButtons = ([
+      { profile: 'balanced', key: 'profileBalanced', fallback: 'Balanced' },
+      { profile: 'strong', key: 'profileStrong', fallback: 'Strong' },
+      { profile: 'ai', key: 'profileAiMax', fallback: 'AI Max' },
+    ] as const).map(spec => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'quality-segment mixed-profile-button';
+      button.dataset.profile = spec.profile;
+      button.dataset.i18n = spec.key;
+      button.textContent = message(spec.key, spec.fallback);
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', () => selectProfile(spec.profile));
+      return button;
+    });
+    profileSegments.append(...profileButtons);
+    simpleField.append(simpleTitle, profileSegments);
+    const openAdvanced = document.createElement('button');
+    openAdvanced.type = 'button';
+    openAdvanced.className = 'mixed-open-advanced';
+    openAdvanced.dataset.i18n = 'openAdvancedSelection';
+    openAdvanced.textContent = message('openAdvancedSelection', 'Advanced selection: Mode and quality');
+    openAdvanced.addEventListener('click', () => setMixedView('advanced'));
+    simpleView.append(simpleField, openAdvanced);
+
+    const advancedView = document.createElement('div');
+    advancedView.className = 'mixed-advanced-view mixed-hidden';
+    const backButton = document.createElement('button');
+    backButton.type = 'button';
+    backButton.className = 'mixed-back-button';
+    backButton.dataset.i18n = 'backToSimpleSelection';
+    backButton.textContent = message('backToSimpleSelection', '← Back to simple selection');
+    backButton.addEventListener('click', () => setMixedView('simple'));
+    const advancedTitle = document.createElement('p');
+    advancedTitle.className = 'mixed-subhead';
+    advancedTitle.dataset.i18n = 'advancedModeQuality';
+    advancedTitle.textContent = message('advancedModeQuality', 'Mode and quality');
+    advancedView.append(backButton, advancedTitle, modeLabel, qualityLabel);
+
+    function setMixedView(view: 'simple' | 'advanced'): void {
+      const advanced = view === 'advanced';
+      simpleView.classList.toggle('mixed-hidden', advanced);
+      advancedView.classList.toggle('mixed-hidden', !advanced);
+      viewButtons.forEach(button => {
+        const active = button.dataset.view === view;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+      root.dispatchEvent(new CustomEvent('mixedviewchange', { bubbles: true }));
+    }
+
+    function selectProfile(profile: EnhancementProfile): void {
+      const target = ENHANCEMENT_PROFILES[profile];
+      const changedMode = mode.value !== target.mode;
+      const changedQuality = target.quality !== undefined && quality.value !== target.quality;
+      if (!changedMode && !changedQuality) {
+        syncProfileSegments(profileButtons, mode.value as EnhancementMode, quality.value as QualityTier);
+        return;
+      }
+      mode.value = target.mode;
+      if (target.quality) {
+        quality.value = target.quality;
+        syncQualitySegments(quality);
+      }
+      syncProfileSegments(profileButtons, mode.value as EnhancementMode, quality.value as QualityTier);
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+      if (changedQuality) quality.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    syncProfileSegments(profileButtons, mode.value as EnhancementMode, quality.value as QualityTier);
+    mixedView = {
+      profileButtons,
+      isAdvanced: () => !advancedView.classList.contains('mixed-hidden'),
+    };
+    fields.append(viewField, simpleView, advancedView);
+  }
   root.append(description, rendererFields);
-  const controls: EnhancementSelects = { mode, quality, backend, description };
+  const controls: EnhancementSelects = { mode, quality, backend, description, ...(mixedView ? { mixedView } : {}) };
   if (options.includeRealEsrganCap === false) {
     if (!windowsBrowser) rendererFields.style.display = 'none';
     return controls;

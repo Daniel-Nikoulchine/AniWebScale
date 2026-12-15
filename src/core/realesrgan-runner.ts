@@ -51,6 +51,7 @@ export interface RealEsrganInferenceRunner {
   readonly maxInFlight?: number;
   readonly kind?: RealEsrganRunnerKind;
   readonly maxFrameDim?: number;
+  readonly maxTexturePixels?: number;
   readonly supportsDenseQueue?: boolean;
   onFramePath?: ((path: string) => void) | null;
 }

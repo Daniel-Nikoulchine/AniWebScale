@@ -195,9 +195,9 @@ export function createRealEsrganPipelineClass(
           { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         ],
       });
-      const textureInference = !!binding?.runner.runTexture;
       const setup = createRealEsrganPipelineSetup({
-        textureInference,
+        supportsTextureInference: !!binding?.runner.runTexture,
+        maxTextureInferencePixels: binding?.runner.maxTexturePixels,
         device,
         inputTexture,
         params,
@@ -227,7 +227,7 @@ export function createRealEsrganPipelineClass(
       this.primePipeline = setup.primePipeline;
       this.primeBindGroup = setup.primeBindGroup;
       this.output = setup.output;
-      this.textureFrame = textureInference
+      this.textureFrame = setup.textureInference
         ? new RealEsrganTextureFrame(device, setup.downscaleTexture ?? inputTexture, binding?.runner.supportsDenseQueue)
         : null;
       this.runner = binding?.runner ?? null;

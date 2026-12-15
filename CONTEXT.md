@@ -167,6 +167,8 @@ earlier. Only the map promise allows access to the bytes. The queue
 check is advisory and never delays a fast map or replaces the timeout.
 
 **WGSL texture updates** — the WGSL runner shares the renderer device.
+Inference above 1,048,576 pixels uses the tiled buffer path instead, because
+the texture engine keeps full-frame feature buffers within that limit.
 Two packed RGB buffers alternate as scan destination and previous input.
 The engine caches conversion bindings per buffer and shares the feature
 allocation across both. This avoids copying the full input after each scan

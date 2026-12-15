@@ -44,7 +44,7 @@ provider — there is no precision dropdown: the native Vulkan host uses its
 fp16-storage model and the built-in WGSL engine runs in fp16 when the
 device supports shader-f16 and in fp32 otherwise. The live overlay reports which variant
 served the frames. The `Real-ESRGAN detail` setting caps the inference input
-height (480 / 432 / 405 / 360) and is auto-stepped down under sustained load.
+height (2160 / 1440 / 1080 / 720 / 480 / 432 / 405 / 360) and is auto-stepped down under sustained load.
 
 Frame generation is an independent option. It retains two enhanced frames on
 the GPU, estimates short-range motion, and inserts one motion-adaptive midpoint

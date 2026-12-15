@@ -8,7 +8,11 @@ import {
 } from '../src/shared/realesrgan-auto-cap';
 
 describe('realesrgan auto-cap ladder', () => {
-  it('steps 480 -> 432 -> 405 -> 360 and back', () => {
+  it('steps 2160 -> 1440 -> 1080 -> 720 -> 480 -> 432 -> 405 -> 360 and back', () => {
+    expect(nextCapDown(2160)).toBe(1440);
+    expect(nextCapDown(1440)).toBe(1080);
+    expect(nextCapDown(1080)).toBe(720);
+    expect(nextCapDown(720)).toBe(480);
     expect(nextCapDown(480)).toBe(432);
     expect(nextCapDown(432)).toBe(405);
     expect(nextCapDown(405)).toBe(360);
@@ -16,7 +20,11 @@ describe('realesrgan auto-cap ladder', () => {
     expect(nextCapUp(360)).toBe(405);
     expect(nextCapUp(405)).toBe(432);
     expect(nextCapUp(432)).toBe(480);
-    expect(nextCapUp(480)).toBeNull();
+    expect(nextCapUp(480)).toBe(720);
+    expect(nextCapUp(720)).toBe(1080);
+    expect(nextCapUp(1080)).toBe(1440);
+    expect(nextCapUp(1440)).toBe(2160);
+    expect(nextCapUp(2160)).toBeNull();
   });
 });
 
@@ -24,6 +32,18 @@ describe('RealEsrganAutoCap', () => {
   it('starts at the user cap with no override', () => {
     const cap = new RealEsrganAutoCap(480);
     expect(cap.effectiveCap).toBe(480);
+  });
+
+  it('steps down from the 720 user cap to 480 on overload', () => {
+    const cap = new RealEsrganAutoCap(720);
+    expect(cap.onStats({ warning: true, inferMs: 80, frameBudgetMs: 41.7, now: 10_000 })).toBe(480);
+    expect(cap.effectiveCap).toBe(480);
+  });
+
+  it('steps down from the 2160 user cap to 1440 on overload', () => {
+    const cap = new RealEsrganAutoCap(2160);
+    expect(cap.onStats({ warning: true, inferMs: 300, frameBudgetMs: 41.7, now: 10_000 })).toBe(1440);
+    expect(cap.effectiveCap).toBe(1440);
   });
 
   it('steps down on overload and respects the cooldown', () => {

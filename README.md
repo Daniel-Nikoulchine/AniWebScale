@@ -31,7 +31,7 @@ lower. UL runs as VL, VL runs as M, and M stays M.
 `Output: Auto` targets the physical player size, including display scaling.
 Quality is never silently reduced when rendering is too slow.
 
-## AI upscale and frame generation
+## AI upscale
 
 The Mode selector also exposes dedicated neural upscalers:
 
@@ -46,12 +46,7 @@ device supports shader-f16 and in fp32 otherwise. The live overlay reports which
 served the frames. The `Real-ESRGAN detail` setting caps the inference input
 height (2160 / 1440 / 1080 / 720 / 480 / 432 / 405 / 360) and is auto-stepped down under sustained load.
 
-Frame generation is an independent option. It retains two enhanced frames on
-the GPU, estimates short-range motion, and inserts one motion-adaptive midpoint
-for 2x presentation cadence. It adds one decoded-frame of visual latency and is
-reset automatically after a source resize or renderer change.
-
-Every upscale mode and frame generation can run through WebGPU or the native
+Every upscale mode can run through WebGPU or the native
 Windows renderer. The native Windows renderer is selectable and usable on
 Windows only. Off Windows, Auto stays on WebGPU and never falls back to the
 Windows renderer. On Windows, Auto uses Native for protected capture or

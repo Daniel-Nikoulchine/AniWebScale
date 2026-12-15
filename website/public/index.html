@@ -70,7 +70,7 @@
 
     <aside class="gpu-notice" data-i18n-aria-label="noticeAria" aria-label="Setup requirements">
       <span class="gpu-notice-icon icon-gpu" aria-hidden="true"></span>
-      <div><strong data-i18n="noticeTitle">A modern GPU is required — Native for protected streams.</strong><p data-i18n="noticeText">Lighter presets may run on recent integrated graphics, but smooth 4K, AI upscaling, frame generation and DRM-protected services need a powerful dedicated GPU or the Native Windows renderer.</p></div>
+      <div><strong data-i18n="noticeTitle">A modern GPU is required — Native for protected streams.</strong><p data-i18n="noticeText">Lighter presets may run on recent integrated graphics, but smooth 4K, AI upscaling and DRM-protected services need a powerful dedicated GPU or the Native Windows renderer.</p></div>
       <div class="gpu-notice-links"><a href="#faq"><span data-i18n="noticeCheck">Check requirements &amp; compatibility</span> <span aria-hidden="true">&#8594;</span></a></div>
     </aside>
 
@@ -78,7 +78,6 @@
       <div class="section-heading"><div><h2 data-i18n="featTitle">One small extension.<br>Every frame sharpened.</h2></div></div>
       <div class="feature-grid">
         <article class="feature-card lavender-card"><h3 data-i18n="feat1Title">Real-time upscaling</h3><p data-i18n="feat1Text">Anime4K and AI-powered modes sharpen every frame while your video keeps playing.</p><div class="line-demo"><i></i><i></i><i></i><b>2x</b></div></article>
-        <article class="feature-card blue-card"><h3 data-i18n="feat2Title">Smoother motion</h3><p data-i18n="feat2Text">Motion-aware frame generation creates an intermediate frame for fluid 2x playback.</p><div class="frame-demo"><span>A</span><i>&#8594;</i><span class="middle">+</span><i>&#8594;</i><span>B</span></div></article>
         <article class="feature-card mint-card"><h3 data-i18n="feat3Title">Smart fullscreen</h3><p data-i18n="feat3Text">Enhancement starts with the player and releases GPU resources when you leave.</p><div class="fullscreen-demo"><span></span><i></i><b>&#8599;</b></div></article>
         <article class="feature-card pink-card"><h3 data-i18n="feat4Title">Privacy by design</h3><p data-i18n="feat4Text">No telemetry, no video uploads and no DRM bypass. Your frames stay on your device.</p><img class="privacy-art" src="/assets/privacy-lock-v2.png" width="72" height="72" loading="lazy" alt=""></article>
         <article class="feature-card yellow-card"><h3 data-i18n="feat5Title">Choose your engine</h3><p data-i18n="feat5Text">Use WebGPU in the browser or the optional native Windows renderer when needed.</p><div class="engine-tags"><span>WebGPU</span><span>Native</span></div></article>
@@ -112,9 +111,9 @@
       <div class="faq-list">
         <details open><summary><span data-i18n="faq1Q">Does AniWebScale upload my videos?</span><span class="faq-toggle"></span></summary><p data-i18n="faq1A">No. Enhancement runs locally on your GPU or, when explicitly enabled, through the local native Windows renderer.</p></details>
         <details><summary><span data-i18n="faq2Q">Which browsers are supported?</span><span class="faq-toggle"></span></summary><p data-i18n="faq2A">Chrome, Chromium-based browsers and Firefox builds with the required WebGPU capabilities are supported.</p></details>
-        <details id="gpu-requirements"><summary><span data-i18n="faq3Q">What graphics card do I need?</span><span class="faq-toggle"></span></summary><p data-i18n="faq3A">A modern WebGPU-capable GPU is required. Recent integrated graphics may run lighter Anime4K presets, but a powerful dedicated GPU is strongly recommended for 1080p-to-4K processing, AI modes and frame generation. High-resolution 4x modes can require substantial VRAM, especially when combined with frame generation.</p></details>
+        <details id="gpu-requirements"><summary><span data-i18n="faq3Q">What graphics card do I need?</span><span class="faq-toggle"></span></summary><p data-i18n="faq3A">A modern WebGPU-capable GPU is required. Recent integrated graphics may run lighter Anime4K presets, but a powerful dedicated GPU is strongly recommended for 1080p-to-4K processing and AI modes. High-resolution 4x modes can require substantial VRAM.</p></details>
         <details id="protected-video"><summary><span data-i18n="faq4Q">Does it work with Crunchyroll, Netflix and protected video?</span><span class="faq-toggle"></span></summary><p data-i18n="faq4A">Crunchyroll, Netflix, Disney+, Prime Video and similar protected services require the Native Windows renderer; WebGPU cannot read protected frames. AniWebScale never bypasses DRM, so individual services may still block capture even with Native enabled.</p></details>
-        <details><summary><span data-i18n="faq5Q">What is included for free?</span><span class="faq-toggle"></span></summary><p data-i18n="faq5A">Everything. Anime4K real-time presets, Real-ESRGAN upscaling, the optional Native Windows renderer and motion-aware frame generation are all available at no cost. There is no paid tier.</p></details>
+        <details><summary><span data-i18n="faq5Q">What is included for free?</span><span class="faq-toggle"></span></summary><p data-i18n="faq5A">Everything. Anime4K real-time presets, Real-ESRGAN upscaling and the optional Native Windows renderer are all available at no cost. There is no paid tier.</p></details>
         <details><summary><span data-i18n="faq6Q">How do I get support?</span><span class="faq-toggle"></span></summary><p data-i18n="faq6A">Reach out through the support page. AniWebScale runs locally, so most issues are settings or hardware related and easy to resolve.</p></details>
       </div>
     </section>

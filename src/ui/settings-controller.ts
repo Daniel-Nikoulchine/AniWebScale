@@ -10,7 +10,6 @@ export interface RenderControlElements {
   backend: HTMLSelectElement;
   realesrganCap?: HTMLSelectElement | undefined;
   statistics: HTMLInputElement;
-  frameGeneration: HTMLInputElement;
 }
 
 function parseRealEsrganCap(value: string): RealEsrganCapHeight | null {
@@ -24,7 +23,6 @@ export function collectRenderSettings(controls: RenderControlElements): Settings
     quality: controls.quality.value as QualityTier,
     backend: controls.backend.value as RenderBackend,
     statsEnabled: controls.statistics.checked,
-    frameGenerationEnabled: controls.frameGeneration.checked,
   };
   const cap = controls.realesrganCap ? parseRealEsrganCap(controls.realesrganCap.value) : null;
   if (cap !== null) update.realesrganCapHeight = cap;
@@ -45,7 +43,6 @@ export function syncRenderSettings(
   if (controls.realesrganCap) selectBindings.realesrganCapHeight = controls.realesrganCap;
   const booleanBindings: Record<string, HTMLInputElement> = {
     statsEnabled: controls.statistics,
-    frameGenerationEnabled: controls.frameGeneration,
     ...localBindings,
   };
 
@@ -140,16 +137,14 @@ export function createSettingsController(options: SettingsControllerOptions): Se
     options.controls.quality,
     options.controls.backend,
     options.controls.statistics,
-    options.controls.frameGeneration,
     ...(options.controls.realesrganCap ? [options.controls.realesrganCap] : []),
     ...(options.additionalControls ?? []),
   ];
   for (const control of controls) {
     control.addEventListener('change', () => {
       const key = control === options.controls.statistics ? 'statsEnabled'
-        : control === options.controls.frameGeneration ? 'frameGenerationEnabled'
-          : control === options.controls.realesrganCap ? 'realesrganCapHeight'
-            : control.id === 'extension-enabled' ? 'extensionEnabled' : control.id;
+        : control === options.controls.realesrganCap ? 'realesrganCapHeight'
+          : control.id === 'extension-enabled' ? 'extensionEnabled' : control.id;
       dirtyKeys.add(key);
       options.onChange?.();
       scheduleSave();

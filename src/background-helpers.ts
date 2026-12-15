@@ -33,11 +33,9 @@ export function nativeRequestBase(): {
 export function nativeConfigurationBody(configuration: NativeConfiguration): {
   mode: NativeConfiguration['mode'];
   quality: NativeConfiguration['quality'];
-  frameGenerationEnabled: boolean;
 } {
   return {
     mode: configuration.mode,
     quality: configuration.quality,
-    frameGenerationEnabled: configuration.frameGenerationEnabled,
   };
 }

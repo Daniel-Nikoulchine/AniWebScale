@@ -24,7 +24,6 @@
 namespace anime4k::renderer {
 
 class Anime4KPipeline;
-class FrameGenerationPipeline;
 
 struct StartOptions {
   std::string session_id;
@@ -37,7 +36,6 @@ struct StartOptions {
   std::uint32_t capture_y{};
   std::uint32_t capture_width{};
   std::uint32_t capture_height{};
-  bool frame_generation_enabled{};
 };
 
 class CaptureRenderer {
@@ -50,7 +48,7 @@ class CaptureRenderer {
   CaptureRenderer& operator=(const CaptureRenderer&) = delete;
 
   [[nodiscard]] bool start(const StartOptions& options, std::string& error);
-  void update_configuration(std::string mode, std::string quality, bool frame_generation_enabled);
+  void update_configuration(std::string mode, std::string quality);
   void update_playback_state(bool active, double media_time_seconds);
   void stop(std::string_view reason);
   [[nodiscard]] bool active() const noexcept { return active_.load(std::memory_order_relaxed); }
@@ -62,10 +60,8 @@ class CaptureRenderer {
   static constexpr UINT kCaptureResizeMessage = WM_APP + 12;
   static constexpr UINT kCaptureResizeDispatchFailedMessage = WM_APP + 13;
   static constexpr UINT_PTR kExitFullscreenTimer = 1;
-  static constexpr UINT_PTR kGeneratedFrameTimer = 2;
   static constexpr int kEscapeHotkeyId = 0xA4E1;
   void render_latest_frame(std::uint64_t capture_generation);
-  void render_generated_frame();
   void handle_capture_closed(std::uint64_t capture_generation);
   void handle_capture_resize_dispatch_failure(std::uint64_t capture_generation);
 
@@ -105,11 +101,7 @@ class CaptureRenderer {
       std::string& error);
   [[nodiscard]] bool present_frame(
       ID3D11ShaderResourceView* source_view,
-      bool interpolated,
-      float interpolation_factor,
       std::string& error);
-  void schedule_generated_frame();
-  void reset_frame_generation() noexcept;
 
   void on_frame_arrived(
       const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& sender,
@@ -143,7 +135,6 @@ class CaptureRenderer {
   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> latest_view_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> capture_probe_texture_;
   std::unique_ptr<Anime4KPipeline> anime4k_pipeline_;
-  std::unique_ptr<FrameGenerationPipeline> frame_generation_pipeline_;
   std::mutex frame_callback_mutex_;
   std::mutex d3d_mutex_;
 

@@ -1,11 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OverloadTracker } from '../src/core/render-stats';
-import {
-  PRESENT_CURRENT_FRAME,
-  PRESENT_PREVIOUS_FRAME,
-  PRESENT_INTERMEDIATE_FRAME,
-} from '../src/core/renderer';
 
 describe('OverloadTracker', () => {
   it('does not warn before the window elapses', () => {
@@ -46,18 +40,4 @@ describe('OverloadTracker', () => {
   });
 });
 
-describe('presentation protocol', () => {
-  it('encodes the three presentation modes as documented', () => {
-    expect([...PRESENT_CURRENT_FRAME]).toEqual([1, 0, 0, 0]);
-    expect([...PRESENT_PREVIOUS_FRAME]).toEqual([0, 0, 0, 0]);
-    expect([...PRESENT_INTERMEDIATE_FRAME]).toEqual([0.5, 0, 0, 0]);
-  });
 
-  it('matches the interpolation uniform binding declared in the actual WGSL shader', () => {
-    const presentation = readFileSync(new URL('../src/core/renderer-presentation.ts', import.meta.url), 'utf8');
-    const shader = presentation.match(/const adaptivePresentationWGSL = `([\s\S]*?)`;/)?.[1];
-    const binding = shader?.match(/@group\(0\)\s*@binding\((\d+)\)\s*var<uniform> interpolationFactor/);
-    expect(binding).not.toBeNull();
-    expect(Number(binding?.[1])).toBe(3);
-  });
-});

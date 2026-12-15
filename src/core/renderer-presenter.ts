@@ -1,7 +1,4 @@
-import type { FrameGenerationHistory } from './frame-generation';
-import { PresentationHistory } from './presentation-history';
 import { adaptivePresentationWGSL, fullscreenQuadWGSL } from './renderer-presentation';
-import { log } from '../utils/logger';
 
 interface RendererPresenterDeps {
   device: () => GPUDevice;
@@ -14,9 +11,7 @@ export class RendererPresenter {
   public bindGroupLayout: GPUBindGroupLayout | null = null;
   public bindGroup: GPUBindGroup | null = null;
   public sampler: GPUSampler | null = null;
-  public uniform: GPUBuffer | null = null;
   public finalTexture: GPUTexture | null = null;
-  public history: PresentationHistory | null = null;
 
   constructor(private readonly deps: RendererPresenterDeps) {}
 
@@ -26,8 +21,6 @@ export class RendererPresenter {
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
       ],
     });
     this.pipeline = await device.createRenderPipelineAsync({
@@ -49,49 +42,16 @@ export class RendererPresenter {
       minFilter: 'linear',
       magFilter: 'linear',
     });
-    this.uniform = device.createBuffer({
-      label: 'Frame interpolation factor',
-      size: 16,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
     this.bindCurrent();
   }
 
   public attachTexture(finalTexture: GPUTexture): void {
     this.finalTexture = finalTexture;
-    this.releaseHistory();
     this.bindCurrent();
   }
 
-  public ensureHistory(enabled: boolean): FrameGenerationHistory | null {
-    if (!enabled || !this.finalTexture) return null;
-    const history = this.history ??= new PresentationHistory({
-      device: this.deps.device(),
-      sourceTexture: () => this.finalTexture,
-      presentationResources: () => (this.bindGroupLayout && this.sampler && this.uniform)
-        ? {
-            layout: this.bindGroupLayout,
-            sampler: this.sampler,
-            uniform: this.uniform,
-          }
-        : null,
-      onBind: () => this.bindCurrent(),
-    });
-    return history.ensure(this.finalTexture);
-  }
-
-  public releaseHistory(): void {
-    this.history?.release();
-    this.history = null;
-  }
-
   public bindCurrent(): void {
-    const history = this.history?.currentBindGroup() ?? null;
-    if (history) {
-      this.bindGroup = history;
-      return;
-    }
-    if (!this.finalTexture || !this.bindGroupLayout || !this.sampler || !this.uniform) {
+    if (!this.finalTexture || !this.bindGroupLayout || !this.sampler) {
       this.bindGroup = null;
       return;
     }
@@ -100,15 +60,8 @@ export class RendererPresenter {
       entries: [
         { binding: 0, resource: this.sampler },
         { binding: 1, resource: this.finalTexture.createView() },
-        { binding: 2, resource: this.finalTexture.createView() },
-        { binding: 3, resource: { buffer: this.uniform } },
       ],
     });
-  }
-
-  public writeFactor(factor: Float32Array<ArrayBuffer>): void {
-    if (!this.uniform) return;
-    this.deps.device().queue.writeBuffer(this.uniform, 0, factor);
   }
 
   public encode(encoder: GPUCommandEncoder): void {
@@ -127,19 +80,7 @@ export class RendererPresenter {
     renderPass.end();
   }
 
-  public present(factor: Float32Array<ArrayBuffer>, label: string): void {
-    this.writeFactor(factor);
-    const encoder = this.deps.device().createCommandEncoder({ label });
-    this.encode(encoder);
-    this.deps.device().queue.submit([encoder.finish()]);
-  }
-
   public destroy(): void {
-    this.releaseHistory();
-    try {
-      this.uniform?.destroy();
-    } catch (error) { log.debug('[Renderer] Presentation uniform destroy failed', error); }
-    this.uniform = null;
     this.bindGroup = null;
   }
 }

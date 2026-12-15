@@ -61,27 +61,23 @@ describe('NativeBridge connection lifecycle', () => {
       d3d11: true,
       modes: ['A'],
       qualities: ['M'],
-      frameGeneration: false,
     }));
 
     await expect(Promise.all([first, second])).resolves.toSatisfy(([left, right]) => left === right);
     expect(bridge.currentClient).toBe(await first);
     expect(() => bridge.assertSupportsConfiguration({
-      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+      mode: 'A', quality: 'M',
     })).not.toThrow();
     expect(() => bridge.assertSupportsConfiguration({
-      mode: 'B', quality: 'M', frameGenerationEnabled: false,
+      mode: 'B', quality: 'M',
     })).toThrow('The installed native renderer does not support B.');
     expect(() => bridge.assertSupportsConfiguration({
-      mode: 'A', quality: 'UL', frameGenerationEnabled: false,
+      mode: 'A', quality: 'UL',
     })).toThrow('The installed native renderer does not support quality UL.');
-    expect(() => bridge.assertSupportsConfiguration({
-      mode: 'A', quality: 'M', frameGenerationEnabled: true,
-    })).toThrow('The installed native renderer does not support frame generation.');
     bridge.disconnect();
     expect(bridge.currentClient).toBeNull();
     expect(() => bridge.assertSupportsConfiguration({
-      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+      mode: 'A', quality: 'M',
     })).toThrow('The installed native renderer does not support A.');
   });
 });

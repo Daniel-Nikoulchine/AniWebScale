@@ -13,5 +13,5 @@ export interface NativeSessionEnded {
 
 export function shouldMarkAutoFullscreen(settings: Anime4KWebExtSettings | null): boolean {
   return settings !== null
-    && isProcessingEnabled(settings.mode, settings.frameGenerationEnabled);
+    && isProcessingEnabled(settings.mode);
 }

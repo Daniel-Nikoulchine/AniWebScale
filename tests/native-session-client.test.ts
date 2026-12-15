@@ -31,7 +31,7 @@ describe('native session client', () => {
     }
 
     await expect(client.updateConfiguration({ videoId: 'v', configuration: {
-      mode: 'A', quality: 'M', frameGenerationEnabled: false,
+      mode: 'A', quality: 'M',
     } })).resolves.toEqual({ ok: true });
   });
 
@@ -42,7 +42,7 @@ describe('native session client', () => {
     const outcome = await client.requestFallback({
       videoId: 'video-1',
       reason: 'eme',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
 
@@ -50,7 +50,7 @@ describe('native session client', () => {
     expect(sent[0]).toEqual({
       type: 'NATIVE_FALLBACK_REQUEST',
       videoId: 'video-1',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
   });
@@ -70,14 +70,14 @@ describe('native session client', () => {
     const first = client.requestFallback({
       videoId: 'video-1',
       reason: 'eme',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
     await new Promise(resolve => setTimeout(resolve, 0));
     const second = client.requestFallback({
       videoId: 'video-1',
       reason: 'eme',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
     await first;
@@ -95,7 +95,7 @@ describe('native session client', () => {
     await expect(client.requestFallback({
       videoId: 'video-1',
       reason: 'eme',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     })).resolves.toEqual({ ok: false });
   });
@@ -148,7 +148,7 @@ describe('native session client', () => {
     const starting = client.requestFallback({
       videoId: 'video-1',
       reason: 'eme',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -187,7 +187,7 @@ describe('native session client', () => {
     const input = {
       videoId: 'video-1',
       reason: 'eme' as const,
-      configuration: { mode: 'A' as const, quality: 'M' as const, frameGenerationEnabled: false },
+      configuration: { mode: 'A' as const, quality: 'M' as const },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     };
 
@@ -224,7 +224,7 @@ describe('native session client', () => {
     const input = {
       videoId: 'video-1',
       reason: 'eme' as const,
-      configuration: { mode: 'A' as const, quality: 'M' as const, frameGenerationEnabled: false },
+      configuration: { mode: 'A' as const, quality: 'M' as const },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     };
 
@@ -251,7 +251,7 @@ describe('native session client', () => {
     const input = {
       videoId: 'video-1',
       reason: 'eme' as const,
-      configuration: { mode: 'A' as const, quality: 'M' as const, frameGenerationEnabled: false },
+      configuration: { mode: 'A' as const, quality: 'M' as const },
       rect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     };
 

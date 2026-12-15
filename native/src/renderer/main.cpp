@@ -256,7 +256,6 @@ class RendererApplication {
           {"modes", anime4k::json::Array{
               "OFF", "A", "B", "C", "AA", "BB", "CA"}},
           {"qualities", anime4k::json::Array{"M", "VL", "UL"}},
-          {"frameGeneration", true},
       });
       return;
     }
@@ -276,7 +275,6 @@ class RendererApplication {
       options.capture_y = static_cast<std::uint32_t>(anime4k::protocol::get_number(object, "captureY").value_or(0.0));
       options.capture_width = static_cast<std::uint32_t>(anime4k::protocol::get_number(object, "captureWidth").value_or(0.0));
       options.capture_height = static_cast<std::uint32_t>(anime4k::protocol::get_number(object, "captureHeight").value_or(0.0));
-      options.frame_generation_enabled = anime4k::protocol::get_bool(object, "frameGenerationEnabled").value_or(false);
       std::string error;
       if (!capture_.start(options, error)) {
         send_request_error(object, "capture_start_failed", error, false);
@@ -306,8 +304,7 @@ class RendererApplication {
       }
       capture_.update_configuration(
           *string_property(object, "mode"),
-          *string_property(object, "quality"),
-          anime4k::protocol::get_bool(object, "frameGenerationEnabled").value_or(false));
+          *string_property(object, "quality"));
       send_status(request_id, capture_.session_id(), "capturing", capture_.state_message());
       return;
     }

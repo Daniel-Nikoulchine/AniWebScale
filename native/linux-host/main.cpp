@@ -761,7 +761,6 @@ int main(int argc, char** argv) {
             resp["modes"] = Value(modes);
             std::vector<Value> quals; quals.emplace_back("M"); quals.emplace_back("VL"); quals.emplace_back("UL");
             resp["qualities"] = Value(quals);
-            resp["frameGeneration"] = Value(false);
             write_framed(anime4k::json::stringify(Value(resp)));
             continue;
         }

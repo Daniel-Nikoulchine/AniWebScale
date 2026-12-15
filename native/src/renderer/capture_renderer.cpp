@@ -1,7 +1,6 @@
 #include "capture_renderer.hpp"
 
 #include "anime4k_pipeline.hpp"
-#include "frame_generation_pipeline.hpp"
 
 #include "anime4k/capture_lifecycle.hpp"
 #include "anime4k/d3d_device_status.hpp"
@@ -146,35 +145,21 @@ bool CaptureRenderer::start(const StartOptions& options, std::string& error) {
 
 void CaptureRenderer::update_configuration(
     std::string mode,
-    std::string quality,
-    bool frame_generation_enabled) {
-  if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
+    std::string quality) {
   std::scoped_lock lock(d3d_mutex_);
-  const bool changed = options_.mode != mode || options_.quality != quality
-      || options_.frame_generation_enabled != frame_generation_enabled;
+  const bool changed = options_.mode != mode || options_.quality != quality;
   options_.mode = std::move(mode);
   options_.quality = std::move(quality);
-  options_.frame_generation_enabled = frame_generation_enabled;
-  if (!changed) return;
-  if (frame_generation_pipeline_ != nullptr) frame_generation_pipeline_->clear_resources();
-  last_rendered_capture_time_ms_ = 0.0;
-  frame_interval_ms_ = 1000.0 / 24.0;
+  if (changed) {
+    last_rendered_capture_time_ms_ = 0.0;
+    frame_interval_ms_ = 1000.0 / 24.0;
+  }
 }
 
 void CaptureRenderer::update_playback_state(bool active, double media_time_seconds) {
-  const bool was_active = playback_active_;
   playback_active_ = active;
   media_time_seconds_ = media_time_seconds;
   playback_state_received_ = std::chrono::steady_clock::now();
-  if (!active && output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
-  if (was_active && !active && options_.frame_generation_enabled && this->active()) {
-    std::string error;
-    std::scoped_lock lock(d3d_mutex_);
-    if (frame_generation_pipeline_ != nullptr && frame_generation_pipeline_->has_history()
-        && !present_frame(nullptr, true, 1.0F, error) && !error.empty()) {
-      win32::debug_log("renderer", "could not flush the last generated-frame history: " + error);
-    }
-  }
 }
 
 void CaptureRenderer::stop(std::string_view reason) {
@@ -185,7 +170,6 @@ void CaptureRenderer::stop(std::string_view reason) {
   playback_active_ = false;
   media_time_seconds_ = 0.0;
   playback_state_received_ = {};
-  reset_frame_generation();
   release_capture();
   release_output();
   source_window_ = nullptr;
@@ -193,8 +177,7 @@ void CaptureRenderer::stop(std::string_view reason) {
 
 std::string CaptureRenderer::state_message() const {
   if (!active()) return "idle";
-  return "capturing " + options_.mode + "/" + options_.quality
-      + (options_.frame_generation_enabled ? " + frame generation" : "");
+  return "capturing " + options_.mode + "/" + options_.quality;
 }
 
 bool CaptureRenderer::initialize_d3d(std::string& error) {
@@ -202,7 +185,6 @@ bool CaptureRenderer::initialize_d3d(std::string& error) {
     const HRESULT removal_reason = device_->GetDeviceRemovedReason();
     const bool complete = context_ != nullptr && vertex_shader_ != nullptr && present_shader_ != nullptr
         && sampler_ != nullptr && winrt_device_ != nullptr && anime4k_pipeline_ != nullptr
-        && frame_generation_pipeline_ != nullptr;
     if (!d3d::requires_device_recreation(S_OK, removal_reason) && complete) return true;
     if (FAILED(removal_reason)) {
       win32::debug_log(
@@ -262,7 +244,6 @@ bool CaptureRenderer::initialize_d3d(std::string& error) {
   }
   winrt_device_ = inspectable.as<IDirect3DDevice>();
   anime4k_pipeline_ = std::make_unique<Anime4KPipeline>(device_.Get(), context_.Get());
-  frame_generation_pipeline_ = std::make_unique<FrameGenerationPipeline>(device_.Get(), context_.Get());
   return true;
 }
 
@@ -444,7 +425,6 @@ void CaptureRenderer::apply_pending_capture_resize(std::uint64_t capture_generat
         latest_texture_.Reset();
         capture_probe_texture_.Reset();
         if (anime4k_pipeline_ != nullptr) anime4k_pipeline_->clear_resources();
-        if (frame_generation_pipeline_ != nullptr) frame_generation_pipeline_->clear_resources();
         last_rendered_capture_time_ms_ = 0.0;
         frame_interval_ms_ = 1000.0 / 24.0;
       }
@@ -533,7 +513,6 @@ void CaptureRenderer::release_capture() {
 void CaptureRenderer::release_output() {
   std::scoped_lock frame_lock(frame_callback_mutex_);
   std::scoped_lock lock(d3d_mutex_);
-  if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
   if (context_ != nullptr) {
     std::array<ID3D11ShaderResourceView*, 2> null_views{};
     context_->PSSetShaderResources(0, static_cast<UINT>(null_views.size()), null_views.data());
@@ -541,7 +520,6 @@ void CaptureRenderer::release_output() {
     context_->Flush();
   }
   if (anime4k_pipeline_ != nullptr) anime4k_pipeline_->clear_resources();
-  if (frame_generation_pipeline_ != nullptr) frame_generation_pipeline_->clear_resources();
   back_buffer_view_.Reset();
   swap_chain_.Reset();
   const HWND window = output_window_;
@@ -560,7 +538,6 @@ void CaptureRenderer::release_d3d() {
   capture_probe_texture_.Reset();
   latest_view_.Reset();
   latest_texture_.Reset();
-  frame_generation_pipeline_.reset();
   anime4k_pipeline_.reset();
   sampler_.Reset();
   present_shader_.Reset();
@@ -646,21 +623,11 @@ bool CaptureRenderer::present_processed_frame(
     last_rendered_capture_time_ms_ = capture_time_ms;
   }
 
-  bool has_intermediate = false;
-  if (options_.frame_generation_enabled) {
-    if (frame_generation_pipeline_ == nullptr || !frame_generation_pipeline_->push_frame(
-            processed_texture, has_intermediate, error)) return false;
-    if (!present_frame(nullptr, true, has_intermediate ? 0.0F : 1.0F, error)) return false;
-    if (has_intermediate) schedule_generated_frame();
-    return true;
-  }
-  return present_frame(processed_view, false, 1.0F, error);
+  return present_frame(processed_view, error);
 }
 
 bool CaptureRenderer::present_frame(
     ID3D11ShaderResourceView* source_view,
-    bool interpolated,
-    float interpolation_factor,
     std::string& error) {
   last_render_hresult_ = S_OK;
   if (swap_chain_ == nullptr || back_buffer_view_ == nullptr) {
@@ -682,21 +649,14 @@ bool CaptureRenderer::present_frame(
   viewport.Height = static_cast<float>(content_rectangle_.bottom - content_rectangle_.top);
   viewport.MaxDepth = 1.0F;
   context_->RSSetViewports(1, &viewport);
-  if (interpolated) {
-    if (frame_generation_pipeline_ == nullptr
-        || !frame_generation_pipeline_->bind_for_presentation(interpolation_factor, error)) return false;
-  } else {
-    if (source_view == nullptr) {
-      error = "Native presentation received an invalid source view";
-      return false;
-    }
-    context_->PSSetShader(present_shader_.Get(), nullptr, 0);
-    context_->PSSetShaderResources(0, 1, &source_view);
+  if (source_view == nullptr) {
+    error = "Native presentation received an invalid source view";
+    return false;
   }
+  context_->PSSetShader(present_shader_.Get(), nullptr, 0);
+  context_->PSSetShaderResources(0, 1, &source_view);
   context_->Draw(3, 0);
-  if (interpolated) {
-    frame_generation_pipeline_->unbind();
-  } else {
+  {
     ID3D11ShaderResourceView* null_view = nullptr;
     context_->PSSetShaderResources(0, 1, &null_view);
   }
@@ -716,52 +676,6 @@ bool CaptureRenderer::present_frame(
     output_presented_ = true;
   }
   return true;
-}
-
-void CaptureRenderer::schedule_generated_frame() {
-  if (output_window_ == nullptr) return;
-  KillTimer(output_window_, kGeneratedFrameTimer);
-  if (!active() || !options_.frame_generation_enabled || !playback_active_
-      || frame_generation_pipeline_ == nullptr || !frame_generation_pipeline_->has_intermediate()) return;
-  const auto delay = static_cast<UINT>(std::clamp(
-      std::lround(frame_interval_ms_ * 0.5), 1L, 100L));
-  if (SetTimer(output_window_, kGeneratedFrameTimer, delay, nullptr) == 0) {
-    dropped_frames_.fetch_add(1, std::memory_order_relaxed);
-  }
-}
-
-void CaptureRenderer::reset_frame_generation() noexcept {
-  if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
-  std::scoped_lock lock(d3d_mutex_);
-  if (frame_generation_pipeline_ != nullptr) frame_generation_pipeline_->clear_resources();
-  last_rendered_capture_time_ms_ = 0.0;
-  frame_interval_ms_ = 1000.0 / 24.0;
-}
-
-void CaptureRenderer::render_generated_frame() {
-  if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
-  if (!active() || !options_.frame_generation_enabled || !playback_active_) return;
-  std::string error;
-  bool render_failed = false;
-  {
-    std::unique_lock lock(d3d_mutex_, std::try_to_lock);
-    if (!lock.owns_lock()) {
-      dropped_frames_.fetch_add(1, std::memory_order_relaxed);
-      return;
-    }
-    if (frame_generation_pipeline_ == nullptr || !frame_generation_pipeline_->has_intermediate()) return;
-    render_failed = !present_frame(nullptr, true, 0.5F, error);
-  }
-  if (render_failed) {
-    const HRESULT removal_reason = device_ == nullptr ? S_OK : device_->GetDeviceRemovedReason();
-    const bool device_lost = d3d::requires_device_recreation(last_render_hresult_, removal_reason);
-    fail_active_session(
-        device_lost ? "device_lost" : "frame_generation_failed",
-        error.empty() ? "Native frame generation failed." : error,
-        device_lost ? "device_lost" : "frame_generation_failed",
-        "native-frame-generation-failed",
-        device_lost);
-  }
 }
 
 void CaptureRenderer::on_frame_arrived(
@@ -927,7 +841,6 @@ void CaptureRenderer::render_latest_frame(std::uint64_t capture_generation) {
           active(), capture_generation,
           capture_generation_.load(std::memory_order_acquire))) return;
   frame_pending_.store(false, std::memory_order_release);
-  if (output_window_ != nullptr) KillTimer(output_window_, kGeneratedFrameTimer);
   if (!active() || capture_resize_state_.has_pending()) return;
   const auto started = std::chrono::steady_clock::now();
   std::string error;
@@ -1173,11 +1086,6 @@ LRESULT CALLBACK CaptureRenderer::window_proc(HWND window, UINT message, WPARAM 
         PostMessageW(
             window, kCaptureClosedMessage,
             static_cast<WPARAM>(self->capture_generation_.load(std::memory_order_acquire)), 0);
-        return 0;
-      }
-      if (wparam == kGeneratedFrameTimer) {
-        KillTimer(window, kGeneratedFrameTimer);
-        self->render_generated_frame();
         return 0;
       }
       return DefWindowProcW(window, message, wparam, lparam);

@@ -10,7 +10,6 @@ export function pipelineSettingsChanged(
   return !previous || previous.mode !== next.mode
     || previous.quality !== next.quality
     || previous.backend !== next.backend
-    || previous.frameGenerationEnabled !== next.frameGenerationEnabled
     || previous.realesrganCapHeight !== next.realesrganCapHeight;
 }
 

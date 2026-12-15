@@ -88,8 +88,5 @@ export class NativeBridge {
     if (!capabilities.qualities.includes(configuration.quality)) {
       throw new Error(`The installed native renderer does not support quality ${configuration.quality}.`);
     }
-    if (configuration.frameGenerationEnabled && !capabilities.frameGeneration) {
-      throw new Error('The installed native renderer does not support frame generation.');
-    }
   }
 }

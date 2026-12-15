@@ -58,7 +58,6 @@ label > span:first-child, .theme-field > span:first-child { display: block; marg
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .mode-select-field { grid-column: 1 / -1; }
 
-.toggle-list { margin-top: 14px; border: 1px solid var(--outline-variant); border-radius: 16px; overflow: hidden; }
 #verbose-logging-toggle .ui-toggle { padding: 0; }
 
 .ui-toggle { min-height: 56px; padding: 14px 16px; }

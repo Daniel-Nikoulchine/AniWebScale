@@ -12,6 +12,15 @@ describe('enhancement selects', () => {
     expect(controls.mode.value).toBe('A');
     expect(controls.quality.value).toBe('M');
     expect(controls.backend.value).toBe('auto');
+    expect(controls.statistics).toBeUndefined();
+    expect(root.querySelector('#statistics')).toBeNull();
+  });
+
+  it('renders the statistics toggle outside the mixed view when requested', () => {
+    const root = document.createElement('div');
+    const controls = renderEnhancementSelects(root, 'A', { includeStatistics: true });
+    expect(controls.statistics?.id).toBe('statistics');
+    expect(controls.statistics?.closest('.mixed-statistics-toggle')).not.toBeNull();
   });
 
   it('groups modes by pass and renders the description with renderer controls below it', () => {
@@ -44,13 +53,10 @@ describe('enhancement selects', () => {
     expect(buttons[2].getAttribute('aria-checked')).toBe('true');
 
     controls.quality.value = 'VL';
-    const frameGeneration = document.createElement('input');
-    frameGeneration.type = 'checkbox';
     refreshModeUi({
       mode: controls.mode,
       quality: controls.quality,
       backend: controls.backend,
-      frameGeneration,
       description: controls.description,
     });
     expect(buttons[1].classList.contains('active')).toBe(true);
@@ -65,13 +71,10 @@ describe('enhancement selects', () => {
       expect(Array.from(controls.backend.options).map(option => option.value)).toEqual(['auto', 'webgpu']);
       expect(controls.backend.closest('label')?.style.display).toBe('none');
       controls.backend.value = 'native';
-      const frameGeneration = document.createElement('input');
-      frameGeneration.type = 'checkbox';
       refreshModeUi({
         mode: controls.mode,
         quality: controls.quality,
         backend: controls.backend,
-        frameGeneration,
         description: controls.description,
       });
       expect(controls.backend.value).toBe('auto');
@@ -92,33 +95,31 @@ describe('enhancement selects', () => {
     }
   });
 
-  it('summarizes the effective quality tiers and warns about UL only at UL', () => {
+  it('describes the simple profiles without quality summaries', () => {
     const root = document.createElement('div');
-    const controls = renderEnhancementSelects(root, 'AA_FAST');
-    const frameGeneration = document.createElement('input');
-    frameGeneration.type = 'checkbox';
+    const controls = renderEnhancementSelects(root, 'A', { mixedView: true });
     const refresh = () => refreshModeUi({
       mode: controls.mode,
       quality: controls.quality,
       backend: controls.backend,
-      frameGeneration,
       description: controls.description,
+      mixedView: controls.mixedView,
     });
 
-    controls.quality.value = 'UL';
     refresh();
-    expect(controls.description.textContent).toContain('Pass 1 UL, pass 2 VL.');
-    expect(controls.description.textContent).toContain('Ultra Large needs a strong GPU. 24 FPS is not guaranteed.');
+    expect(controls.description.textContent).toBe(
+      'Good all-rounder for most anime. Sharpens lines and upscales 2x. Light on the GPU.',
+    );
 
-    controls.quality.value = 'M';
+    root.querySelector<HTMLButtonElement>('[data-profile="strong"]')?.click();
     refresh();
-    expect(controls.description.textContent).toContain('Pass 1 M, pass 2 M.');
-    expect(controls.description.textContent).not.toContain('24 FPS is not guaranteed');
+    expect(controls.description.textContent).toBe('Most detail. Two passes, up to 4x. Heavy on the GPU.');
 
-    controls.mode.value = 'AA';
-    controls.quality.value = 'VL';
+    root.querySelector<HTMLButtonElement>('[data-profile="ai"]')?.click();
     refresh();
-    expect(controls.description.textContent).toContain('Both passes VL.');
+    expect(controls.description.textContent).toContain('AI upscaler, fixed 4x.');
+    expect(controls.description.textContent).not.toContain('Quality ');
+    expect(controls.description.textContent).not.toContain('Pass 1');
   });
 
   it('shows the controls directly without an accordion and keeps the requested mode', () => {
@@ -136,7 +137,6 @@ describe('enhancement selects', () => {
     const settings = collectRenderSettings({
       ...controls,
       statistics: Object.assign(document.createElement('input'), { checked: true }),
-      frameGeneration: Object.assign(document.createElement('input'), { checked: true }),
     });
     expect(settings).toMatchObject({ realesrganCapHeight: 2160 });
   });
@@ -156,6 +156,8 @@ describe('enhancement selects', () => {
     expect(root.querySelector('.mixed-advanced-view')?.classList.contains('mixed-hidden')).toBe(true);
     expect(controls.mode.closest('.mixed-advanced-view')).not.toBeNull();
     expect(controls.mixedView?.isAdvanced()).toBe(false);
+    expect(controls.statistics?.closest('.mixed-advanced-view')).not.toBeNull();
+    expect(root.querySelector('.mixed-simple-view')?.contains(controls.statistics as Node)).toBe(false);
 
     root.querySelector<HTMLButtonElement>('[data-view="advanced"]')?.click();
     expect(root.querySelector('.mixed-simple-view')?.classList.contains('mixed-hidden')).toBe(true);
@@ -194,13 +196,10 @@ describe('enhancement selects', () => {
   it('shows a custom setting in the mixed simple view without selecting a profile', () => {
     const root = document.createElement('div');
     const controls = renderEnhancementSelects(root, 'A', { mixedView: true });
-    const frameGeneration = document.createElement('input');
-    frameGeneration.type = 'checkbox';
     const refresh = () => refreshModeUi({
       mode: controls.mode,
       quality: controls.quality,
       backend: controls.backend,
-      frameGeneration,
       description: controls.description,
       mixedView: controls.mixedView,
     });
@@ -218,10 +217,11 @@ describe('enhancement selects', () => {
   });
 
   it('collects render settings from the selects and toggles', () => {
-    const controls = renderEnhancementSelects(document.createElement('div'));
+    const controls = renderEnhancementSelects(document.createElement('div'), 'A', { includeStatistics: true });
     controls.mode.value = 'B';
     controls.backend.value = 'webgpu';
-    const settings = collectRenderSettings({ ...controls, statistics: Object.assign(document.createElement('input'), { checked: true }), frameGeneration: Object.assign(document.createElement('input'), { checked: true }) });
-    expect(settings).toMatchObject({ mode: 'B', quality: 'M', backend: 'webgpu', statsEnabled: true, frameGenerationEnabled: true });
+    controls.statistics!.checked = true;
+    const settings = collectRenderSettings({ ...controls, statistics: controls.statistics! });
+    expect(settings).toMatchObject({ mode: 'B', quality: 'M', backend: 'webgpu', statsEnabled: true });
   });
 });

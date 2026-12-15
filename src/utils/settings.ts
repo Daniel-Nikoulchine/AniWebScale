@@ -35,7 +35,6 @@ export const SETTINGS_SCHEMA: {
   quality: { default: 'M', is: isQualityTier },
   backend: { default: 'auto', is: isBackend },
   statsEnabled: { default: false, is: isBoolean },
-  frameGenerationEnabled: { default: false, is: isBoolean },
   realesrganCapHeight: { default: DEFAULT_REALESRGAN_CAP_HEIGHT, is: isRealEsrganCapHeight },
 };
 
@@ -45,7 +44,6 @@ export const DEFAULT_SETTINGS: Anime4KWebExtSettings = {
   quality: SETTINGS_SCHEMA.quality.default,
   backend: SETTINGS_SCHEMA.backend.default,
   statsEnabled: SETTINGS_SCHEMA.statsEnabled.default,
-  frameGenerationEnabled: SETTINGS_SCHEMA.frameGenerationEnabled.default,
   realesrganCapHeight: SETTINGS_SCHEMA.realesrganCapHeight.default,
 };
 
@@ -76,7 +74,6 @@ export function normalizeSettings(data: Record<string, unknown>): Anime4KWebExtS
     quality: readSetting(data, 'quality'),
     backend: readSetting(data, 'backend'),
     statsEnabled: readSetting(data, 'statsEnabled'),
-    frameGenerationEnabled: readSetting(data, 'frameGenerationEnabled'),
     realesrganCapHeight: readSetting(data, 'realesrganCapHeight'),
   };
 }

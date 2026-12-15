@@ -16,7 +16,7 @@ function installHost(kind: 'silent' | 'linux' | 'windows' | 'wrong-version') {
         const common = { requestId: request.requestId, protocolVersion: kind === 'wrong-version' ? -1 : NATIVE_PROTOCOL_VERSION };
         const reply = request.type === 'hello'
           ? { ...common, type: 'ready' }
-          : { ...common, type: 'capabilities', windowsCapture: kind === 'windows', d3d11: kind === 'windows', modes: ['A', 'REALESRGAN'], qualities: ['M'], frameGeneration: false, realesrganVulkan: kind === 'linux', realesrganHttp: kind === 'linux' };
+          : { ...common, type: 'capabilities', windowsCapture: kind === 'windows', d3d11: kind === 'windows', modes: ['A', 'REALESRGAN'], qualities: ['M'], realesrganVulkan: kind === 'linux', realesrganHttp: kind === 'linux' };
         for (const listener of [...listeners]) listener(reply);
       });
     },

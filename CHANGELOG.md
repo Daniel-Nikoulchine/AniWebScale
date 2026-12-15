@@ -4,6 +4,12 @@
 
 ### Changed
 
+- Frame generation removed end to end: the WebGPU and native renderer
+  interpolation paths, the popup/options/onboarding toggle, the
+  `frameGenerationEnabled` setting, and the native protocol field are gone.
+  The native protocol version rises from 3 to 4, so an older native host is
+  rejected until it is rebuilt. A stored `frameGenerationEnabled` value is
+  ignored and no longer read.
 - Bundle: ship only registry-listed RealESRGAN models (dynamic fp32 and
   int8-static) instead of the whole `models/` tree; fp16, static-shape,
   ncnn, and unregistered int8-dynamic assets no longer ship in the
@@ -36,8 +42,7 @@
 - Tooling: `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`
   enabled for `src/` (separate test tsconfig), ESLint type-checked
   rules enabled for `src/`, silent error swallows now log at debug
-  level, frame-generation presentation history extracted into
-  `PresentationHistory`, native-session recovery extracted into
+  level, native-session recovery extracted into
   `NativeSessionRecovery`, worker fallback warnings gated behind the
   verbose-logging setting, vendor pipeline exports typed as
   `PipelineConstructor`, dependabot groups split runtime vs tooling,

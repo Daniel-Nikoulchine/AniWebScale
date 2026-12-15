@@ -278,7 +278,7 @@ export class VideoEnhancer {
     try {
       settings ??= this.currentSettings ?? await getSettings();
       if (!this.isTransitionCurrent(revision)) return;
-      if (!isProcessingEnabled(settings.mode, settings.frameGenerationEnabled)) {
+      if (!isProcessingEnabled(settings.mode)) {
         this.currentSettings = settings;
         this.currentModeId = null;
         this.applyAutoFullscreenMarker(null);
@@ -336,11 +336,11 @@ export class VideoEnhancer {
     const createdRef: { renderer: Renderer | null } = { renderer: null };
     try {
       const renderer = await this.createEnhancerRenderer(
-        settings, revision, effects, rendererTargetDimensions, rendererVideo,
+        revision, effects, rendererTargetDimensions, rendererVideo,
         candidate => { createdRef.renderer = candidate; },
       );
       if (!renderer) return false;
-      if (!await this.awaitRendererVideoSettled(renderer, settings, effects, rendererVideo, rendererTargetDimensions, revision)) {
+      if (!await this.awaitRendererVideoSettled(renderer, effects, rendererVideo, rendererTargetDimensions, revision)) {
         return false;
       }
       this.renderer = renderer;
@@ -357,7 +357,6 @@ export class VideoEnhancer {
   }
 
   private async createEnhancerRenderer(
-    settings: Anime4KWebExtSettings,
     revision: number,
     effects: ReturnType<typeof getEffectsForPreset>,
     targetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
@@ -378,7 +377,6 @@ export class VideoEnhancer {
       canvas: this.overlay.getCanvas(),
       effects,
       targetDimensions,
-      frameGenerationEnabled: settings.frameGenerationEnabled,
       onFirstFrameRendered: source => {
         if (ownsRenderer(source)) this.overlay.showCanvas();
       },
@@ -400,7 +398,6 @@ export class VideoEnhancer {
 
   private async awaitRendererVideoSettled(
     renderer: Renderer,
-    settings: Anime4KWebExtSettings,
     effects: ReturnType<typeof getEffectsForPreset>,
     initialVideo: HTMLVideoElement,
     initialTargetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
@@ -418,8 +415,7 @@ export class VideoEnhancer {
         await renderer.updateConfiguration({
           effects,
           targetDimensions: nextTarget,
-          frameGenerationEnabled: settings.frameGenerationEnabled,
-        });
+            });
         rendererTargetDimensions = nextTarget;
         this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
       }
@@ -451,8 +447,7 @@ export class VideoEnhancer {
         configuration: {
           mode: settings.mode,
           quality: settings.quality,
-          frameGenerationEnabled: settings.frameGenerationEnabled,
-        },
+            },
         rect: {
           x: rect.x,
           y: rect.y,
@@ -585,7 +580,7 @@ export class VideoEnhancer {
 
   private async applySettings(newSettings: Anime4KWebExtSettings): Promise<void> {
     if (this.destroyed) return;
-    const processingEnabled = isProcessingEnabled(newSettings.mode, newSettings.frameGenerationEnabled);
+    const processingEnabled = isProcessingEnabled(newSettings.mode);
     const selectedBackend = this.selectBackend(newSettings);
     if (processingEnabled) assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
     const previousSettings = this.currentSettings;
@@ -649,7 +644,6 @@ export class VideoEnhancer {
         configuration: {
           mode: newSettings.mode,
           quality: newSettings.quality,
-          frameGenerationEnabled: newSettings.frameGenerationEnabled,
         },
       });
       if (!this.isTransitionCurrent(revision)) return;
@@ -720,7 +714,6 @@ export class VideoEnhancer {
         effects: getEffectsForPreset(newSettings.mode, newSettings.quality,
           this.effectiveAutoCap ?? newSettings.realesrganCapHeight),
         targetDimensions,
-        frameGenerationEnabled: newSettings.frameGenerationEnabled,
       });
     } catch (error) {
       this.restoreSettings(previousSettings, previousModeId);
@@ -940,7 +933,7 @@ export class VideoEnhancer {
     }
     if (this.destroyed || !this.transitions.isReconcileCurrent(revision)) return;
     this.currentSettings = settings;
-    const processingEnabled = isProcessingEnabled(settings.mode, settings.frameGenerationEnabled);
+    const processingEnabled = isProcessingEnabled(settings.mode);
     this.applyAutoFullscreenMarker(settings);
     const preferredFullscreenVideo = fullscreenContext.preferredVideo() === this.video;
     const explicitContext = fullscreenContext.hasContext(this.video);

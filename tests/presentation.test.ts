@@ -106,11 +106,7 @@ describe('presentation module', () => {
     presentation.presentationBindGroupLayout = null;
     presentation.presentationBindGroup = null;
     presentation.presentationSampler = null;
-    presentation.presentationUniform = null;
     presentation.presentationFinalTexture = null;
-    presentation.presentationHistoryTextures = null;
-    presentation.presentationHistoryBindGroups = null;
-    presentation.presentationHistoryIndex = 0;
     await presentation.initializePresentation();
     presentation.attachPresentationTexture(gpuTexture(640, 360, 'final'));
     return { presentation, device, recorder, canvasTexture, context };
@@ -128,67 +124,4 @@ describe('presentation module', () => {
     expect(canvasTexture.createView).toHaveBeenCalled();
   });
 
-  it('writes the interpolation factor into the uniform buffer', async () => {
-    const { presentation, recorder } = await createPresentation();
-    const factor = new Float32Array([1, 0, 0, 0]);
-
-    presentation.writePresentationFactor(factor);
-
-    expect(recorder.written).toHaveLength(1);
-    expect(recorder.written[0][1]).toBe(0);
-    expect(recorder.written[0][2]).toBe(factor);
-  });
-
-  it('returns no history while frame generation is disabled', async () => {
-    const { presentation, recorder } = await createPresentation();
-
-    expect(presentation.ensurePresentationHistory(false)).toBeNull();
-    expect(recorder.textures.filter(texture => texture.label === 'Frame generation history')).toHaveLength(0);
-  });
-
-  it('seeds, captures and swaps two history textures', async () => {
-    const { presentation, recorder } = await createPresentation();
-    const commandEncoder = encoder(recorder);
-
-    const history = presentation.ensurePresentationHistory(true);
-    const [first, second] = recorder.textures.filter(texture => texture.label === 'Frame generation history');
-
-    expect(history).not.toBeNull();
-    history!.seed(commandEncoder);
-    expect(recorder.copies.map(copy => copy.destination.texture)).toEqual([first, second]);
-
-    history!.capture(commandEncoder);
-    expect(recorder.copies.at(-1)?.destination.texture).toBe(second);
-
-    history!.swap();
-    history!.capture(commandEncoder);
-    expect(recorder.copies.at(-1)?.destination.texture).toBe(first);
-
-    presentation.releasePresentationHistory();
-    expect(first.destroy).toHaveBeenCalled();
-    expect(second.destroy).toHaveBeenCalled();
-  });
-
-  it('binds the history textures once they exist', async () => {
-    const { presentation, recorder } = await createPresentation();
-    const before = recorder.bindGroups.length;
-
-    presentation.ensurePresentationHistory(true);
-
-    const [first, second] = recorder.textures.filter(texture => texture.label === 'Frame generation history');
-    expect(recorder.bindGroups.length).toBe(before + 2);
-    expect(first.createView).toHaveBeenCalled();
-    expect(second.createView).toHaveBeenCalled();
-  });
-
-  it('presents a frame with its own encoder and submit', async () => {
-    const { presentation, recorder, canvasTexture } = await createPresentation();
-
-    presentation.presentFrame(new Float32Array([0, 1, 0, 0]), 'Frame generation pause flush');
-
-    expect(recorder.written).toHaveLength(1);
-    expect(recorder.submitted).toBe(1);
-    expect(recorder.renderPasses).toHaveLength(1);
-    expect(canvasTexture.createView).toHaveBeenCalled();
-  });
 });

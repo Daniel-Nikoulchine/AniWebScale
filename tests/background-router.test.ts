@@ -175,7 +175,7 @@ describe('background message handler', () => {
     await expect(handleBackgroundMessage({
       type: 'NATIVE_FALLBACK_REQUEST',
       videoId: 'video-1',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     }, senderFrom())).resolves.toEqual({
       ok: false,
@@ -203,7 +203,7 @@ describe('background message handler', () => {
     await expect(handleBackgroundMessage({
       type: 'NATIVE_UPDATE_CONFIGURATION',
       videoId: SESSION.videoId,
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
     }, senderFrom())).resolves.toEqual({ ok: false, message: 'AniWebScale is disabled.' });
     expect(mocks.session.updateConfigurationFromControlMessage).not.toHaveBeenCalled();
   });

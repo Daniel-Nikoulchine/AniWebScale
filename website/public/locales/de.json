@@ -147,7 +147,7 @@
     "message": "Welche Browser werden unterstützt?"
   },
   "faq3A": {
-    "message": "Eine moderne WebGPU-fähige GPU ist erforderlich. Neuere integrierte Grafikkarten schaffen leichtere Anime4K-Presets, aber für 1080p-zu-4K-Verarbeitung, KI-Modi und Frame-Generierung wird eine leistungsstarke dedizierte GPU dringend empfohlen. Hochauflösende 4x-Modi können erheblichen VRAM erfordern, besonders in Kombination mit Frame-Generierung."
+    "message": "Eine moderne WebGPU-fähige GPU ist erforderlich. Neuere integrierte Grafikkarten schaffen leichtere Anime4K-Presets, aber für 1080p-zu-4K-Verarbeitung und KI-Modi wird eine leistungsstarke dedizierte GPU dringend empfohlen. Hochauflösende 4x-Modi können erheblichen VRAM erfordern."
   },
   "faq3Q": {
     "message": "Welche Grafikkarte brauche ich?"
@@ -159,7 +159,7 @@
     "message": "Funktioniert es mit Crunchyroll, Netflix und geschütztem Video?"
   },
   "faq5A": {
-    "message": "Alles. Anime4K-Echtzeit-Presets, Real-ESRGAN-Upscaling, der optionale native Windows-Renderer und bewegungsbasierte Frame-Generierung sind alle kostenlos verfügbar. Es gibt keine bezahlte Stufe."
+    "message": "Alles. Anime4K-Echtzeit-Presets, Real-ESRGAN-Upscaling und der optionale native Windows-Renderer sind alle kostenlos verfügbar. Es gibt keine bezahlte Stufe."
   },
   "faq5Q": {
     "message": "Was ist kostenlos enthalten?"
@@ -181,12 +181,6 @@
   },
   "feat1Title": {
     "message": "Echtzeit-Upscaling"
-  },
-  "feat2Text": {
-    "message": "Bewegungsbasierte Frame-Generierung erzeugt Zwischenbilder für flüssige 2x-Wiedergabe."
-  },
-  "feat2Title": {
-    "message": "Flüssigere Bewegung"
   },
   "feat3Text": {
     "message": "Die Verbesserung startet mit dem Player und gibt GPU-Ressourcen beim Verlassen frei."
@@ -256,21 +250,6 @@
   },
   "footerTerms": {
     "message": "AGB"
-  },
-  "frameGeneration": {
-    "message": "Frame-Generierung"
-  },
-  "frameGenerationLoad": {
-    "message": "Frame-Generierung erhöht GPU-Speicherbedarf und Verarbeitungslast."
-  },
-  "frameMotion2x": {
-    "message": "Bewegungsbasierte 2x-Rate"
-  },
-  "frameMotion2xDetailed": {
-    "message": "Erzeugt ein bewegungsbasiertes Zwischenbild für die doppelte Bildrate."
-  },
-  "frameMotion2xEvenOff": {
-    "message": "Bewegungsbasierte 2x-Rate, auch bei ausgeschalteter Verbesserung."
   },
   "heroArtAria": {
     "message": "AniWebScale-Videoplayer mit echter Upscaling-Vorschau"
@@ -342,13 +321,13 @@
     "message": "Menü öffnen"
   },
   "modeADescription": {
-    "message": "Stellt Liniendetails wieder her und skaliert anschließend mit Anime4K CNN. Die ausgewogene Voreinstellung für die meisten Anime."
+    "message": "Guter Allrounder für die meisten Anime. Schärft Linien und skaliert 2x."
   },
   "modeAOption": {
     "message": "Anime4K A · Ausgewogen"
   },
   "modeAaDescription": {
-    "message": "Führt die Anime4K-A-Kette zweimal aus, für stärkere Details und bis zu 4x Skalierung."
+    "message": "Meiste Details. Zwei Durchläufe, bis zu 4x. Schwer für die GPU."
   },
   "modeAaOption": {
     "message": "Anime4K A+A · Stark"
@@ -378,7 +357,7 @@
     "message": "Anime4K C+A · Entrauschen+Wiederherstellen"
   },
   "modeOffDescription": {
-    "message": "Deaktiviert die Bildverbesserung. Die Frame-Generierung kann separat aktiv bleiben."
+    "message": "Deaktiviert die Bildverbesserung."
   },
   "modeOffOption": {
     "message": "Aus"
@@ -432,7 +411,7 @@
     "message": "Anforderungen & Kompatibilität prüfen"
   },
   "noticeText": {
-    "message": "Leichte Presets schaffen ggf. neuere integrierte Grafikkarten, aber flüssiges 4K, KI-Upscaling, Frame-Generierung und DRM-geschützte Dienste brauchen eine leistungsstarke dedizierte GPU oder den nativen Windows-Renderer."
+    "message": "Leichte Presets schaffen ggf. neuere integrierte Grafikkarten, aber flüssiges 4K, KI-Upscaling und DRM-geschützte Dienste brauchen eine leistungsstarke dedizierte GPU oder den nativen Windows-Renderer."
   },
   "noticeTitle": {
     "message": "Moderne GPU erforderlich — Native für geschützte Streams."
@@ -783,7 +762,7 @@
     "message": "1. Gegenstand"
   },
   "termsS1Text": {
-    "message": "AniWebScale ist eine kostenlose Browser-Erweiterung zur lokalen, Echtzeit-Verbesserung von Videoabbildungen mittels WebGPU und einem optionalen Windows-Native-Renderer. Sämtliche Funktionen (Anime4K-Presets, AI-Upscaling, Native-Renderer, Frame-Generation) sind ohne Entgelt und ohne Konto verfügbar."
+    "message": "AniWebScale ist eine kostenlose Browser-Erweiterung zur lokalen, Echtzeit-Verbesserung von Videoabbildungen mittels WebGPU und einem optionalen Windows-Native-Renderer. Sämtliche Funktionen (Anime4K-Presets, AI-Upscaling, Native-Renderer) sind ohne Entgelt und ohne Konto verfügbar."
   },
   "termsS2Heading": {
     "message": "2. Leistung"
@@ -873,7 +852,7 @@
     "message": "Real-ESRGAN · Max. Details"
   },
   "modeRealEsrganDescription": {
-    "message": "Festes 4x-ESRGAN-Netz, trainiert auf Anime-Video; beste Details bei sehr hoher GPU-Last. Für SD-Quellen gedacht."
+    "message": "KI-Upscaler, fest 4x. Baut Details aus Quellen mit niedriger Auflösung wieder auf. Sehr schwer für die GPU."
   },
   "realesrganCap": {
     "message": "Real-ESRGAN-Details"
@@ -1016,18 +995,6 @@
   "anime4kSingleGroup": {
     "message": "Anime4K einfach"
   },
-  "modeSummaryDoubleFast": {
-    "message": "Stufe 1 {first}, Stufe 2 {second}."
-  },
-  "modeSummaryDoubleFull": {
-    "message": "Beide Stufen {quality}."
-  },
-  "modeSummaryTier": {
-    "message": "Qualität {quality}."
-  },
-  "modeSummaryUlWarning": {
-    "message": "Ultra groß braucht eine starke GPU. 24 FPS sind nicht garantiert."
-  },
   "closeGrant": {
     "message": "Schließen"
   },
@@ -1073,9 +1040,6 @@
   "imageEnhancement": {
     "message": "Bildverbesserung"
   },
-  "openAdvancedSelection": {
-    "message": "Erweiterte Auswahl: Modus und Qualität"
-  },
   "profileAiMax": {
     "message": "KI Max"
   },
@@ -1083,9 +1047,18 @@
     "message": "Ausgewogen"
   },
   "profileCustomDescription": {
-    "message": "Eigene Einstellung aus Erweitert. Wähle hier ein Profil oder behalte deine Einstellung."
+    "message": "Eigene Einstellung aus Erweitert. Wähle hier ein Profil oder wechsle zu Erweitert, um sie anzupassen."
   },
   "profileStrong": {
     "message": "Stark"
+  },
+  "profileBalancedDescription": {
+    "message": "Guter Allrounder für die meisten Anime. Schärft Linien und skaliert 2x. Leicht für die GPU."
+  },
+  "profileStrongDescription": {
+    "message": "Meiste Details. Zwei Durchläufe, bis zu 4x. Schwer für die GPU."
+  },
+  "profileAiDescription": {
+    "message": "KI-Upscaler, fest 4x. Baut Details aus Quellen mit niedriger Auflösung wieder auf. Sehr schwer für die GPU."
   }
 }

@@ -148,7 +148,6 @@ endfunction()
 
 embed_hlsl(FullscreenVS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/fullscreen.hlsl" VSMain vs_5_0 kFullscreenVS)
 embed_hlsl(PresentPS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/present.hlsl" PSMain ps_5_0 kPresentPS)
-embed_hlsl(FrameInterpolationPS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/frame_interpolation.hlsl" PSMain ps_5_0 kFrameInterpolationPS)
 
 set(MODEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated-models/hlsl")
 set(MODEL_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/models")
@@ -210,10 +209,8 @@ target_compile_options(anime4k_model_package PRIVATE /W4 /permissive- /EHsc /utf
 
 add_library(anime4k_native_pipeline STATIC
   src/renderer/anime4k_pipeline.cpp
-  src/renderer/frame_generation_pipeline.cpp
   ${FullscreenVS_HEADER}
   ${PresentPS_HEADER}
-  ${FrameInterpolationPS_HEADER}
   $<TARGET_OBJECTS:anime4k_model_package>
 )
 target_include_directories(anime4k_native_pipeline PUBLIC include src/renderer)
@@ -329,14 +326,6 @@ if(ANIME4K_NATIVE_BUILD_TESTS)
   target_link_libraries(anime4k_pipeline_tests PRIVATE anime4k_native_pipeline)
   target_compile_options(anime4k_pipeline_tests PRIVATE /W4 /permissive- /EHsc /utf-8)
   add_test(NAME anime4k_native_model_pipeline COMMAND anime4k_pipeline_tests)
-  add_executable(anime4k_frame_generation_tests
-    tests/frame_generation_pipeline_tests.cpp
-    ${FullscreenVS_HEADER}
-  )
-  target_include_directories(anime4k_frame_generation_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  target_link_libraries(anime4k_frame_generation_tests PRIVATE anime4k_native_pipeline)
-  target_compile_options(anime4k_frame_generation_tests PRIVATE /W4 /permissive- /EHsc /utf-8)
-  add_test(NAME anime4k_native_frame_generation COMMAND anime4k_frame_generation_tests)
   add_test(
     NAME anime4k_native_payload_assets
     COMMAND "${CMAKE_COMMAND}"

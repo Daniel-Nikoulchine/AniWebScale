@@ -373,7 +373,7 @@ export class NativeSession {
     if (!session) throw new Error('No native session is active.');
     if (session.configuration.mode === configuration.mode
         && session.configuration.quality === configuration.quality
-        && session.configuration.frameGenerationEnabled === configuration.frameGenerationEnabled) return;
+        ) return;
     const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
     this.bridge.assertSupportsConfiguration(configuration);
     const status = await client.request<NativeStatusEvent>({
@@ -619,7 +619,6 @@ export class NativeSession {
     const configuration = {
       mode: settings.mode,
       quality: settings.quality,
-      frameGenerationEnabled: settings.frameGenerationEnabled,
     };
     return isNativeConfiguration(configuration) ? configuration : null;
   }

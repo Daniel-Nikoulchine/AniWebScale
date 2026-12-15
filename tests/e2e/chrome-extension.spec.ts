@@ -116,7 +116,7 @@ async function setExtensionSettings(
   await worker.evaluate(async ({ settingsOverrides }) => {
     await chrome.storage.local.set({
       extensionEnabled: true, mode: 'A', quality: 'M', output: 'auto', backend: 'webgpu', statsEnabled: true,
-      frameGenerationEnabled: false, ...settingsOverrides,
+      ...settingsOverrides,
     });
   }, { settingsOverrides: overrides });
 }
@@ -210,7 +210,6 @@ test('presents enhancement modes with readable names and relevant controls', asy
     mode: 'A',
     quality: 'M',
     backend: 'auto',
-    frameGenerationEnabled: false,
   });
   const popup = await extensionContext.newPage();
   try {
@@ -480,33 +479,6 @@ test('starts only in player fullscreen, remains stable, and stops after exit', a
   )).toBe(true);
 });
 
-for (const mode of ['A', 'B', 'C', 'AA', 'BB', 'CA'] as const) {
-  test(`runs ${mode} with frame generation through WebGPU`, async ({ extensionContext, extensionPage: page }) => {
-    test.setTimeout(90_000);
-    const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
-    requireOrSkipCapability(hasWebGPU, 'WebGPU is unavailable in this browser/GPU configuration.');
-    requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
-    await setExtensionSettings(extensionContext, {
-      mode,
-      quality: 'M',
-      frameGenerationEnabled: true,
-    });
-    await page.goto('/layers.html');
-    const enabled = await page.evaluate(() => document.fullscreenEnabled);
-    requireOrSkipCapability(enabled, 'This Chromium build does not expose the Fullscreen API in the current mode.');
-
-    await page.locator('#enter-fullscreen').click();
-    await expect(page.locator('#layer-video')).toHaveAttribute('data-anime4k-applied', 'true', { timeout: 60_000 });
-    await expect(page.locator('#player > canvas')).toHaveCSS('visibility', 'visible');
-    await expect(page.locator('#layer-video').evaluate((video: HTMLVideoElement) => video.style.opacity)).resolves.toBe('0');
-    await page.waitForTimeout(250);
-    await expect(page.locator('body')).not.toContainText('Anime4K:');
-
-    await page.evaluate(() => document.exitFullscreen());
-    await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-applied', 'true');
-  });
-}
-
 test('redirects a direct video fullscreen request before automatic WebGPU startup', async ({ extensionContext, extensionPage: page }) => {
   test.setTimeout(90_000);
   const hasWebGPU = await page.evaluate(() => Boolean(navigator.gpu));
@@ -636,34 +608,6 @@ test('releases WebGPU and overlay state across twenty real start-stop cycles', a
   }
 
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(1);
-});
-
-test('runs frame generation without enhancement effects when mode is Off', async ({ extensionContext, extensionPage: page }) => {
-  test.setTimeout(90_000);
-  await setExtensionSettings(extensionContext, {
-    mode: 'OFF',
-    frameGenerationEnabled: true,
-  });
-  await page.goto('/layers.html');
-  const enabled = await page.evaluate(() => document.fullscreenEnabled);
-  requireOrSkipCapability(enabled, 'This Chromium build does not expose the Fullscreen API in the current mode.');
-  requireOrSkipCapability(process.env.E2E_HEADED === '1', 'The canvas path needs headed Chromium with a real GPU (SwiftShader never settles completions).');
-
-  await page.locator('#enter-fullscreen').click();
-  await expect(page.locator('#layer-video')).toHaveAttribute('data-anime4k-applied', 'true', { timeout: 60_000 });
-  await expect(page.locator('#player > canvas')).toHaveCSS('visibility', 'visible');
-  await expect(page.locator('#layer-video').evaluate((video: HTMLVideoElement) => video.style.opacity)).resolves.toBe('0');
-
-  await setExtensionSettings(extensionContext, {
-    mode: 'OFF',
-    frameGenerationEnabled: false,
-  });
-  await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-applied', 'true');
-  await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-auto-fullscreen', 'true');
-  await expect(page.locator('#layer-video').evaluate((video: HTMLVideoElement) => video.style.opacity)).resolves.toBe('');
-  await page.waitForTimeout(500);
-  await expect(page.locator('#layer-video')).not.toHaveAttribute('data-anime4k-applied', 'true');
-  await page.evaluate(() => document.exitFullscreen());
 });
 
 test('reinjects after navigation without leaving overlay hosts on an empty page', async ({ extensionPage: page }) => {

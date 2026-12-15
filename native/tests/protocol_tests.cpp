@@ -46,104 +46,97 @@ void test_request_validation() {
   constexpr const char* qualities[] = {"M", "VL", "UL"};
   for (const char* mode : modes) {
     for (const char* quality : qualities) {
-      for (const bool frame_generation : {false, true}) {
-        anime4k::json::Object request{
-            {"type", "start"},
-            {"protocolVersion", 3},
-            {"requestId", "request-1"},
-            {"sessionId", "session-1"},
-            {"windowNonce", "0123456789abcdef0123456789abcdef"},
-            {"mode", mode},
-            {"quality", quality},
-            {"frameGenerationEnabled", frame_generation},
-        };
-        expect(anime4k::protocol::validate_browser_request(request).valid,
-            "all mode, quality, and frame-generation combinations validate");
-      }
+      anime4k::json::Object request{
+          {"type", "start"},
+          {"protocolVersion", 4},
+          {"requestId", "request-1"},
+          {"sessionId", "session-1"},
+          {"windowNonce", "0123456789abcdef0123456789abcdef"},
+          {"mode", mode},
+          {"quality", quality},
+      };
+      expect(anime4k::protocol::validate_browser_request(request).valid,
+          "all mode and quality combinations validate");
     }
   }
 
   auto unknown_property = parse_or_fail(
-      R"({"type":"hello","protocolVersion":3,"requestId":"r","unexpected":true})");
+      R"({"type":"hello","protocolVersion":4,"requestId":"r","unexpected":true})");
   expect(!anime4k::protocol::validate_browser_request(unknown_property).valid, "unknown request properties are rejected");
   auto invalid_nonce = parse_or_fail(
-      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"ABC","mode":"A","quality":"M","frameGenerationEnabled":false})");
+      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"ABC","mode":"A","quality":"M"})");
   expect(!anime4k::protocol::validate_browser_request(invalid_nonce).valid, "invalid nonce is rejected");
   auto mismatched_dimensions = parse_or_fail(
-      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","frameGenerationEnabled":false,"targetWidth":1920})");
+      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","targetWidth":1920})");
   expect(!anime4k::protocol::validate_browser_request(mismatched_dimensions).valid, "one-sided output dimensions are rejected");
   auto crop_region = parse_or_fail(
-      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","frameGenerationEnabled":false,"captureX":10,"captureY":20,"captureWidth":1280,"captureHeight":720})");
+      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","captureX":10,"captureY":20,"captureWidth":1280,"captureHeight":720})");
   expect(anime4k::protocol::validate_browser_request(crop_region).valid, "complete physical capture region validates");
   auto incomplete_crop = parse_or_fail(
-      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","frameGenerationEnabled":false,"captureX":10,"captureWidth":1280,"captureHeight":720})");
+      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M","captureX":10,"captureWidth":1280,"captureHeight":720})");
   expect(!anime4k::protocol::validate_browser_request(incomplete_crop).valid, "incomplete capture region is rejected");
-  auto missing_frame_generation = parse_or_fail(
-      R"({"type":"start","protocolVersion":3,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M"})");
-  expect(!anime4k::protocol::validate_browser_request(missing_frame_generation).valid,
-      "start requires an explicit frame-generation flag");
-  auto invalid_frame_generation = parse_or_fail(
-      R"({"type":"updateConfiguration","protocolVersion":3,"requestId":"r","sessionId":"s","mode":"A","quality":"UL","frameGenerationEnabled":"yes"})");
-  expect(!anime4k::protocol::validate_browser_request(invalid_frame_generation).valid,
-      "frame-generation flag must be boolean");
+  auto stale_protocol_version = parse_or_fail(
+      R"({"type":"start","protocolVersion":4,"requestId":"r","sessionId":"s","windowNonce":"0123456789abcdef0123456789abcdef","mode":"A","quality":"M"})");
+  expect(!anime4k::protocol::validate_browser_request(stale_protocol_version).valid,
+      "protocol v3 requests are rejected");
   auto update_configuration = parse_or_fail(
-      R"({"type":"updateConfiguration","protocolVersion":3,"requestId":"r","sessionId":"s","mode":"B","quality":"UL","frameGenerationEnabled":true})");
+      R"({"type":"updateConfiguration","protocolVersion":4,"requestId":"r","sessionId":"s","mode":"B","quality":"UL"})");
   expect(anime4k::protocol::validate_browser_request(update_configuration).valid,
       "complete configuration updates validate");
   auto removed_gan = parse_or_fail(
-      R"({"type":"updateConfiguration","protocolVersion":3,"requestId":"r","sessionId":"s","mode":"GANX4","quality":"UL","frameGenerationEnabled":false})");
+      R"({"type":"updateConfiguration","protocolVersion":4,"requestId":"r","sessionId":"s","mode":"GANX4","quality":"UL"})");
   expect(!anime4k::protocol::validate_browser_request(removed_gan).valid,
       "removed GAN configurations are rejected");
   auto removed_real_esrgan = parse_or_fail(
-      R"({"type":"updateConfiguration","protocolVersion":3,"requestId":"r","sessionId":"s","mode":"REALESRGANX4","quality":"UL","frameGenerationEnabled":false})");
+      R"({"type":"updateConfiguration","protocolVersion":4,"requestId":"r","sessionId":"s","mode":"REALESRGANX4","quality":"UL"})");
   expect(!anime4k::protocol::validate_browser_request(removed_real_esrgan).valid,
       "removed Real-ESRGAN configurations are rejected");
 }
 
 void test_renderer_events() {
   auto pointer = parse_or_fail(
-      R"({"type":"pointer","protocolVersion":3,"requestId":"native-pointer-1","sessionId":"s","event":"move","x":0.5,"y":0.25,"button":0,"buttons":0,"shiftKey":true,"ctrlKey":false,"altKey":false})");
+      R"({"type":"pointer","protocolVersion":4,"requestId":"native-pointer-1","sessionId":"s","event":"move","x":0.5,"y":0.25,"button":0,"buttons":0,"shiftKey":true,"ctrlKey":false,"altKey":false})");
   expect(anime4k::protocol::validate_renderer_event(pointer).valid, "native pointer event validates");
   auto playback_status = parse_or_fail(
-      R"({"type":"status","protocolVersion":3,"requestId":"status-playback","sessionId":"s","playbackActive":true,"mediaTime":12.5})");
+      R"({"type":"status","protocolVersion":4,"requestId":"status-playback","sessionId":"s","playbackActive":true,"mediaTime":12.5})");
   expect(anime4k::protocol::validate_browser_request(playback_status).valid, "status playback heartbeat validates");
   auto incomplete_playback_status = parse_or_fail(
-      R"({"type":"status","protocolVersion":3,"requestId":"status-invalid","sessionId":"s","playbackActive":true})");
+      R"({"type":"status","protocolVersion":4,"requestId":"status-invalid","sessionId":"s","playbackActive":true})");
   expect(!anime4k::protocol::validate_browser_request(incomplete_playback_status).valid,
       "status playback heartbeat requires both activity and media time");
   auto media = parse_or_fail(
-      R"({"type":"mediaCommand","protocolVersion":3,"requestId":"native-key-1","sessionId":"s","command":"seekBy","value":5})");
+      R"({"type":"mediaCommand","protocolVersion":4,"requestId":"native-key-1","sessionId":"s","command":"seekBy","value":5})");
   expect(anime4k::protocol::validate_renderer_event(media).valid, "native media command validates");
   auto exit_fullscreen = parse_or_fail(
-      R"({"type":"mediaCommand","protocolVersion":3,"requestId":"native-key-2","sessionId":"s","command":"exitFullscreen"})");
+      R"({"type":"mediaCommand","protocolVersion":4,"requestId":"native-key-2","sessionId":"s","command":"exitFullscreen"})");
   expect(anime4k::protocol::validate_renderer_event(exit_fullscreen).valid,
-      "protocol-v3 exitFullscreen command validates");
+      "protocol-v4 exitFullscreen command validates");
   auto capabilities = parse_or_fail(
-      R"({"type":"capabilities","protocolVersion":3,"requestId":"cap-1","windowsCapture":true,"d3d11":true,"modes":["OFF","A","B","C","AA","BB","CA"],"qualities":["M","VL","UL"],"frameGeneration":true})");
+      R"({"type":"capabilities","protocolVersion":4,"requestId":"cap-1","windowsCapture":true,"d3d11":true,"modes":["OFF","A","B","C","AA","BB","CA"],"qualities":["M","VL","UL"]})");
   expect(anime4k::protocol::validate_renderer_event(capabilities).valid,
-      "complete protocol-v3 capabilities validate");
+      "complete protocol-v4 capabilities validate");
   auto invalid_capability_mode = parse_or_fail(
-      R"({"type":"capabilities","protocolVersion":3,"requestId":"cap-2","windowsCapture":true,"d3d11":true,"modes":["CUSTOM"],"qualities":["M"],"frameGeneration":true})");
+      R"({"type":"capabilities","protocolVersion":4,"requestId":"cap-2","windowsCapture":true,"d3d11":true,"modes":["CUSTOM"],"qualities":["M"]})");
   expect(!anime4k::protocol::validate_renderer_event(invalid_capability_mode).valid,
       "unsupported capability modes are rejected");
   auto invalid_capability_request = parse_or_fail(
-      R"({"type":"capabilities","protocolVersion":3,"requestId":7,"windowsCapture":true,"d3d11":true,"modes":["A"],"qualities":["M"],"frameGeneration":true})");
+      R"({"type":"capabilities","protocolVersion":4,"requestId":7,"windowsCapture":true,"d3d11":true,"modes":["A"],"qualities":["M"]})");
   expect(!anime4k::protocol::validate_renderer_event(invalid_capability_request).valid,
       "capability events require a valid correlation identifier");
   auto invalid_status_state = parse_or_fail(
-      R"({"type":"status","protocolVersion":3,"requestId":"status-1","sessionId":"s","state":"unknown","message":"bad state"})");
+      R"({"type":"status","protocolVersion":4,"requestId":"status-1","sessionId":"s","state":"unknown","message":"bad state"})");
   expect(!anime4k::protocol::validate_renderer_event(invalid_status_state).valid,
       "status events reject unknown session states");
   auto invalid_metrics = parse_or_fail(
-      R"({"type":"metrics","protocolVersion":3,"sessionId":"s","fps":24,"frameTimeMs":-1,"droppedFrames":0})");
+      R"({"type":"metrics","protocolVersion":4,"sessionId":"s","fps":24,"frameTimeMs":-1,"droppedFrames":0})");
   expect(!anime4k::protocol::validate_renderer_event(invalid_metrics).valid,
       "metrics reject negative measurements");
   auto invalid_stopped_session = parse_or_fail(
-      R"({"type":"stopped","protocolVersion":3,"requestId":"stop-1","sessionId":"not valid","reason":"requested"})");
+      R"({"type":"stopped","protocolVersion":4,"requestId":"stop-1","sessionId":"not valid","reason":"requested"})");
   expect(!anime4k::protocol::validate_renderer_event(invalid_stopped_session).valid,
       "stopped events require a valid session identifier");
   auto extra = parse_or_fail(
-      R"({"type":"metrics","protocolVersion":3,"sessionId":"s","fps":24,"frameTimeMs":3,"droppedFrames":0,"extra":1})");
+      R"({"type":"metrics","protocolVersion":4,"sessionId":"s","fps":24,"frameTimeMs":3,"droppedFrames":0,"extra":1})");
   expect(!anime4k::protocol::validate_renderer_event(extra).valid, "unknown renderer event properties are rejected");
 }
 

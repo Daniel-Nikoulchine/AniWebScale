@@ -181,12 +181,11 @@ describe('official Anime4K presets', () => {
     });
   });
 
-  it('exposes an off mode that can still run frame generation', () => {
+  it('exposes an off mode that disables processing', () => {
     expect(ENHANCEMENT_MODES[0]).toBe('OFF');
     expect(resolveEnhancementGraph('OFF', 'M')).toEqual([]);
     expect(modeUsesQuality('OFF')).toBe(false);
-    expect(isProcessingEnabled('OFF', false)).toBe(false);
-    expect(isProcessingEnabled('OFF', true)).toBe(true);
+    expect(isProcessingEnabled('OFF')).toBe(false);
   });
 
   it('targets physical player pixels and preserves source aspect ratio', () => {

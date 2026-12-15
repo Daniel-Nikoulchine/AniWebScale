@@ -9,11 +9,9 @@ interface ModeUiElements {
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
   realesrganCap?: HTMLSelectElement | undefined;
-  frameGeneration: HTMLInputElement;
   description?: HTMLElement;
   mixedView?: MixedViewControls | undefined;
   nativeWarning?: HTMLElement;
-  compatibilityHint?: HTMLElement;
 }
 
 export function createModeUiUpdater(elements: ModeUiElements): () => void {
@@ -27,10 +25,7 @@ export function refreshModeUi(elements: ModeUiElements): void {
     elements.backend.value = 'auto';
   }
   const selectedMode = elements.mode.value as EnhancementMode;
-  const processingDisabled = !isProcessingEnabled(
-    selectedMode,
-    elements.frameGeneration.checked,
-  );
+  const processingDisabled = !isProcessingEnabled(selectedMode);
 
   elements.quality.disabled = !modeUsesQuality(selectedMode);
   syncQualitySegments(elements.quality);
@@ -62,7 +57,7 @@ export function refreshModeUi(elements: ModeUiElements): void {
       && elements.description) {
       elements.description.textContent = message(
         'profileCustomDescription',
-        'Custom setting from Advanced. Choose a profile here or keep your setting.',
+        'Custom setting from Advanced. Pick a profile here, or switch to Advanced to adjust it.',
       );
     }
   }
@@ -71,12 +66,5 @@ export function refreshModeUi(elements: ModeUiElements): void {
       && elements.backend.value === 'native'
       ? ''
       : 'none';
-  }
-  if (elements.compatibilityHint) {
-    const intensive = elements.frameGeneration.checked;
-    elements.compatibilityHint.hidden = !intensive;
-    elements.compatibilityHint.textContent = intensive
-      ? elements.compatibilityHint.dataset.message || ''
-      : '';
   }
 }

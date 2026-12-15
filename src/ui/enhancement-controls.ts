@@ -15,6 +15,7 @@ interface EnhancementSelects {
   quality: HTMLSelectElement;
   backend: HTMLSelectElement;
   description: HTMLParagraphElement;
+  statistics: HTMLInputElement | undefined;
   realesrganCap?: HTMLSelectElement;
   mixedView?: MixedViewControls;
 }
@@ -130,7 +131,7 @@ export function syncQualitySegments(quality: HTMLSelectElement): void {
 export function renderEnhancementSelects(
   root: HTMLElement,
   requestedMode: EnhancementMode = 'A',
-  options: { includeRealEsrganCap?: boolean; qualityControl?: 'select' | 'segmented'; mixedView?: boolean } = {},
+  options: { includeRealEsrganCap?: boolean; qualityControl?: 'select' | 'segmented'; mixedView?: boolean; includeStatistics?: boolean } = {},
 ): EnhancementSelects {
   root.replaceChildren();
 
@@ -214,9 +215,22 @@ export function renderEnhancementSelects(
   rendererFields.className = 'enhancement-renderer-grid';
   rendererFields.append(backendLabel);
 
+  const statisticsToggleHost = document.createElement('div');
+  statisticsToggleHost.className = 'mixed-statistics-toggle';
+  const statistics = options.includeStatistics
+    ? renderToggle(statisticsToggleHost, {
+        id: 'statistics',
+        titleKey: 'liveStatistics',
+        titleFallback: 'Live statistics',
+        descriptionFallback: 'FPS, timing and dropped frames',
+        compact: true,
+      })
+    : undefined;
+
   let mixedView: MixedViewControls | undefined;
   if (!options.mixedView) {
-    fields.append(modeLabel, qualityLabel);
+    if (statisticsToggleHost.childElementCount > 0) fields.append(modeLabel, qualityLabel, statisticsToggleHost);
+    else fields.append(modeLabel, qualityLabel);
   } else {
     const viewField = document.createElement('label');
     viewField.className = 'mixed-view-field';
@@ -272,13 +286,7 @@ export function renderEnhancementSelects(
     });
     profileSegments.append(...profileButtons);
     simpleField.append(simpleTitle, profileSegments);
-    const openAdvanced = document.createElement('button');
-    openAdvanced.type = 'button';
-    openAdvanced.className = 'mixed-open-advanced';
-    openAdvanced.dataset.i18n = 'openAdvancedSelection';
-    openAdvanced.textContent = message('openAdvancedSelection', 'Advanced selection: Mode and quality');
-    openAdvanced.addEventListener('click', () => setMixedView('advanced'));
-    simpleView.append(simpleField, openAdvanced);
+    simpleView.append(simpleField);
 
     const advancedView = document.createElement('div');
     advancedView.className = 'mixed-advanced-view mixed-hidden';
@@ -293,6 +301,7 @@ export function renderEnhancementSelects(
     advancedTitle.dataset.i18n = 'advancedModeQuality';
     advancedTitle.textContent = message('advancedModeQuality', 'Mode and quality');
     advancedView.append(backButton, advancedTitle, modeLabel, qualityLabel);
+    if (statisticsToggleHost.childElementCount > 0) advancedView.append(statisticsToggleHost);
 
     function setMixedView(view: 'simple' | 'advanced'): void {
       const advanced = view === 'advanced';
@@ -332,7 +341,7 @@ export function renderEnhancementSelects(
     fields.append(viewField, simpleView, advancedView);
   }
   root.append(description, rendererFields);
-  const controls: EnhancementSelects = { mode, quality, backend, description, ...(mixedView ? { mixedView } : {}) };
+  const controls: EnhancementSelects = { mode, quality, backend, description, statistics, ...(mixedView ? { mixedView } : {}) };
   if (options.includeRealEsrganCap === false) {
     if (!windowsBrowser) rendererFields.style.display = 'none';
     return controls;
@@ -373,28 +382,4 @@ export function renderToggle(root: HTMLElement, spec: ToggleSpec): HTMLInputElem
   return input;
 }
 
-export function renderEnhancementToggles(
-  root: HTMLElement,
-  options: { includeStatistics: boolean; compact?: boolean },
-): { frameGeneration: HTMLInputElement; statistics?: HTMLInputElement } {
-  root.replaceChildren();
-  const frameGeneration = renderToggle(root, {
-    id: 'frame-generation',
-    titleKey: 'frameGeneration',
-    titleFallback: 'Frame generation',
-    descriptionKey: 'frameMotion2xEvenOff',
-    descriptionFallback: 'Motion-aware 2x, even while enhancement is off.',
-    compact: options.compact,
-  });
 
-  if (!options.includeStatistics) return { frameGeneration };
-
-  const statistics = renderToggle(root, {
-    id: 'statistics',
-    titleKey: 'liveStatistics',
-    titleFallback: 'Live statistics',
-    descriptionFallback: 'FPS, timing and dropped frames',
-    compact: options.compact,
-  });
-  return { frameGeneration, statistics };
-}

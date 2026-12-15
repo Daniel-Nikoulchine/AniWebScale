@@ -2,7 +2,7 @@ import '../common-vars.css';
 import '../form-controls.css';
 import './onboarding.css';
 import type { EnhancementMode, QualityTier, RenderBackend } from '../../types';
-import { renderEnhancementSelects, renderEnhancementToggles } from '../enhancement-controls';
+import { renderEnhancementSelects } from '../enhancement-controls';
 import { renderComparePreview } from '../compare-preview';
 import { refreshModeUi } from '../mode-ui';
 import { DEFAULT_SETTINGS, getSettings } from '../../utils/settings';
@@ -29,11 +29,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     quality.value = stored.quality;
     backend.value = stored.backend;
   }
-  const toggles = renderEnhancementToggles(
-    document.getElementById('enhancement-toggles') as HTMLDivElement,
-    { includeStatistics: false },
-  );
-  const frameGeneration = toggles.frameGeneration;
   const language = document.getElementById('language') as HTMLSelectElement;
   const theme = document.getElementById('theme') as HTMLSelectElement;
   const status = document.getElementById('status') as HTMLDivElement;
@@ -42,7 +37,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   language.addEventListener('change', () => {
     void setUiLanguage(language.value as UiLanguage).then(() => {
       localizeDocument();
-      refreshModeUi({ mode, quality, backend, frameGeneration, description, mixedView });
+      refreshModeUi({ mode, quality, backend, description, mixedView });
     });
   });
 
@@ -54,19 +49,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     themeManager.setTheme(theme.value as ThemeMode);
   });
 
-  if (stored) {
-    frameGeneration.checked = stored.frameGenerationEnabled;
-  }
-
   const updateModeUi = () => {
-    refreshModeUi({ mode, quality, backend, frameGeneration, description, mixedView });
+    refreshModeUi({ mode, quality, backend, description, mixedView });
     status.textContent = '';
   };
   enhancementRoot.addEventListener('mixedviewchange', updateModeUi);
   mode.addEventListener('change', updateModeUi);
   quality.addEventListener('change', updateModeUi);
   backend.addEventListener('change', updateModeUi);
-  frameGeneration.addEventListener('change', updateModeUi);
   updateModeUi();
 
   finish.addEventListener('click', async () => {
@@ -77,7 +67,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       quality: quality.value as QualityTier,
       backend: backend.value as RenderBackend,
       statsEnabled: DEFAULT_SETTINGS.statsEnabled,
-      frameGenerationEnabled: frameGeneration.checked,
     };
     const result = await applySettings(update, {
       local: {

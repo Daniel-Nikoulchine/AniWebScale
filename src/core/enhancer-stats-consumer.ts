@@ -91,7 +91,6 @@ export class EnhancerStatsConsumer {
       await renderer.updateConfiguration({
         effects: getEffectsForPreset(settings.mode, settings.quality, cap),
         targetDimensions,
-        frameGenerationEnabled: settings.frameGenerationEnabled,
       });
     } catch (error) {
       this.cap?.reset(settings.realesrganCapHeight, performance.now());
@@ -114,7 +113,6 @@ export class EnhancerStatsConsumer {
       await renderer.updateConfiguration({
         effects: getEffectsForPreset(settings.mode, settings.quality, this.effectiveAutoCap ?? settings.realesrganCapHeight),
         targetDimensions,
-        frameGenerationEnabled: settings.frameGenerationEnabled,
       });
     } catch (error) {
       if (!this.deps.isDestroyed() && this.deps.renderer() === renderer) {

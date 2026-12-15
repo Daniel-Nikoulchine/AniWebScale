@@ -372,9 +372,6 @@ post-submit work (RealESRGAN readback) register their
 completion tracking only there; the ordering is an interface contract, not a
 timing accident.
 
-**Frame Generation** — interpolation subsystem of the renderer behind the
-`FrameGenerationHost` seam; owns the two-texture history.
-
 **Native Session** — the Windows-side renderer session, managed by the
 background (`NativeSession` machine) via the native messaging host.
 

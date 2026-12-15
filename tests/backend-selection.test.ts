@@ -97,12 +97,10 @@ describe('backend selection', () => {
     expect(isWindowsPlatform('Darwin')).toBe(false);
   });
 
-  it('enables processing for active modes and for frame generation with mode OFF', () => {
-    expect(isProcessingEnabled('OFF', false)).toBe(false);
-    expect(isProcessingEnabled('OFF', true)).toBe(true);
+  it('enables processing for active modes and disables it for mode OFF', () => {
+    expect(isProcessingEnabled('OFF')).toBe(false);
     for (const mode of ENHANCEMENT_MODES.filter(mode => mode !== 'OFF')) {
-      expect(isProcessingEnabled(mode, false), mode).toBe(true);
-      expect(isProcessingEnabled(mode, true), mode).toBe(true);
+      expect(isProcessingEnabled(mode), mode).toBe(true);
     }
   });
 });

@@ -10,7 +10,7 @@ import {
   grantSiteAccess,
   revokeSiteAccess,
 } from '../../site-access';
-import { renderEnhancementSelects, renderToggle, renderEnhancementToggles } from '../enhancement-controls';
+import { renderEnhancementSelects, renderToggle } from '../enhancement-controls';
 import { createModeUiUpdater } from '../mode-ui';
 import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
@@ -23,8 +23,9 @@ async function initPopup(): Promise<void> {
   localizeDocument();
 
   const enhancementRoot = document.getElementById('enhancement-controls') as HTMLDivElement;
-  const controls = renderEnhancementSelects(enhancementRoot, 'A', { mixedView: true });
-  const { mode, quality, backend, realesrganCap, description: modeDescription, mixedView } = controls;
+  const controls = renderEnhancementSelects(enhancementRoot, 'A', { mixedView: true, includeStatistics: true });
+  const { mode, quality, backend, realesrganCap, description: modeDescription, mixedView, statistics: statisticsToggle } = controls;
+  const statistics = statisticsToggle as HTMLInputElement;
   const extensionEnabled = renderToggle(
     document.getElementById('extension-toggle') as HTMLDivElement,
     {
@@ -34,12 +35,6 @@ async function initPopup(): Promise<void> {
       compact: true,
     },
   );
-  const toggles = renderEnhancementToggles(
-    document.getElementById('enhancement-toggles') as HTMLDivElement,
-    { includeStatistics: true, compact: true },
-  );
-  const statistics = toggles.statistics as HTMLInputElement;
-  const frameGeneration = toggles.frameGeneration;
   const openOptions = document.getElementById('open-options') as HTMLButtonElement;
   const status = document.getElementById('status') as HTMLDivElement;
   const version = document.getElementById('version') as HTMLSpanElement;
@@ -135,7 +130,6 @@ async function initPopup(): Promise<void> {
     quality,
     backend,
     realesrganCap,
-    frameGeneration,
     description: modeDescription,
     nativeWarning,
     mixedView,
@@ -149,7 +143,7 @@ async function initPopup(): Promise<void> {
     if (revision !== refreshRevision) return;
     const changes: Record<string, chrome.storage.StorageChange> = {};
     for (const [key, value] of Object.entries<unknown>(settings as unknown as Record<string, unknown>)) changes[key] = { newValue: value };
-    syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { extensionEnabled });
+    syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics }, { extensionEnabled });
     updateModeUi();
   }
 
@@ -173,10 +167,10 @@ async function initPopup(): Promise<void> {
       : message('extensionDisabledStatus', 'Extension disabled.');
   });
   createSettingsController({
-    controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
+    controls: { mode, quality, backend, realesrganCap, statistics },
     additionalControls: [extensionEnabled],
     collectSettings: () => ({
-      ...collectRenderSettings({ mode, quality, backend, realesrganCap, statistics, frameGeneration }),
+      ...collectRenderSettings({ mode, quality, backend, realesrganCap, statistics }),
       extensionEnabled: extensionEnabled.checked,
     }),
     showStatus,

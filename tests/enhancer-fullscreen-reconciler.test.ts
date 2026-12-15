@@ -63,9 +63,6 @@ describe('shouldMarkAutoFullscreen', () => {
     expect(shouldMarkAutoFullscreen(null)).toBe(false);
     expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, mode: 'A' })).toBe(true);
     expect(shouldMarkAutoFullscreen({ ...DEFAULT_SETTINGS, mode: 'OFF' })).toBe(false);
-    expect(shouldMarkAutoFullscreen({
-      ...DEFAULT_SETTINGS, mode: 'OFF', frameGenerationEnabled: true,
-    })).toBe(true);
   });
 });
 

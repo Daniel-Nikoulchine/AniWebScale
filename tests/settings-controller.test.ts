@@ -20,15 +20,12 @@ function makeSelect(values: string[]): HTMLSelectElement {
 function makeControls(): RenderControlElements {
   const statistics = document.createElement('input');
   statistics.type = 'checkbox';
-  const frameGeneration = document.createElement('input');
-  frameGeneration.type = 'checkbox';
   return {
     mode: makeSelect(['OFF', 'A', 'B']),
     quality: makeSelect(['M', 'VL', 'UL']),
     backend: makeSelect(['auto', 'webgpu', 'native']),
     realesrganCap: makeSelect(['2160', '1440', '1080', '720', '480', '432', '405', '360']),
     statistics,
-    frameGeneration,
   };
 }
 
@@ -39,7 +36,6 @@ describe('defaultForSettingKey', () => {
     expect(defaultForSettingKey('backend')).toBe('auto');
     expect(defaultForSettingKey('realesrganCapHeight')).toBe(480);
     expect(defaultForSettingKey('statsEnabled')).toBe(false);
-    expect(defaultForSettingKey('frameGenerationEnabled')).toBe(false);
     expect(defaultForSettingKey('extensionEnabled')).toBe(true);
     expect(defaultForSettingKey('verboseLogging')).toBe(false);
   });
@@ -117,14 +113,12 @@ describe('syncRenderSettings', () => {
     controls.backend.value = 'native';
     controls.realesrganCap!.value = '405';
     controls.statistics.checked = true;
-    controls.frameGeneration.checked = true;
 
     expect(collectRenderSettings(controls)).toEqual({
       mode: 'B',
       quality: 'UL',
       backend: 'native',
       statsEnabled: true,
-      frameGenerationEnabled: true,
       realesrganCapHeight: 405,
     });
   });

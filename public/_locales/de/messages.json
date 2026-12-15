@@ -119,15 +119,6 @@
   "finishSetup": {
     "message": "Einrichtung abschließen"
   },
-  "frameGeneration": {
-    "message": "Frame-Generierung"
-  },
-  "frameGenerationLoad": {
-    "message": "Frame-Generierung erhöht GPU-Speicherbedarf und Verarbeitungslast."
-  },
-  "frameMotion2xEvenOff": {
-    "message": "Bewegungsbasierte 2x-Rate, auch bei ausgeschalteter Verbesserung."
-  },
   "imageEnhancement": {
     "message": "Bildverbesserung"
   },
@@ -141,13 +132,13 @@
     "message": "Live-Statistiken"
   },
   "modeADescription": {
-    "message": "Stellt Liniendetails wieder her und skaliert anschließend mit Anime4K CNN. Die ausgewogene Voreinstellung für die meisten Anime."
+    "message": "Guter Allrounder für die meisten Anime. Schärft Linien und skaliert 2x."
   },
   "modeAOption": {
     "message": "Anime4K A · Ausgewogen"
   },
   "modeAaDescription": {
-    "message": "Führt die Anime4K-A-Kette zweimal aus, für stärkere Details und bis zu 4x Skalierung."
+    "message": "Meiste Details. Zwei Durchläufe, bis zu 4x. Schwer für die GPU."
   },
   "modeAaOption": {
     "message": "Anime4K A+A · Stark"
@@ -195,22 +186,10 @@
     "message": "Anime4K C+A · Schnell"
   },
   "modeOffDescription": {
-    "message": "Deaktiviert die Bildverbesserung. Die Frame-Generierung kann separat aktiv bleiben."
+    "message": "Deaktiviert die Bildverbesserung."
   },
   "modeOffOption": {
     "message": "Aus"
-  },
-  "modeSummaryDoubleFast": {
-    "message": "Stufe 1 {first}, Stufe 2 {second}."
-  },
-  "modeSummaryDoubleFull": {
-    "message": "Beide Stufen {quality}."
-  },
-  "modeSummaryTier": {
-    "message": "Qualität {quality}."
-  },
-  "modeSummaryUlWarning": {
-    "message": "Ultra groß braucht eine starke GPU. 24 FPS sind nicht garantiert."
   },
   "nativeHostStatusLabel": {
     "message": "Nativer Host"
@@ -226,9 +205,6 @@
   },
   "onboardingTitle": {
     "message": "Schärfere Anime, in Echtzeit."
-  },
-  "openAdvancedSelection": {
-    "message": "Erweiterte Auswahl: Modus und Qualität"
   },
   "optionsSavedNotApplied": {
     "message": "Einstellungen gespeichert, konnten aber nicht angewendet werden. Lade den Video-Tab neu."
@@ -246,7 +222,7 @@
     "message": "Ausgewogen"
   },
   "profileCustomDescription": {
-    "message": "Eigene Einstellung aus Erweitert. Wähle hier ein Profil oder behalte deine Einstellung."
+    "message": "Eigene Einstellung aus Erweitert. Wähle hier ein Profil oder wechsle zu Erweitert, um sie anzupassen."
   },
   "profileStrong": {
     "message": "Stark"
@@ -414,7 +390,7 @@
     "message": "Real-ESRGAN · Max. Details"
   },
   "modeRealEsrganDescription": {
-    "message": "Festes 4x-ESRGAN-Netz, trainiert auf Anime-Video; beste Details bei sehr hoher GPU-Last. Für SD-Quellen gedacht."
+    "message": "KI-Upscaler, fest 4x. Baut Details aus Quellen mit niedriger Auflösung wieder auf. Sehr schwer für die GPU."
   },
   "realesrganCap": {
     "message": "Real-ESRGAN-Details"
@@ -511,5 +487,14 @@
   },
   "previewCompareLabel": {
     "message": "Original und verbessertes Bild vergleichen"
+  },
+  "profileBalancedDescription": {
+    "message": "Guter Allrounder für die meisten Anime. Schärft Linien und skaliert 2x. Leicht für die GPU."
+  },
+  "profileStrongDescription": {
+    "message": "Meiste Details. Zwei Durchläufe, bis zu 4x. Schwer für die GPU."
+  },
+  "profileAiDescription": {
+    "message": "KI-Upscaler, fest 4x. Baut Details aus Quellen mit niedriger Auflösung wieder auf. Sehr schwer für die GPU."
   }
 }

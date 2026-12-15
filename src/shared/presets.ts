@@ -45,8 +45,8 @@ export function isEnhancementMode(value: unknown): value is EnhancementMode {
   return typeof value === 'string' && ENHANCEMENT_MODES.includes(value as EnhancementMode);
 }
 
-export function isProcessingEnabled(mode: EnhancementMode, frameGenerationEnabled = false): boolean {
-  return mode !== 'OFF' || frameGenerationEnabled;
+export function isProcessingEnabled(mode: EnhancementMode): boolean {
+  return mode !== 'OFF';
 }
 
 export function modeUsesQuality(mode: EnhancementMode): boolean {

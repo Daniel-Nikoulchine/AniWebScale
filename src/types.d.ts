@@ -25,7 +25,6 @@ interface Anime4KWebExtSettings {
   quality: QualityTier;
   backend: RenderBackend;
   statsEnabled: boolean;
-  frameGenerationEnabled: boolean;
   realesrganCapHeight: RealEsrganCapHeight;
 }
 

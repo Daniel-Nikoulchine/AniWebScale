@@ -59,13 +59,12 @@ describe('parseRuntimeRequest', () => {
       type: 'NATIVE_UPDATE_CONFIGURATION',
       mode: 'A',
       quality: 'M',
-      frameGenerationEnabled: false,
     });
     expect(parsed.kind).toBe('message');
     if (parsed.kind === 'message') {
       expect(parsed.message).toMatchObject({
         type: 'NATIVE_UPDATE_CONFIGURATION',
-        configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+        configuration: { mode: 'A', quality: 'M' },
       });
     }
   });
@@ -220,7 +219,7 @@ describe('frame message builders round-trip through parseFrameMessage', () => {
       state: 'capturing' as const,
     };
     const built = nativeSessionEventMessage(event);
-    expect(built).toEqual({ type: 'NATIVE_SESSION_EVENT', event: { type: 'status', protocolVersion: 3, sessionId: 's1', state: 'capturing' } });
+    expect(built).toEqual({ type: 'NATIVE_SESSION_EVENT', event: { type: 'status', protocolVersion: 4, sessionId: 's1', state: 'capturing' } });
     expect(parseFrameMessage(built)).toEqual({ kind: 'message', message: built });
   });
 
@@ -246,7 +245,7 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
       enhancementReleaseMessage('v1'),
       enhancementReleaseMessage(),
       nativeStopMessage({ sessionId: 's1', videoId: 'v1' }),
-      nativeUpdateConfigurationMessage({ configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false } }),
+      nativeUpdateConfigurationMessage({ configuration: { mode: 'A', quality: 'M' } }),
       nativePlaybackStateMessage({ sessionId: 's1', videoId: 'v1', playbackActive: true, mediaTime: 1.5 }),
       nativeResetConsentMessage('https://a.example'),
       nativeResetConsentMessage(),
@@ -260,7 +259,7 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
       { type: 'ENHANCEMENT_RELEASE', videoId: 'v1' },
       { type: 'ENHANCEMENT_RELEASE' },
       { type: 'NATIVE_STOP', sessionId: 's1', videoId: 'v1' },
-      { type: 'NATIVE_UPDATE_CONFIGURATION', configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false } },
+      { type: 'NATIVE_UPDATE_CONFIGURATION', configuration: { mode: 'A', quality: 'M' } },
       { type: 'NATIVE_PLAYBACK_STATE', sessionId: 's1', videoId: 'v1', playbackActive: true, mediaTime: 1.5 },
       { type: 'NATIVE_RESET_CONSENT', origin: 'https://a.example' },
       { type: 'NATIVE_RESET_CONSENT' },
@@ -280,12 +279,12 @@ describe('runtime request builders round-trip through parseRuntimeRequest', () =
   it('round-trips a native fallback request builder', () => {
     const request = nativeFallbackRequestMessage({
       videoId: 'v1',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
     expect(request).toEqual({
       type: 'NATIVE_FALLBACK_REQUEST', videoId: 'v1',
-      configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+      configuration: { mode: 'A', quality: 'M' },
       videoRect: { x: 0, y: 0, width: 320, height: 180, devicePixelRatio: 1 },
     });
     const parsed = parseRuntimeRequest(request);

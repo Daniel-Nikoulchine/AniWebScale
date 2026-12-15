@@ -96,7 +96,6 @@ export function installLocalE2ETestBridge(): void {
         }
         await chrome.storage.local.set({
           mode: 'A', quality: 'M', output: 'auto', backend: 'webgpu', statsEnabled: true,
-          frameGenerationEnabled: false,
         });
         return;
       }
@@ -104,7 +103,6 @@ export function installLocalE2ETestBridge(): void {
         const storagePatch = {
           extensionEnabled: true, mode: 'REALESRGAN', quality: 'M', output: 'auto',
           backend: 'webgpu', statsEnabled: true,
-          frameGenerationEnabled: false,
         };
         for (const knob of E2E_KNOBS) {
           if (!knob.bridge) continue;

@@ -29,7 +29,7 @@ function validRecord(): Record<string, unknown> {
     tabId: 7,
     frameId: 0,
     videoId: 'video-1',
-    configuration: { mode: 'A', quality: 'M', frameGenerationEnabled: false },
+    configuration: { mode: 'A', quality: 'M' },
   };
 }
 

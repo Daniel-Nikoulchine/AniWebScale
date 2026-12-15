@@ -15,7 +15,6 @@ function configurableRenderer(): any {
   renderer.destroyed = false;
   renderer.effects = oldEffects;
   renderer.targetDimensions = { width: 1280, height: 720 };
-  renderer.frameGenerationEnabled = false;
   renderer.pipelineEffectKey = 'old-key';
   renderer.video = { videoWidth: 640, videoHeight: 360 };
   renderer.canvas = { width: 1280, height: 720 };
@@ -23,9 +22,6 @@ function configurableRenderer(): any {
   renderer.stopFrameCallbacks = vi.fn();
   renderer.waitForFrameIdle = vi.fn(() => Promise.resolve());
   renderer.startFrameCallbacks = vi.fn();
-  renderer.createFrameGenerationResources = vi.fn();
-  renderer.flushGeneratedFrame = vi.fn();
-  renderer.markGeneratedPausedForSeek = vi.fn();
   renderer.presentation = { attach: vi.fn() };
   renderer.processFrame = vi.fn(async () => {
     renderer.firstFrameRendered = true;
@@ -42,13 +38,11 @@ describe('renderer configuration transactions', () => {
     const update = {
       effects: newEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: true,
     };
     await expect(renderer.applyConfiguration(update)).rejects.toThrow('shader compile failed');
 
     expect(renderer.effects).toBe(oldEffects);
     expect(renderer.targetDimensions).toEqual({ width: 1280, height: 720 });
-    expect(renderer.frameGenerationEnabled).toBe(false);
     expect(renderer.destroyed).toBe(false);
 
     await expect(renderer.applyConfiguration(update)).rejects.toThrow('shader compile failed');
@@ -58,14 +52,13 @@ describe('renderer configuration transactions', () => {
   it('destroys the renderer if a failure happens after GPU resources were committed', async () => {
     const renderer = configurableRenderer();
     renderer.buildPipelines = vi.fn(() => Promise.resolve());
-    renderer.createFrameGenerationResources = vi.fn(() => { throw new Error('history allocation failed'); });
+    renderer.attachPresentationTexture = vi.fn(() => { throw new Error('presentation attach failed'); });
     renderer.destroy = vi.fn(() => { renderer.destroyed = true; });
 
     await expect(renderer.applyConfiguration({
       effects: newEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: true,
-    })).rejects.toThrow('history allocation failed');
+    })).rejects.toThrow('presentation attach failed');
 
     expect(renderer.destroy).toHaveBeenCalledOnce();
     expect(renderer.destroyed).toBe(true);
@@ -79,7 +72,6 @@ describe('renderer configuration transactions', () => {
     await renderer.applyConfiguration({
       effects: newEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: true,
     });
 
     expect(renderer.canvas).toEqual({ width: 1920, height: 1080 });
@@ -107,7 +99,6 @@ describe('renderer configuration transactions', () => {
     await expect(renderer.applyConfiguration({
       effects: newEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: true,
     })).rejects.toThrow('shader compile failed');
 
     expect(renderer.drainFrames).toHaveBeenCalledWith(metadata);
@@ -137,7 +128,6 @@ describe('renderer configuration transactions', () => {
     await renderer.applyConfiguration({
       effects: newEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: true,
     });
 
     expect(renderer.drainFrames).toHaveBeenCalledWith(metadata);
@@ -154,11 +144,9 @@ describe('renderer configuration transactions', () => {
     await renderer.applyConfiguration({
       effects: oldEffects,
       targetDimensions: { width: 1280, height: 720 },
-      frameGenerationEnabled: false,
     });
 
     expect(renderer.buildPipelines).not.toHaveBeenCalled();
-    expect(renderer.createFrameGenerationResources).not.toHaveBeenCalled();
     expect(renderer.startFrameCallbacks).not.toHaveBeenCalled();
   });
 
@@ -173,27 +161,9 @@ describe('renderer configuration transactions', () => {
     await renderer.applyConfiguration({
       effects: tweaked,
       targetDimensions: { width: 1280, height: 720 },
-      frameGenerationEnabled: false,
     });
 
     expect(renderer.buildPipelines).toHaveBeenCalledOnce();
-  });
-
-  it('only refreshes frame generation resources when only that flag toggles', async () => {
-    const renderer = configurableRenderer();
-    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
-      oldEffects, { width: 640, height: 360 }, { width: 1280, height: 720 },
-    );
-    renderer.buildPipelines = vi.fn(() => Promise.resolve());
-
-    await renderer.applyConfiguration({
-      effects: oldEffects,
-      targetDimensions: { width: 1280, height: 720 },
-      frameGenerationEnabled: true,
-    });
-
-    expect(renderer.buildPipelines).not.toHaveBeenCalled();
-    expect(renderer.createFrameGenerationResources).toHaveBeenCalledOnce();
   });
 
   it('resizes the canvas without a rebuild when only the target dimensions change', async () => {
@@ -206,7 +176,6 @@ describe('renderer configuration transactions', () => {
     await renderer.applyConfiguration({
       effects: oldEffects,
       targetDimensions: { width: 1920, height: 1080 },
-      frameGenerationEnabled: false,
     });
 
     expect(renderer.buildPipelines).not.toHaveBeenCalled();

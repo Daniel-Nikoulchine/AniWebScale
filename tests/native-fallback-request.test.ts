@@ -7,7 +7,6 @@ const request = {
   configuration: {
     mode: 'A',
     quality: 'M',
-    frameGenerationEnabled: false,
   },
   videoRect: {
     x: 0,
@@ -47,7 +46,7 @@ describe('native fallback request validation', () => {
     })).toBe(false);
     expect(isNativeFallbackRequest({
       ...request,
-      configuration: { ...request.configuration, frameGenerationEnabled: 'yes' },
+      configuration: { ...request.configuration, mode: 'bogus' },
     })).toBe(false);
   });
 });

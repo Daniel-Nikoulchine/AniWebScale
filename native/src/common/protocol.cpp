@@ -211,7 +211,7 @@ ValidationResult validate_common(const json::Object& object, bool session_requir
   const auto version = get_number(object, "protocolVersion");
   if (!type.has_value() || type->empty() || type->size() > 32) return invalid("invalid_schema", "type must be a short string");
   if (!request.has_value() || !is_identifier(*request)) return invalid("invalid_schema", "requestId must be a valid identifier");
-  if (!version.has_value() || *version != static_cast<double>(kProtocolVersion)) return invalid("unsupported_protocol", "protocolVersion must be 3");
+  if (!version.has_value() || *version != static_cast<double>(kProtocolVersion)) return invalid("unsupported_protocol", "protocolVersion must be 4");
   if (session_required) {
     const auto session = get_string(object, "sessionId");
     if (!session.has_value() || !is_identifier(*session)) return invalid("invalid_schema", "sessionId must be a valid identifier");
@@ -232,15 +232,11 @@ bool is_quality(std::string_view value) {
 ValidationResult validate_configuration(const json::Object& object) {
   const auto mode = get_string(object, "mode");
   const auto quality = get_string(object, "quality");
-  const auto frame_generation = get_bool(object, "frameGenerationEnabled");
   if (!mode.has_value() || !is_mode(*mode)) {
     return invalid("invalid_configuration", "mode is not a supported enhancement mode");
   }
   if (!quality.has_value() || !is_quality(*quality)) {
     return invalid("invalid_configuration", "quality must be M, VL, or UL");
-  }
-  if (!frame_generation.has_value()) {
-    return invalid("invalid_configuration", "frameGenerationEnabled must be boolean");
   }
   return {true, {}, {}};
 }
@@ -332,7 +328,7 @@ ValidationResult validate_browser_request(const json::Value& value) {
   }
   if (*type == "start") {
     auto keys = check_keys(*object,
-        {"type", "protocolVersion", "requestId", "sessionId", "windowNonce", "mode", "quality", "frameGenerationEnabled"},
+        {"type", "protocolVersion", "requestId", "sessionId", "windowNonce", "mode", "quality"},
         {"targetWidth", "targetHeight", "captureX", "captureY", "captureWidth", "captureHeight"});
     if (!keys.valid) return keys;
     auto common = validate_common(*object, true);
@@ -369,7 +365,7 @@ ValidationResult validate_browser_request(const json::Value& value) {
   }
   if (*type == "updateConfiguration") {
     auto keys = check_keys(*object,
-        {"type", "protocolVersion", "requestId", "sessionId", "mode", "quality", "frameGenerationEnabled"});
+        {"type", "protocolVersion", "requestId", "sessionId", "mode", "quality"});
     if (!keys.valid) return keys;
     auto common = validate_common(*object, true);
     if (!common.valid) return common;
@@ -461,11 +457,10 @@ ValidationResult validate_renderer_event(const json::Value& value) {
   }
   if (*type == "capabilities") {
     auto keys = check_keys(*object,
-        {"type", "protocolVersion", "requestId", "windowsCapture", "d3d11", "modes", "qualities", "frameGeneration"});
+        {"type", "protocolVersion", "requestId", "windowsCapture", "d3d11", "modes", "qualities"});
     if (!keys.valid) return keys;
     if (!has_valid_identifier(*object, "requestId") ||
         !get_bool(*object, "windowsCapture").has_value() || !get_bool(*object, "d3d11").has_value() ||
-        !get_bool(*object, "frameGeneration").has_value() ||
         !array_matches(json::find(*object, "modes"), is_mode) ||
         !array_matches(json::find(*object, "qualities"), is_quality)) {
       return invalid("invalid_renderer_event", "invalid capabilities payload");

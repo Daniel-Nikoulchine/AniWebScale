@@ -131,7 +131,6 @@ input:focus-visible + .check-control { outline: 2px solid var(--primary); outlin
   .quality-segments { border-color: ButtonText; }
   .quality-segment { border-color: transparent; background: ButtonFace; color: ButtonText; }
   .quality-segment.active { background: Highlight; color: HighlightText; }
-  .mixed-open-advanced,
   .mixed-back-button { border-color: ButtonText; background: ButtonFace; color: ButtonText; }
   .ui-toggle .check-control { border-color: ButtonText; background: ButtonFace; }
   .ui-toggle .check-control::after { background: ButtonText; }
@@ -179,18 +178,6 @@ input:focus-visible + .check-control { outline: 2px solid var(--primary); outlin
 .mixed-simple-view,
 .mixed-advanced-view { grid-column: 1 / -1; min-width: 0; }
 .mixed-profiles .quality-segment { min-height: 44px; }
-.mixed-open-advanced {
-  width: 100%;
-  min-height: 40px;
-  margin-top: 10px;
-  padding: 8px 12px;
-  border: 1px solid var(--outline-variant);
-  border-radius: 12px;
-  background: var(--surface-container-low);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 700;
-}
 .mixed-back-button {
   padding: 6px 2px;
   border: 0;
@@ -202,3 +189,4 @@ input:focus-visible + .check-control { outline: 2px solid var(--primary); outlin
 }
 .mixed-subhead { margin: 2px 0 0; color: var(--ink); font-size: 13px; font-weight: 700; }
 .mixed-advanced-view > label { margin-top: 10px; }
+.mixed-statistics-toggle { margin-top: 10px; }

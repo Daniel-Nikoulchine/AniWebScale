@@ -56,14 +56,10 @@ describe('renderer idle waits', () => {
       destroyed: false,
       effects: [],
       targetDimensions: { width: 1, height: 1 },
-      frameGenerationEnabled: false,
       pipelineEffectKey: 'stale',
       video: { videoWidth: 8, videoHeight: 8 },
       canvas: { width: 0, height: 0 },
       device: { queue: { onSubmittedWorkDone: async () => undefined } },
-      flushGeneratedFrame: vi.fn(),
-      createFrameGenerationResources: vi.fn(),
-      generatedFrameAnimationId: null,
       attachPresentationTexture: vi.fn(),
       rebuilding: true,
     });
@@ -75,7 +71,6 @@ describe('renderer idle waits', () => {
     const updating = renderer.applyConfiguration({
       effects: [{ className: 'X' }],
       targetDimensions: { width: 2, height: 2 },
-      frameGenerationEnabled: false,
     });
     await vi.advanceTimersByTimeAsync(10);
     expect(renderer.buildPipelines).not.toHaveBeenCalled();

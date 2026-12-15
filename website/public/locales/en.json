@@ -147,7 +147,7 @@
     "message": "Which browsers are supported?"
   },
   "faq3A": {
-    "message": "A modern WebGPU-capable GPU is required. Recent integrated graphics may run lighter Anime4K presets, but a powerful dedicated GPU is strongly recommended for 1080p-to-4K processing, AI modes and frame generation. High-resolution 4x modes can require substantial VRAM, especially when combined with frame generation."
+    "message": "A modern WebGPU-capable GPU is required. Recent integrated graphics may run lighter Anime4K presets, but a powerful dedicated GPU is strongly recommended for 1080p-to-4K processing and AI modes. High-resolution 4x modes can require substantial VRAM."
   },
   "faq3Q": {
     "message": "What graphics card do I need?"
@@ -159,7 +159,7 @@
     "message": "Does it work with Crunchyroll, Netflix and protected video?"
   },
   "faq5A": {
-    "message": "Everything. Anime4K real-time presets, Real-ESRGAN upscaling, the optional Native Windows renderer and motion-aware frame generation are all available at no cost. There is no paid tier."
+    "message": "Everything. Anime4K real-time presets, Real-ESRGAN upscaling and the optional Native Windows renderer are all available at no cost. There is no paid tier."
   },
   "faq5Q": {
     "message": "What is included for free?"
@@ -181,12 +181,6 @@
   },
   "feat1Title": {
     "message": "Real-time upscaling"
-  },
-  "feat2Text": {
-    "message": "Motion-aware frame generation creates an intermediate frame for fluid 2x playback."
-  },
-  "feat2Title": {
-    "message": "Smoother motion"
   },
   "feat3Text": {
     "message": "Enhancement starts with the player and releases GPU resources when you leave."
@@ -256,21 +250,6 @@
   },
   "footerTerms": {
     "message": "Terms"
-  },
-  "frameGeneration": {
-    "message": "Frame generation"
-  },
-  "frameGenerationLoad": {
-    "message": "Frame generation increases GPU memory use and processing load."
-  },
-  "frameMotion2x": {
-    "message": "Motion-aware 2x"
-  },
-  "frameMotion2xDetailed": {
-    "message": "Generate a motion-aware intermediate frame for 2x frame rate."
-  },
-  "frameMotion2xEvenOff": {
-    "message": "Motion-aware 2x, even while enhancement is off."
   },
   "heroArtAria": {
     "message": "AniWebScale video player with real upscaling preview"
@@ -342,13 +321,13 @@
     "message": "Open menu"
   },
   "modeADescription": {
-    "message": "Restores line detail, then applies Anime4K CNN upscaling. The balanced default for most anime."
+    "message": "Good all-rounder for most anime. Sharpens lines and upscales 2x."
   },
   "modeAOption": {
     "message": "Anime4K A · Balanced"
   },
   "modeAaDescription": {
-    "message": "Runs the Anime4K A restoration chain twice for stronger detail and up to 4x scaling."
+    "message": "Most detail. Two passes, up to 4x. Heavy on the GPU."
   },
   "modeAaOption": {
     "message": "Anime4K A+A · Strong"
@@ -378,7 +357,7 @@
     "message": "Anime4K C+A · Denoise+Restore"
   },
   "modeOffDescription": {
-    "message": "Disables image enhancement. Frame generation can still be enabled separately."
+    "message": "Disables image enhancement."
   },
   "modeOffOption": {
     "message": "Off"
@@ -432,7 +411,7 @@
     "message": "Check requirements & compatibility"
   },
   "noticeText": {
-    "message": "Lighter presets may run on recent integrated graphics, but smooth 4K, AI upscaling, frame generation and DRM-protected services need a powerful dedicated GPU or the Native Windows renderer."
+    "message": "Lighter presets may run on recent integrated graphics, but smooth 4K, AI upscaling and DRM-protected services need a powerful dedicated GPU or the Native Windows renderer."
   },
   "noticeTitle": {
     "message": "A modern GPU is required — Native for protected streams."
@@ -783,7 +762,7 @@
     "message": "1. Subject matter"
   },
   "termsS1Text": {
-    "message": "AniWebScale is a free browser extension for local, real-time enhancement of video rendering using WebGPU and an optional Windows native renderer. All features (Anime4K presets, AI upscaling, native renderer, frame generation) are available free of charge and without an account."
+    "message": "AniWebScale is a free browser extension for local, real-time enhancement of video rendering using WebGPU and an optional Windows native renderer. All features (Anime4K presets, AI upscaling, native renderer) are available free of charge and without an account."
   },
   "termsS2Heading": {
     "message": "2. Performance"
@@ -873,7 +852,7 @@
     "message": "Real-ESRGAN · Max detail"
   },
   "modeRealEsrganDescription": {
-    "message": "Fixed 4x ESRGAN-style network trained on anime video; best detail at the cost of very high GPU load. Intended for SD sources."
+    "message": "AI upscaler, fixed 4x. Rebuilds detail from low-resolution sources. Very heavy on the GPU."
   },
   "realesrganCap": {
     "message": "Real-ESRGAN detail"
@@ -1016,18 +995,6 @@
   "anime4kSingleGroup": {
     "message": "Anime4K single pass"
   },
-  "modeSummaryDoubleFast": {
-    "message": "Pass 1 {first}, pass 2 {second}."
-  },
-  "modeSummaryDoubleFull": {
-    "message": "Both passes {quality}."
-  },
-  "modeSummaryTier": {
-    "message": "Quality {quality}."
-  },
-  "modeSummaryUlWarning": {
-    "message": "Ultra Large needs a strong GPU. 24 FPS is not guaranteed."
-  },
   "closeGrant": {
     "message": "Close"
   },
@@ -1073,9 +1040,6 @@
   "imageEnhancement": {
     "message": "Image enhancement"
   },
-  "openAdvancedSelection": {
-    "message": "Advanced selection: Mode and quality"
-  },
   "profileAiMax": {
     "message": "AI Max"
   },
@@ -1083,9 +1047,18 @@
     "message": "Balanced"
   },
   "profileCustomDescription": {
-    "message": "Custom setting from Advanced. Choose a profile here or keep your setting."
+    "message": "Custom setting from Advanced. Pick a profile here, or switch to Advanced to adjust it."
   },
   "profileStrong": {
     "message": "Strong"
+  },
+  "profileBalancedDescription": {
+    "message": "Good all-rounder for most anime. Sharpens lines and upscales 2x. Light on the GPU."
+  },
+  "profileStrongDescription": {
+    "message": "Most detail. Two passes, up to 4x. Heavy on the GPU."
+  },
+  "profileAiDescription": {
+    "message": "AI upscaler, fixed 4x. Rebuilds detail from low-resolution sources. Very heavy on the GPU."
   }
 }

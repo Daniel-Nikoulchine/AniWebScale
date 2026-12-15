@@ -22,7 +22,7 @@ export {
 export type { NativePointerPayload };
 
 export const NATIVE_HOST_NAME = 'io.github.anime4k_browser.native';
-export const NATIVE_PROTOCOL_VERSION = 3 as const;
+export const NATIVE_PROTOCOL_VERSION = 4 as const;
 
 type NativeEnhancementMode = EnhancementMode;
 type NativeQuality = QualityTier;
@@ -53,7 +53,6 @@ interface NativeStartRequest extends NativeSessionRequestBase {
   windowNonce: string;
   mode: NativeEnhancementMode;
   quality: NativeQuality;
-  frameGenerationEnabled: boolean;
   targetWidth?: number;
   targetHeight?: number;
   captureX?: number;
@@ -66,7 +65,6 @@ interface NativeUpdateConfigurationRequest extends NativeSessionRequestBase {
   type: 'updateConfiguration';
   mode: NativeEnhancementMode;
   quality: NativeQuality;
-  frameGenerationEnabled: boolean;
 }
 
 interface NativeStopRequest extends NativeSessionRequestBase {
@@ -130,7 +128,6 @@ export interface NativeCapabilitiesEvent {
   d3d11: boolean;
   modes: string[];
   qualities: NativeQuality[];
-  frameGeneration: boolean;
   realesrganVulkan?: boolean;
   realesrganHttp?: boolean;
 }
@@ -184,7 +181,6 @@ export type NativeEvent =
 export interface NativeConfiguration {
   mode: NativeEnhancementMode;
   quality: NativeQuality;
-  frameGenerationEnabled: boolean;
 }
 
 const MODES: ReadonlySet<string> = new Set(ENHANCEMENT_MODES);
@@ -203,7 +199,7 @@ export function isNativeConfiguration(value: unknown): value is NativeConfigurat
   const candidate = value as Partial<NativeConfiguration>;
   return isNativeEnhancementMode(candidate.mode)
     && isNativeQuality(candidate.quality)
-    && typeof candidate.frameGenerationEnabled === 'boolean';
+;
 }
 
 export function isNativeEvent(value: unknown): value is NativeEvent {
@@ -226,7 +222,6 @@ export function isNativeEvent(value: unknown): value is NativeEvent {
         && event.modes.every(mode => typeof mode === 'string')
         && Array.isArray(event.qualities)
         && event.qualities.every(isNativeQuality)
-        && typeof event.frameGeneration === 'boolean'
         && (event.realesrganVulkan === undefined || typeof event.realesrganVulkan === 'boolean')
         && (event.realesrganHttp === undefined || typeof event.realesrganHttp === 'boolean');
     case 'status':

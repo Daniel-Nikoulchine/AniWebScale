@@ -13,7 +13,7 @@ import {
   readVerboseLogging,
 } from '../../utils/settings-change';
 import { themeManager, type ThemeMode } from '../theme-manager';
-import { renderEnhancementSelects, renderEnhancementToggles, renderToggle } from '../enhancement-controls';
+import { renderEnhancementSelects, renderToggle } from '../enhancement-controls';
 import { renderComparePreview } from '../compare-preview';
 import { createModeUiUpdater } from '../mode-ui';
 import { createSettingsController, syncRenderSettings } from '../settings-controller';
@@ -45,16 +45,11 @@ async function initOptions(): Promise<void> {
   const controls = renderEnhancementSelects(
     document.getElementById('enhancement-controls') as HTMLDivElement,
     'A',
-    { qualityControl: 'segmented' },
+    { qualityControl: 'segmented', includeStatistics: true },
   );
   renderComparePreview(document.getElementById('compare-preview') as HTMLDivElement);
-  const { mode, quality, backend, realesrganCap, description } = controls;
-  const toggles = renderEnhancementToggles(
-    document.getElementById('enhancement-toggles') as HTMLDivElement,
-    { includeStatistics: true },
-  );
-  const frameGeneration = toggles.frameGeneration;
-  const statistics = toggles.statistics as HTMLInputElement;
+  const { mode, quality, backend, realesrganCap, description, statistics: statisticsToggle } = controls;
+  const statistics = statisticsToggle as HTMLInputElement;
   renderToggle(document.getElementById('verbose-logging-toggle') as HTMLDivElement, {
     id: 'verbose-logging',
     titleKey: 'enableVerboseLogging',
@@ -63,7 +58,6 @@ async function initOptions(): Promise<void> {
     descriptionFallback: 'Logs stash, pipeline and renderer events to the DevTools console.',
   });
   const verboseLogging = document.getElementById('verbose-logging') as HTMLInputElement;
-  const compatibilityHint = document.getElementById('compatibility-hint') as HTMLParagraphElement;
   const theme = document.getElementById('theme') as HTMLSelectElement;
   const uiLanguage = document.getElementById('language') as HTMLSelectElement;
   const themeToggle = document.getElementById('theme-toggle') as HTMLButtonElement;
@@ -100,7 +94,6 @@ async function initOptions(): Promise<void> {
   backend.value = settings.backend;
   if (realesrganCap) realesrganCap.value = String(settings.realesrganCapHeight);
   statistics.checked = settings.statsEnabled;
-  frameGeneration.checked = settings.frameGenerationEnabled;
   theme.value = initialTheme;
   uiLanguage.value = getUiLanguage();
 
@@ -155,12 +148,10 @@ async function initOptions(): Promise<void> {
     quality,
     backend,
     realesrganCap,
-    frameGeneration,
     description,
-    compatibilityHint,
   });
   const settingsController = createSettingsController({
-    controls: { mode, quality, backend, realesrganCap, statistics, frameGeneration },
+    controls: { mode, quality, backend, realesrganCap, statistics },
     additionalControls: [verboseLogging],
     getLocalSettings: () => ({ verboseLogging: verboseLogging.checked }),
     onChange: updateModeUi,
@@ -173,10 +164,6 @@ async function initOptions(): Promise<void> {
     },
   });
 
-  compatibilityHint.dataset.message = message(
-    'frameGenerationLoad',
-    'Frame generation increases GPU memory use and processing load.',
-  );
   updateModeUi();
 
   backend.addEventListener('change', () => {
@@ -192,10 +179,6 @@ async function initOptions(): Promise<void> {
 
   const refreshLocalizedContent = (): void => {
     localizeDocument();
-    compatibilityHint.dataset.message = message(
-      'frameGenerationLoad',
-      'Frame generation increases GPU memory use and processing load.',
-    );
     refreshThemeUi();
     updateModeUi();
     void renderWebsitePermissions();
@@ -213,7 +196,7 @@ async function initOptions(): Promise<void> {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     const renderChanged = containsRenderSettingChange(changes);
-    if (syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics, frameGeneration }, { verboseLogging })) updateModeUi();
+    if (syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics }, { verboseLogging })) updateModeUi();
     else if (renderChanged) updateModeUi();
     if (isThemeMode(changes.theme?.newValue)
       && theme.value !== changes.theme.newValue) {
@@ -246,11 +229,10 @@ async function initOptions(): Promise<void> {
         backend: { newValue: current.backend },
         realesrganCapHeight: { newValue: current.realesrganCapHeight },
         statsEnabled: { newValue: current.statsEnabled },
-        frameGenerationEnabled: { newValue: current.frameGenerationEnabled },
       };
       syncRenderSettings(
         changes,
-        { mode, quality, backend, realesrganCap, statistics, frameGeneration },
+        { mode, quality, backend, realesrganCap, statistics },
         { verboseLogging },
       );
     }

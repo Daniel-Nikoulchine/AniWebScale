@@ -114,20 +114,20 @@ npm run uninstall:native
 
 ## Protocol
 
-All browser requests contain `type`, `protocolVersion: 3`, and `requestId`.
+All browser requests contain `type`, `protocolVersion: 4`, and `requestId`.
 Session commands additionally contain `sessionId`. Supported requests are
 `hello`, `capabilities`, `start`, `updateConfiguration`, `status`, and `stop`. Start
 accepts only a 32-character lowercase hexadecimal
-`windowNonce`, a mode (`OFF`, `A`, `B`, `C`, `AA`, `BB`, or `CA`), a quality (`M`, `VL`, `UL`), an explicit
-`frameGenerationEnabled` boolean, and optional paired target/capture dimensions.
-`updateConfiguration` carries the same three processing fields. It intentionally
+`windowNonce`, a mode (`OFF`, `A`, `B`, `C`, `AA`, `BB`, or `CA`), a quality (`M`, `VL`, `UL`),
+and optional paired target/capture dimensions.
+`updateConfiguration` carries the same two processing fields. It intentionally
 accepts no HWND, path, command line, URL, or executable field.
 
 The renderer emits correlated `ready`, `capabilities`, `status`, `stopped`, and
 `error` responses plus asynchronous `metrics`, `pointer`, and `mediaCommand`
 events; `pointer` and `mediaCommand` are renderer-to-extension input events, not
 renderer input commands. Capabilities report the supported modes, qualities,
-and frame-generation support. Frames larger than 1 MiB, duplicate JSON keys, unknown fields, invalid
+Frames larger than 1 MiB, duplicate JSON keys, unknown fields, invalid
 enums, malformed identifiers, and protocol-version mismatches are rejected.
 
 The renderer probes five small regions every 15 rendered frames. While a fresh

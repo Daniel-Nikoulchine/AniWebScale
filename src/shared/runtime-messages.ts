@@ -134,7 +134,6 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
         : {
             mode: value.mode,
             quality: value.quality,
-            frameGenerationEnabled: value.frameGenerationEnabled,
           };
       if (!isNativeConfiguration(configuration)) {
         return invalid(type, 'Invalid native enhancement configuration.');

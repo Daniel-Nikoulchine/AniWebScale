@@ -57,7 +57,7 @@ beforeEach(() => {
 
 
 function config(overrides: Partial<NativeConfiguration> = {}): NativeConfiguration {
-  return { mode: 'A', quality: 'M', frameGenerationEnabled: false, ...overrides };
+  return { mode: 'A', quality: 'M', ...overrides };
 }
 
 function sender(overrides: Partial<chrome.runtime.MessageSender> = {}): chrome.runtime.MessageSender {
@@ -393,7 +393,7 @@ describe('NativeSession state machine', () => {
       });
       expect(request).toHaveBeenCalledWith(expect.objectContaining({
         type: 'start', sessionId: active?.sessionId,
-        mode: 'A', quality: 'M', frameGenerationEnabled: false,
+        mode: 'A', quality: 'M',
         targetWidth: 1920, targetHeight: 1080,
       }), 15_000);
       expect(connect).toHaveBeenCalledTimes(1);

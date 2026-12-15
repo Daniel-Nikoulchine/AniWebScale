@@ -173,7 +173,7 @@ export function buildDiagnosticsText(info: DiagnosticsSnapshot): string {
   if (info.nativeKind) lines.push(`Native host type: ${info.nativeKind}`);
   if (info.settings) {
     lines.push(`Configured mode: ${info.settings.mode}`, `Quality: ${info.settings.quality}`,
-      `Requested backend: ${info.settings.backend}`, `Frame generation: ${info.settings.frameGenerationEnabled}`);
+      `Requested backend: ${info.settings.backend}`);
   }
   if (info.site) lines.push(`Website: ${info.site}`);
   if (info.videos) {

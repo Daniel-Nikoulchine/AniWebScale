@@ -23,10 +23,9 @@ describe('native messaging protocol', () => {
     expect(isNativeEnhancementMode('custom')).toBe(false);
     expect(isNativeQuality('UL')).toBe(true);
     expect(isNativeQuality('L')).toBe(false);
-    expect(isNativeConfiguration({ mode: 'OFF', quality: 'M', frameGenerationEnabled: true })).toBe(true);
-    expect(isNativeConfiguration({ mode: 'REALESRGANX4', quality: 'UL', frameGenerationEnabled: false })).toBe(false);
-    expect(isNativeConfiguration({ mode: 'BB', quality: 'M' })).toBe(false);
-    expect(isNativeConfiguration({ mode: 'BB', quality: 'L', frameGenerationEnabled: false })).toBe(false);
+    expect(isNativeConfiguration({ mode: 'OFF', quality: 'M' })).toBe(true);
+    expect(isNativeConfiguration({ mode: 'REALESRGANX4', quality: 'UL' })).toBe(false);
+    expect(isNativeConfiguration({ mode: 'BB', quality: 'L' })).toBe(false);
   });
 
   it('accepts a complete capabilities event', () => {
@@ -38,7 +37,6 @@ describe('native messaging protocol', () => {
       d3d11: true,
       modes: ['OFF', 'A', 'B', 'C', 'AA', 'BB', 'CA'],
       qualities: ['M', 'VL', 'UL'],
-      frameGeneration: true,
     })).toBe(true);
   });
 
@@ -51,7 +49,6 @@ describe('native messaging protocol', () => {
       d3d11: true,
       modes: ['OFF', 'A', 'B', 'C', 'AA', 'BB', 'CA', 'CNNX2', 'ARTCNN', 'ACNET', 'ARNET'],
       qualities: ['M', 'VL', 'UL'],
-      frameGeneration: true,
     })).toBe(true);
     expect(isNativeEvent({
       type: 'capabilities',
@@ -61,12 +58,11 @@ describe('native messaging protocol', () => {
       d3d11: true,
       modes: ['A', 42],
       qualities: ['M'],
-      frameGeneration: true,
     })).toBe(false);
   });
 
-  it('accepts the protocol-v3 exit-fullscreen command', () => {
-    expect(NATIVE_PROTOCOL_VERSION).toBe(3);
+  it('accepts the protocol-v4 exit-fullscreen command', () => {
+    expect(NATIVE_PROTOCOL_VERSION).toBe(4);
     expect(isNativeEvent({
       type: 'mediaCommand',
       protocolVersion: NATIVE_PROTOCOL_VERSION,
@@ -92,7 +88,7 @@ describe('native messaging protocol', () => {
       windowsCapture: true,
       d3d11: true,
       modes: ['A'],
-      qualities: ['M'],
+      qualities: ['M', 'bogus'],
     })).toBe(false);
     expect(isNativeEvent({
       type: 'ready',

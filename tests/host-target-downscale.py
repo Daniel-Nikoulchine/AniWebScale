@@ -95,7 +95,7 @@ def main():
     proc = subprocess.Popen([HOST, "--idle-timeout", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     try:
-        framed(proc, {"type": "hello", "protocolVersion": 3, "requestId": "h1"})
+        framed(proc, {"type": "hello", "protocolVersion": 4, "requestId": "h1"})
         hello = read_framed(proc.stdout)
         port = int(hello["httpPort"])
         token = hello["httpToken"]

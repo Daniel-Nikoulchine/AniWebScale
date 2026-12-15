@@ -17,7 +17,7 @@ baseline = Path(os.environ["REALESRGAN_BASELINE_HOST"])
 class Host:
     def __init__(self, path):
         self.process = subprocess.Popen([str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        helpers["framed"](self.process, {"type": "hello", "protocolVersion": 3, "requestId": "verify"})
+        helpers["framed"](self.process, {"type": "hello", "protocolVersion": 4, "requestId": "verify"})
         endpoint = helpers["read_framed"](self.process.stdout)
         self.url = f"http://127.0.0.1:{endpoint['httpPort']}/upscale"
         self.token = endpoint["httpToken"]

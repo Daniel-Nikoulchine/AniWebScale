@@ -51,7 +51,7 @@ def main():
     proc = subprocess.Popen([HOST, "--idle-timeout", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     try:
-        framed(proc, {"type": "hello", "protocolVersion": 3, "requestId": "h1"})
+        framed(proc, {"type": "hello", "protocolVersion": 4, "requestId": "h1"})
         hello = read_framed(proc.stdout)
         print("[test] hello:", {k: hello.get(k) for k in ("type", "httpPort")})
         assert hello.get("type") == "ready", hello
@@ -59,7 +59,7 @@ def main():
         token = hello["httpToken"]
         assert port > 0, "no http port advertised"
 
-        framed(proc, {"type": "capabilities", "protocolVersion": 3, "requestId": "c1"})
+        framed(proc, {"type": "capabilities", "protocolVersion": 4, "requestId": "c1"})
         caps = read_framed(proc.stdout)
         assert caps.get("realesrganHttp") is True, caps
         print(f"[test] capabilities: realesrganHttp=true port={port}")
@@ -81,7 +81,7 @@ def main():
         assert len(http_out) == (W * 4) * (H * 4) * 4
 
         framed(proc, {
-            "type": "realesrganUpscale", "protocolVersion": 3, "requestId": "u1",
+            "type": "realesrganUpscale", "protocolVersion": 4, "requestId": "u1",
             "width": W, "height": H, "data": base64.b64encode(frame).decode(),
             "fp16": True,
         })

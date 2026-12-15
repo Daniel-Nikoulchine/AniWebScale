@@ -12,7 +12,7 @@ export async function startHost(binary = 'native/linux-host/build/aniwebscale-nc
     host.stdin.end();
     await closed;
   };
-  const body = Buffer.from(JSON.stringify({ type: 'hello', protocolVersion: 3, requestId: 'benchmark' }));
+  const body = Buffer.from(JSON.stringify({ type: 'hello', protocolVersion: 4, requestId: 'benchmark' }));
   const size = Buffer.alloc(4);
   size.writeUInt32LE(body.length);
   host.stdin.write(Buffer.concat([size, body]));

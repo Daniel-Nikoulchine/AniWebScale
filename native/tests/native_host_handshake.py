@@ -53,7 +53,7 @@ def main() -> int:
     assert process.stdin is not None
     assert process.stdout is not None
     request = json.dumps(
-        {"type": "hello", "protocolVersion": 3, "requestId": "ctest-handshake"},
+        {"type": "hello", "protocolVersion": 4, "requestId": "ctest-handshake"},
         separators=(",", ":"),
     ).encode("utf-8")
     process.stdin.write(struct.pack("<I", len(request)) + request)
@@ -78,7 +78,7 @@ def main() -> int:
     if failure:
         process.kill()
         raise failure[0]
-    expected = {"type": "ready", "protocolVersion": 3, "requestId": "ctest-handshake"}
+    expected = {"type": "ready", "protocolVersion": 4, "requestId": "ctest-handshake"}
     if result != [expected]:
         process.kill()
         raise RuntimeError(f"unexpected handshake response: {result!r}")

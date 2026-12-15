@@ -8,6 +8,8 @@
 #include "srvgg-vulkan.h"
 
 #if NCNN_VULKAN
+#include "animevideo_gemm.comp.hex.h"
+#include "layer/vulkan/convolution_vulkan.h"
 #include "realesrgan_spike_postproc.comp.hex.h"
 #include "realesrgan_spike_preproc.comp.hex.h"
 #include "realesrgan_spike_preproc_f32.comp.hex.h"
@@ -52,6 +54,33 @@ void GpuRuntime::load_pipeline_cache(const std::string& path, const std::string&
     } catch (...) {}
 }
 
+#if NCNN_VULKAN
+static void tune_animevideo_gemm(ncnn::Net& net, ncnn::VulkanDevice* device) {
+    if (device->info.driver_id() != VK_DRIVER_ID_MESA_RADV ||
+        !net.opt.use_shader_local_memory || net.opt.use_fp16_arithmetic) return;
+
+    int optimized = 0;
+    for (auto* layer : net.layers()) {
+        auto* conv = dynamic_cast<ncnn::Convolution_vulkan*>(layer);
+        if (!conv || conv->use_cooperative_matrix || !conv->pipeline_convolution_3x3s1d1_winograd43_gemm ||
+            (conv->num_output != 64 && conv->num_output != 48) ||
+            conv->weight_data_size != 9 * 64 * conv->num_output) continue;
+        const auto& weights = conv->weight_data_gpu_tm_winograd43;
+        if (weights.empty() || weights.total() * weights.elemsize != 36u * 64 * conv->num_output * 2) continue;
+
+        auto gemm = std::make_unique<ncnn::Pipeline>(device);
+        gemm->set_local_size_xyz(16, 2, 1);
+        std::vector<ncnn::vk_specialization_type> specs(1);
+        specs[0].i = conv->num_output / 4;
+        if (gemm->create(animevideo_gemm_comp_data, sizeof(animevideo_gemm_comp_data), specs) != 0) continue;
+        delete conv->pipeline_convolution_3x3s1d1_winograd43_gemm;
+        conv->pipeline_convolution_3x3s1d1_winograd43_gemm = gemm.release();
+        ++optimized;
+    }
+    if (optimized) fprintf(stderr, "[host] AnimeVideo RADV GEMM ready for %d layers\n", optimized);
+}
+#endif
+
 bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
     use_srvgg_engine_ = cfg.use_srvgg_engine;
     use_fp16_ = cfg.use_fp16;
@@ -91,6 +120,14 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
 
 #if NCNN_VULKAN
     if (cfg.use_fp16) {
+        if (!cfg.use_int8 && net_.opt.use_fp16_storage) {
+            auto output = std::make_unique<AnimeVideoOutput>(device_);
+            if (output->init(load_param)) {
+                tune_animevideo_gemm(net_, device_);
+                animevideo_ = std::move(output);
+                fprintf(stderr, "[host] fused AnimeVideo output ready\n");
+            }
+        }
         postproc_ = new ncnn::Pipeline(device_);
         postproc_->set_optimal_local_size_xyz(32, 32, 1);
         std::vector<ncnn::vk_specialization_type> specs(1);
@@ -218,6 +255,7 @@ SrvggVulkan* GpuRuntime::ensure_srvgg() {
 
 void GpuRuntime::destroy_pipelines() {
 #if NCNN_VULKAN
+    animevideo_.reset();
     delete postproc_; postproc_ = nullptr;
     delete postproc_f32_; postproc_f32_ = nullptr;
     delete preproc_; preproc_ = nullptr;

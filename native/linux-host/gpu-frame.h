@@ -5,12 +5,14 @@
 #include <vector>
 
 #include "gpu-runtime.h"
+#include "frame-plan.h"
 
 namespace aniwebscale {
 
 struct GpuFrameOutcome {
     int out_w = 0;
     int out_h = 0;
+    FrameUpdate update;
     std::string error;
     std::string stage;
 };

@@ -43,7 +43,7 @@ public:
                      int target_w, int target_h,
                      std::vector<unsigned char>& out, int& out_w, int& out_h,
                      std::string& err_msg, const std::string& engine = "",
-                     std::string* err_stage = nullptr) {
+                     std::string* err_stage = nullptr, FrameUpdate* update = nullptr) {
         in_flight_.fetch_add(1, std::memory_order_relaxed);
         note_activity();
         InFlightGuard in_flight_guard{*this};
@@ -52,7 +52,7 @@ public:
         bool ok = false;
         try {
             ok = run_upscale_impl(rgba, width, height, target_w, target_h,
-                                  out, out_w, out_h, err_msg, engine, err_stage);
+                                  out, out_w, out_h, err_msg, engine, err_stage, update);
         } catch (const std::bad_alloc&) {
             err_msg = "out of memory for frame staging";
             ok = false;
@@ -112,7 +112,7 @@ private:
                           int target_w, int target_h,
                           std::vector<unsigned char>& out, int& out_w, int& out_h,
                           std::string& err_msg, const std::string& engine,
-                          std::string* err_stage) {
+                          std::string* err_stage, FrameUpdate* update) {
         auto set_stage = [&](const char* stage) {
             if (err_stage != nullptr) *err_stage = stage;
         };
@@ -165,6 +165,7 @@ private:
             }
             out_w = outcome.out_w;
             out_h = outcome.out_h;
+            if (update) *update = outcome.update;
             return true;
         }
         return tiled_composer_.compose(runtime_, rgba, width, height,

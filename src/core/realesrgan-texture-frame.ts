@@ -1,0 +1,274 @@
+import {
+  fullContentRect,
+  isFullFrame,
+  LETTERBOX_BYTE_THRESHOLD,
+  LetterboxTracker,
+  rectCovers,
+  rectEquals,
+  type ContentRect,
+} from '../shared/realesrgan-letterbox';
+import { intersectChange, planRegions, type TextureUpdate } from '../shared/realesrgan-regions';
+import { planPan } from '../shared/realesrgan-pan';
+import type { PipelineGpuDevice } from './pipeline-types';
+
+const DENSE_SCAN_THRESHOLD = 30;
+const DENSE_BURST = 4;
+const GRID = 8;
+const CHANGE_OFFSET = 10;
+const REPAIR_OFFSET = CHANGE_OFFSET + GRID * GRID * 4;
+const BOUNDS_WORDS = REPAIR_OFFSET + GRID * GRID * 4;
+const BOUNDS_BYTES = BOUNDS_WORDS * 4;
+const SEARCH_RADIUS = 16;
+const scanWGSL = `
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> pixels: array<u32>;
+@group(0) @binding(2) var<storage, read_write> bounds: array<atomic<u32>, ${BOUNDS_WORDS}>;
+@group(0) @binding(3) var<storage, read> previous: array<u32>;
+
+fn displacement(code: u32) -> vec2i {
+  if (code == 0u) { return vec2i(0); }
+  let candidate = ${4 * SEARCH_RADIUS}u - code;
+  let distance = i32(candidate / 4u + 1u);
+  let shift = select(distance, -distance, (candidate & 1u) != 0u);
+  return select(vec2i(shift, 0), vec2i(0, shift), (candidate & 2u) != 0u);
+}
+
+fn rgbAt(pos: vec2u) -> u32 {
+  return pack4x8unorm(vec4f(textureLoad(source, pos, 0).rgb, 1.0));
+}
+
+@compute @workgroup_size(${4 * SEARCH_RADIUS})
+fn search(@builtin(local_invocation_index) lane: u32) {
+  let size = textureDimensions(source);
+  if (any(size <= vec2u(${2 * SEARCH_RADIUS}u))) { return; }
+  let code = ${4 * SEARCH_RADIUS}u - lane;
+  let delta = displacement(code);
+  var misses = 0u;
+  for (var i = 0u; i < 64u; i++) {
+    let grid = vec2u(i % 8u, i / 8u);
+    let pos = ${SEARCH_RADIUS}u + (grid * 2u + 1u) * (size - ${2 * SEARCH_RADIUS}u) / 16u;
+    let old = vec2u(vec2i(pos) + delta);
+    if (rgbAt(pos) != previous[old.y * size.x + old.x]) {
+      misses++;
+      if (misses > 8u) { return; }
+    }
+  }
+  atomicMax(&bounds[8], ((64u - misses) << 8u) | code);
+}
+
+@compute @workgroup_size(16, 4)
+fn pack(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(source);
+  if (all(id.xy < size)) {
+    pixels[id.y * size.x + id.x] = rgbAt(id.xy);
+  }
+}
+
+fn includeRect(offset: u32, lo: vec2u, hi: vec2u, size: vec2u) {
+  if (hi.x == 0u) { return; }
+  atomicMax(&bounds[offset], size.x - lo.x);
+  atomicMax(&bounds[offset + 1u], size.y - lo.y);
+  atomicMax(&bounds[offset + 2u], hi.x);
+  atomicMax(&bounds[offset + 3u], hi.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(source);
+  let delta = displacement(atomicLoad(&bounds[8]) & 255u);
+  var repairStart = size;
+  var repairEnd = vec2u(0u);
+  var first = size;
+  var last = vec2u(0u);
+  var start = size;
+  var end = vec2u(0u);
+  for (var y = 0u; y < 4u; y++) {
+    for (var x = 0u; x < 4u; x++) {
+      let pos = id.xy * 4u + vec2u(x, y);
+      if (any(pos >= size)) { continue; }
+      let word = rgbAt(pos);
+      let index = pos.y * size.x + pos.x;
+      pixels[index] = word;
+      if (previous[index] != word) {
+        first = min(first, pos);
+        last = max(last, pos + 1u);
+      }
+      if (any(delta != vec2i(0))) {
+        let old = vec2u(vec2i(pos) + delta);
+        if (all(old < size) && previous[old.y * size.x + old.x] != word) {
+          repairStart = min(repairStart, pos);
+          repairEnd = max(repairEnd, pos + 1u);
+        }
+      }
+      if (any(unpack4x8unorm(word).rgb > vec3f(${LETTERBOX_BYTE_THRESHOLD}.5 / 255.0))) {
+        start = min(start, pos);
+        end = max(end, pos + 1u);
+      }
+    }
+  }
+  let cell = id.xy * ${4 * GRID}u / size;
+  let offset = (cell.y * ${GRID}u + cell.x) * 4u;
+  if (repairEnd.x != 0u) {
+    atomicStore(&bounds[9], 1u);
+    includeRect(${REPAIR_OFFSET}u + offset, repairStart, repairEnd, size);
+  }
+  includeRect(${CHANGE_OFFSET}u + offset, first, last, size);
+  includeRect(0u, first, last, size);
+  includeRect(4u, start, end, size);
+}
+`;
+
+function decodeRect(words: Uint32Array, offset: number, width: number, height: number): ContentRect | null {
+  if (!words[offset + 2]) return null;
+  const x = width - words[offset]!;
+  const y = height - words[offset + 1]!;
+  return { x, y, width: words[offset + 2]! - x, height: words[offset + 3]! - y };
+}
+
+export class RealEsrganTextureFrame {
+  static readonly readbackBytes = BOUNDS_BYTES;
+  private readonly bounds: GPUBuffer;
+  private readonly search: GPUComputePipeline;
+  private readonly pipeline: GPUComputePipeline;
+  private readonly pack: GPUComputePipeline | null;
+  private readonly frames: {
+    pixels: GPUBuffer;
+    searchGroup: GPUBindGroup;
+    group: GPUBindGroup;
+    packGroup: GPUBindGroup | null;
+  }[];
+  private current = 1;
+
+  get pixels(): GPUBuffer {
+    return this.frames[this.current]!.pixels;
+  }
+
+  private denseScans = 0;
+  private remaining = 0;
+  private readonly tracker = new LetterboxTracker();
+  private presented: ContentRect | null = null;
+
+  constructor(device: PipelineGpuDevice, private readonly source: GPUTexture, denseQueue = false) {
+    const history = [0, 1].map(index => device.createBuffer({
+      label: `RealESRGAN packed RGB ${index}`,
+      size: source.width * source.height * 4,
+      usage: GPUBufferUsage.STORAGE,
+    }));
+    this.bounds = device.createBuffer({
+      label: 'RealESRGAN change and content bounds',
+      size: BOUNDS_BYTES,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+    const module = device.createShaderModule({ code: scanWGSL });
+    this.pack = denseQueue ? device.createComputePipeline({
+      label: 'RealESRGAN pack', layout: 'auto', compute: { module, entryPoint: 'pack' },
+    }) : null;
+    this.search = device.createComputePipeline({
+      label: 'RealESRGAN pan search', layout: 'auto', compute: { module, entryPoint: 'search' },
+    });
+    this.pipeline = device.createComputePipeline({
+      label: 'RealESRGAN scan', layout: 'auto', compute: { module, entryPoint: 'main' },
+    });
+    const view = { binding: 0, resource: source.createView() };
+    this.frames = history.map((pixels, index) => {
+      const destination = { binding: 1, resource: { buffer: pixels } };
+      const entries = [
+        view,
+        { binding: 2, resource: { buffer: this.bounds } },
+        { binding: 3, resource: { buffer: history[1 - index]! } },
+      ];
+      return {
+        pixels,
+        searchGroup: device.createBindGroup({ layout: this.search.getBindGroupLayout(0), entries }),
+        group: device.createBindGroup({
+          layout: this.pipeline.getBindGroupLayout(0), entries: [...entries, destination],
+        }),
+        packGroup: this.pack ? device.createBindGroup({
+          layout: this.pack.getBindGroupLayout(0), entries: [view, destination],
+        }) : null,
+      };
+    });
+  }
+
+  encode(encoder: GPUCommandEncoder, staging: GPUBuffer): boolean {
+    this.current = 1 - this.current;
+    const frame = this.frames[this.current]!;
+    if (this.remaining && this.pack && frame.packGroup && !this.tracker.detectionDue) {
+      this.remaining--;
+      this.tracker.poll();
+      const pass = encoder.beginComputePass({ label: 'RealESRGAN pack' });
+      pass.setPipeline(this.pack);
+      pass.setBindGroup(0, frame.packGroup);
+      pass.dispatchWorkgroups(Math.ceil(this.source.width / 16), Math.ceil(this.source.height / 4));
+      pass.end();
+      return true;
+    }
+    encoder.clearBuffer(this.bounds);
+    const pass = encoder.beginComputePass({ label: 'RealESRGAN scan' });
+    pass.setPipeline(this.search);
+    pass.setBindGroup(0, frame.searchGroup);
+    pass.dispatchWorkgroups(1);
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, frame.group);
+    pass.dispatchWorkgroups(Math.ceil(this.source.width / 32), Math.ceil(this.source.height / 32));
+    pass.end();
+    encoder.copyBufferToBuffer(this.bounds, 0, staging, 0, BOUNDS_BYTES);
+    return false;
+  }
+
+  plan(words: Uint32Array): { crop: ContentRect; changed: TextureUpdate } | null {
+    const plan = this.decodePlan(words);
+    const { width, height } = this.source;
+    const dense = plan && isFullFrame(plan.crop, width, height) && 'x' in plan.changed
+      && plan.changed.width * plan.changed.height >= width * height * 0.75;
+    this.denseScans = dense ? this.denseScans + 1 : 0;
+    this.remaining = this.denseScans >= DENSE_SCAN_THRESHOLD ? DENSE_BURST : 0;
+    return plan;
+  }
+
+  private decodePlan(words: Uint32Array): { crop: ContentRect; changed: TextureUpdate } | null {
+    const { width, height } = this.source;
+    const content = decodeRect(words, 4, width, height);
+    let crop = this.tracker.current(width, height);
+    if (content && !rectCovers(crop, content)) {
+      this.tracker.reset();
+      crop = this.tracker.current(width, height);
+    }
+    if (this.tracker.poll()) {
+      crop = this.tracker.observe(content ?? fullContentRect(width, height), width, height);
+    }
+    if (!this.presented || !rectEquals(this.presented, crop)) return { crop, changed: crop };
+    const changed = decodeRect(words, 0, width, height);
+    if (!changed) return null;
+    const area = intersectChange(changed, crop);
+    if (!area) return null;
+    const code = words[8]! & 255;
+    const candidate = 4 * SEARCH_RADIUS - code;
+    const shift = (1 + (candidate >> 2)) * (candidate & 1 ? -1 : 1);
+    const pan = code && area.width > crop.width / 2 && area.height > crop.height / 2
+      ? planPan(crop, candidate & 2 ? 0 : shift, candidate & 2 ? shift : 0)
+      : null;
+    if (pan && !words[9]) return { crop, changed: pan };
+    if (area.width * area.height < 4096 || words.length < BOUNDS_WORDS) return { crop, changed: area };
+    const start = pan ? REPAIR_OFFSET : CHANGE_OFFSET;
+    const cells: ContentRect[] = [];
+    for (let i = start; i < start + GRID * GRID * 4; i += 4) {
+      const cell = decodeRect(words, i, width, height);
+      if (cell) cells.push(cell);
+    }
+    return { crop, changed: planRegions(crop, area, cells, pan) };
+  }
+
+  markPresented(crop: ContentRect | null): void {
+    if (!crop) {
+      this.denseScans = 0;
+      this.remaining = 0;
+    }
+    this.presented = crop;
+  }
+
+  destroy(): void {
+    for (const frame of this.frames) frame.pixels.destroy();
+    this.bounds.destroy();
+  }
+}

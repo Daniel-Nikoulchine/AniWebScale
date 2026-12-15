@@ -21,6 +21,20 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     opt.workspace_vkallocator = runtime.blob_allocator();
     opt.staging_vkallocator = runtime.staging_allocator();
 
+    const int width = iw, height = ih;
+    const int target_w = fw > 0 ? fw : width * 4;
+    const int target_h = fh > 0 ? fh : height * 4;
+    const auto* original = rgba_src;
+    auto* anime = allow_srvgg && !want_srvgg && !pre_down2 &&
+        target_w >= width && target_h >= height && target_w <= width * 4 && target_h <= height * 4
+        ? runtime.animevideo() : nullptr;
+    AnimeVideoRegion region{};
+    if (anime) {
+        region = anime->plan(rgba_src, width, height, target_w, target_h);
+        rgba_src = anime->input(rgba_src, width, region);
+        iw = region.width;
+        ih = region.height;
+    }
     ncnn::VkCompute cmd(runtime.device());
     ncnn::Option topt = opt;
     const size_t act_elemsize = runtime.use_fp16() ? (size_t)2 : (size_t)4;
@@ -94,27 +108,44 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         ex.set_workspace_vkallocator(runtime.blob_allocator());
         ex.set_staging_vkallocator(runtime.staging_allocator());
         ex.input("data", in_gpu_pre);
-        int ret = ex.extract("output", out_gpu, cmd);
+        int ret = ex.extract(anime ? "105" : "output", out_gpu, cmd);
         if (ret != 0) { outcome.error = "extractor extract failed"; set_stage("upload"); return false; }
     }
-    const int pw = fw > 0 ? fw : out_gpu.w;
-    const int ph = fh > 0 ? fh : out_gpu.h;
-    ncnn::VkMat out_rgba_gpu;
+    const int pw = anime ? target_w : (fw > 0 ? fw : out_gpu.w);
+    const int ph = anime ? target_h : (fh > 0 ? fh : out_gpu.h);
+    ncnn::VkMat transient;
+    ncnn::VkMat& out_rgba_gpu = anime ? anime->output : transient;
     out_rgba_gpu.create(pw, ph, (size_t)4, 1, runtime.blob_allocator());
     if (!out_rgba_gpu.data) { outcome.error = "gpu output alloc failed"; set_stage("upload"); return false; }
-    {
-        std::vector<ncnn::VkMat> binds(2);
-        binds[0] = out_gpu;
-        binds[1] = out_rgba_gpu;
-        std::vector<ncnn::vk_constant_type> consts(5);
-        consts[0].i = out_gpu.w;
-        consts[1].i = out_gpu.h;
-        consts[2].i = out_gpu.cstep;
-        consts[3].i = pw;
-        consts[4].i = ph;
-        ncnn::VkMat disp; disp.w = pw; disp.h = ph; disp.c = 1;
-        cmd.record_pipeline(postproc, binds, consts, disp);
+    std::vector<ncnn::VkMat> binds{out_gpu, out_rgba_gpu};
+    std::vector<ncnn::vk_constant_type> consts(anime ? 13 : 5);
+    consts[0].i = anime ? width * 4 : out_gpu.w;
+    consts[1].i = anime ? height * 4 : out_gpu.h;
+    consts[2].i = out_gpu.cstep;
+    consts[3].i = pw;
+    consts[4].i = ph;
+    ncnn::VkMat disp;
+    disp.w = pw; disp.h = ph; disp.c = 1;
+    if (anime) {
+        if (out_gpu.elempack != 4 || out_gpu.elemsize != 8 || out_gpu.c != 12 ||
+            out_gpu.w != iw || out_gpu.h != ih) {
+            outcome.error = "unexpected AnimeVideo convolution layout";
+            return false;
+        }
+        binds.push_back(in_gpu_pre);
+        consts[5].i = in_gpu_pre.cstep;
+        consts[6].i = iw;
+        consts[7].i = region.x;
+        consts[8].i = region.y;
+        consts[9].i = region.left;
+        consts[10].i = region.top;
+        consts[11].i = region.right;
+        consts[12].i = region.bottom;
+        disp.w = region.right - region.left;
+        disp.h = region.bottom - region.top;
+        postproc = &anime->pipeline();
     }
+    cmd.record_pipeline(postproc, binds, consts, disp);
     ncnn::Mat dst;
     frame_out.resize(alignedFrameBytes((size_t)pw * ph * 4));
     dst = ncnn::Mat(pw, ph, frame_out.data(), (size_t)4, 1);
@@ -134,7 +165,11 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     }
     size_t need = (size_t)outcome.out_w * outcome.out_h * 4;
     frame_out.resize(need);
-    memcpy(frame_out.data(), dst.data, need);
+    if (frame_out.data() != dst.data) memcpy(frame_out.data(), dst.data, need);
+    if (anime) {
+        outcome.update = {anime->commit(original, width, height), region.left, region.top,
+                          region.right - region.left, region.bottom - region.top};
+    }
     return true;
 }
 #else

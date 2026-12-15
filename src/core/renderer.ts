@@ -348,7 +348,7 @@ export class Renderer {
         const effect = scheduled.effects[index]!;
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (this.destroyed) throw new Error('Renderer was destroyed while compiling enhancement shaders.');
-        const Constructor = await loadPipelineConstructor(effect.className);
+        const Constructor = await loadPipelineConstructor(effect.className, this.device);
         if (!Constructor) {
           throw new RendererInitializationError(`Exact WebGPU kernel ${effect.className} is unavailable.`);
         }

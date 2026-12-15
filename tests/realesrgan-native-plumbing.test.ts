@@ -96,6 +96,55 @@ function planarFromRgba(rgba: Uint8Array, width: number, height: number): Float3
 }
 
 describe('native client RGBA fast path', () => {
+  it('returns all RGBA bytes of a multi-megabyte response with an odd width', async () => {
+    respondWidth = 1025;
+    respondHeight = 513;
+    respondBody = checkRgba(respondWidth, respondHeight);
+    const client = await createClient();
+    const result = await client.runFrameRgba('model', 320, 180, checkRgba(320, 180), respondWidth, respondHeight);
+    expect(result.width).toBe(respondWidth);
+    expect(result.height).toBe(respondHeight);
+    expect(Buffer.from(result.data).equals(respondBody)).toBe(true);
+  });
+
+  it('applies a patch to its exact base without changing an earlier result', async () => {
+    const bases: Array<string | null> = [];
+    const client = await RealEsrganNativeVulkanClient.create({
+      resolveEndpoint: async () => ({ ok: true, port, token: 'test-token' }),
+      fetchImpl: async (_, init) => {
+        const base = new Headers(init?.headers).get('X-Frame-Base');
+        bases.push(base);
+        const headers = new Headers({ 'X-Frame-Id': base ? '43' : '42' });
+        if (base) headers.set('X-Frame-Patch', '42,1,2,2,2');
+        return new Response(base ? new Uint8Array(16).fill(17) : new Uint8Array(64), { headers });
+      },
+    });
+    const run = () => client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+    const first = await run();
+    const next = await run();
+    expect(bases).toEqual([null, '42']);
+    expect(first.data).toEqual(new Uint8Array(64));
+    expect(next.data).toEqual(new Uint8Array(64).fill(17, 36, 44).fill(17, 52, 60));
+  });
+
+  it.each(['7,1,1,1,1', '8,4,1,1,1', '8,0,0,2,1', '8,1,1,1,-1', '8,1,1,1,1,0'])(
+    'rejects invalid frame patch %s', async patch => {
+      let first = true;
+      const client = await RealEsrganNativeVulkanClient.create({
+        resolveEndpoint: async () => ({ ok: true, port, token: 'test-token' }),
+        fetchImpl: async () => {
+          if (!first) return new Response(new Uint8Array(4), { headers: { 'X-Frame-Id': '9', 'X-Frame-Patch': patch } });
+          first = false;
+          return new Response(new Uint8Array(64), { headers: { 'X-Frame-Id': '8' } });
+        },
+      });
+      const run = () => client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+      const original = await run();
+      await expect(run()).rejects.toThrow('invalid frame patch');
+      expect(original.data).toEqual(new Uint8Array(64));
+    },
+  );
+
   it('runFrameRgba POSTs the exact input bytes', async () => {
     const width = 16;
     const height = 16;

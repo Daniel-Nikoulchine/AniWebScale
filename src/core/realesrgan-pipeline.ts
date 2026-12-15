@@ -1,3 +1,5 @@
+import { NativeFrameCache } from './realesrgan-native-frame-cache';
+import { RealEsrganTextureFrame } from './realesrgan-texture-frame';
 import type { RealEsrganPhaseStats, RealEsrganPrecision } from '../types';
 import { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
 import { RealEsrganFrameScheduler } from '../shared/realesrgan-pacing';
@@ -10,8 +12,10 @@ import {
 import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
 import {
   cropPlanarRect,
+  fullContentRect,
   cropRgbaRect,
   LetterboxTracker,
+  rectEquals,
   type ContentRect,
 } from '../shared/realesrgan-letterbox';
 import { StillframeTracker } from '../shared/realesrgan-stillframe';
@@ -59,6 +63,32 @@ export { DEFAULT_REALESRGAN_TILING };
 export type { RealEsrganRunnerBinding };
 
 
+const READBACK_PROGRESS_CHECK_MS = 1;
+
+async function mapStagingBuffer(buffer: GPUBuffer, queue: PipelineGpuDevice['queue']): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const progressCheck = setTimeout(() => {
+    void queue.onSubmittedWorkDone().catch(() => undefined);
+  }, READBACK_PROGRESS_CHECK_MS);
+  try {
+    await Promise.race([
+      buffer.mapAsync(GPUMapMode.READ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(withRealEsrganCode(
+            new Error(`RealESRGAN readback map timed out after ${MAP_ASYNC_TIMEOUT_MS}ms`),
+            REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
+          ));
+          buffer.unmap();
+        }, MAP_ASYNC_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(progressCheck);
+    clearTimeout(timer);
+  }
+}
+
 export function createRealEsrganPipelineClass(
   binding: RealEsrganRunnerBinding | null = null,
 ): PipelineConstructor {
@@ -69,6 +99,7 @@ export function createRealEsrganPipelineClass(
     composeUsedGpu: boolean;
     inferUsedRunner: boolean;
     servedNative: boolean;
+    heldPresented: boolean;
     stage: string;
   }
 
@@ -78,6 +109,7 @@ export function createRealEsrganPipelineClass(
     private readonly outputTexture: GPUTexture;
     private readonly stagingSlots: RealEsrganStagingSlots;
     private readonly stagingBufferCount = 8;
+    private readonly textureFrame: RealEsrganTextureFrame | null;
     private readonly readbackFormat: ReadbackFormat;
     private readonly readbackBytesPerRow: number;
     private readonly readbackByteLength: number;
@@ -105,6 +137,8 @@ export function createRealEsrganPipelineClass(
     private colorDiagDone = false;
     private colorDiagOutputDone = false;
     private firstResultLanded = false;
+    private packedFrame = 0;
+    private textureCompletion = Promise.resolve();
     private runner: RealEsrganInferenceRunner | null;
     private readonly modelAssets: RealEsrganModelAssets | null;
     private readonly runnerGuard = new RealEsrganRunnerGuard({
@@ -134,6 +168,8 @@ export function createRealEsrganPipelineClass(
     private skippedQueue = 0;
     private skipLogAt = 0;
     private readonly stillTracker = new StillframeTracker();
+    private readonly nativeCache = new NativeFrameCache();
+    private presentedNative: { result: WeakRef<RealEsrganFrameResult>; crop: ContentRect } | null = null;
     private destroyed = false;
     private phaseAccumulator: {
       n: number;
@@ -159,7 +195,9 @@ export function createRealEsrganPipelineClass(
           { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         ],
       });
+      const textureInference = !!binding?.runner.runTexture;
       const setup = createRealEsrganPipelineSetup({
+        textureInference,
         device,
         inputTexture,
         params,
@@ -189,6 +227,9 @@ export function createRealEsrganPipelineClass(
       this.primePipeline = setup.primePipeline;
       this.primeBindGroup = setup.primeBindGroup;
       this.output = setup.output;
+      this.textureFrame = textureInference
+        ? new RealEsrganTextureFrame(device, setup.downscaleTexture ?? inputTexture, binding?.runner.supportsDenseQueue)
+        : null;
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
       this.onRunnerDead = binding?.onRunnerDead ?? null;
@@ -202,7 +243,7 @@ export function createRealEsrganPipelineClass(
         this.runner.onFramePath = path => {
           log.info('[RealESRGAN] runner composition path:', path);
         };
-        const kind = typeof this.runner.runFrameRgba === 'function' ? 'native' : 'worker';
+        const kind = this.runner.kind ?? 'worker';
         log.info(`[RealESRGAN] pipeline runner=${kind} depth=${this.inferenceDepth()} `
           + `infer=${this.inferenceWidth}x${this.inferenceHeight}`);
       }
@@ -212,9 +253,9 @@ export function createRealEsrganPipelineClass(
       if (this.destroyed) return;
       this.frameCounter += 1;
       const frame = this.frameCounter;
-      this.primeOutputTexture(encoder, this.frameCounter);
       const leaked = this.stagingSlots.releasePending();
       if (leaked) {
+        this.textureFrame?.markPresented(null);
         this.frameJobs.noteSkipped(leaked.frame);
         this.noteSkip('queue');
       }
@@ -225,8 +266,10 @@ export function createRealEsrganPipelineClass(
         return;
       }
       try {
+        this.primeOutputTexture(encoder, frame);
         this.encodeReadbackCopy(encoder, claim, frame);
       } catch (error) {
+        this.textureFrame?.markPresented(null);
         this.stagingSlots.release(claim);
         this.frameJobs.noteSkipped(frame);
         this.noteSkip('queue');
@@ -251,11 +294,15 @@ export function createRealEsrganPipelineClass(
         renderPass.end();
         readbackSource = this.downscaleTexture;
       }
-      encoder.copyTextureToBuffer(
-        { texture: readbackSource },
-        { buffer: stagingBuffer, bytesPerRow: this.readbackBytesPerRow },
-        [this.inferenceWidth, this.inferenceHeight, 1],
-      );
+      if (this.textureFrame) {
+        if (this.textureFrame.encode(encoder, stagingBuffer)) this.packedFrame = frame;
+      } else {
+        encoder.copyTextureToBuffer(
+          { texture: readbackSource },
+          { buffer: stagingBuffer, bytesPerRow: this.readbackBytesPerRow },
+          [this.inferenceWidth, this.inferenceHeight, 1],
+        );
+      }
       this.stagingSlots.markPending(claim, frame);
     }
 
@@ -267,22 +314,15 @@ export function createRealEsrganPipelineClass(
         this.stagingSlots.release(claim);
         return;
       }
-      void this.device.queue.onSubmittedWorkDone().then(() => {
-        const submitted = this.frameJobs.submitStagingFrame(
-          frame,
-          claim,
-          released => { this.stagingSlots.release(released); },
-          this.inferenceDepth(),
-          drainClaim => this.drainFrame(drainClaim, frame),
-        );
-        if (!submitted) {
-          this.noteSkip('busy');
-        }
-      }).catch(() => {
-        this.stagingSlots.release(claim);
-        this.frameJobs.noteSkipped(frame);
-        this.noteSkip('queue');
-      });
+      const texture = this.textureFrame;
+      const submitted = this.frameJobs.submitStagingFrame(
+        frame, claim, released => { this.stagingSlots.release(released); }, this.inferenceDepth(),
+        slot => texture ? this.submitTextureFrame(texture, slot, frame) : this.drainFrame(slot, frame),
+      );
+      if (!submitted) {
+        texture?.markPresented(null);
+        this.noteSkip('busy');
+      }
     }
 
     private primeOutputTexture(encoder: GPUCommandEncoder, frameCounter: number): void {
@@ -367,10 +407,72 @@ export function createRealEsrganPipelineClass(
       if (!runner || typeof runner.runFrameRgba !== 'function') {
         throw new Error('RealESRGAN RGBA runner binding is unavailable.');
       }
-      return this.runnerGuard.guard(() => runner.runFrameRgba!(
-        modelUrl, width, height, rgba,
-        targetWidth, targetHeight,
-      ));
+      return this.nativeCache.run(rgba, width, height, targetWidth, targetHeight,
+        () => this.runnerGuard.guard(() => runner.runFrameRgba!(
+          modelUrl, width, height, rgba, targetWidth, targetHeight,
+        )),
+      );
+    }
+
+    private submitTextureFrame(
+      texture: RealEsrganTextureFrame,
+      claim: RealEsrganStagingClaim,
+      frame: number,
+    ): Promise<void> {
+      return new Promise<void>((release, reject) => {
+        this.textureCompletion = this.drainTextureFrame(
+          texture, claim, frame, this.textureCompletion, this.firstResultLanded ? release : undefined,
+        );
+        void this.textureCompletion.then(release, reject);
+      });
+    }
+
+    private async drainTextureFrame(
+      texture: RealEsrganTextureFrame,
+      claim: RealEsrganStagingClaim,
+      frame: number,
+      previous: Promise<void>,
+      onSubmitted?: () => void,
+    ): Promise<void> {
+      const runner = this.runner;
+      if (!runner?.runTexture) return;
+      const start = performance.now();
+      let stage = 'scan';
+      try {
+        const packed = this.packedFrame === frame;
+        let plan;
+        if (packed) {
+          const crop = fullContentRect(this.inferenceWidth, this.inferenceHeight);
+          plan = { crop, changed: crop };
+        } else {
+          await mapStagingBuffer(claim.buffer, this.device.queue);
+          const bytes = new Uint8Array(RealEsrganTextureFrame.readbackBytes);
+          try {
+            if (this.destroyed) return;
+            copyMappedRange(claim.buffer.getMappedRange(), bytes);
+          } finally {
+            claim.buffer.unmap();
+          }
+          await previous;
+          if (this.destroyed || this.runner !== runner) return;
+          plan = texture.plan(new Uint32Array(bytes.buffer));
+        }
+        if (!plan) return;
+        const { crop, changed } = plan;
+        stage = 'infer';
+        const inferStart = performance.now();
+        const release = packed && onSubmitted ? () => { void previous.then(onSubmitted); } : onSubmitted;
+        await this.runnerGuard.guard(() => runner.runTexture!(texture.pixels, this.outputTexture, crop, changed, release));
+        if (this.destroyed) return;
+        texture.markPresented(crop);
+        this.frameJobs.claimPresentation(frame);
+        this.firstResultLanded = true;
+        this.recordPhaseSample(inferStart - start, 0, performance.now() - inferStart, 0, true, true, false);
+      } catch (error) {
+        await previous;
+        texture.markPresented(null);
+        this.handleInferenceError(error, stage);
+      }
     }
 
     private async drainFrame(claim: RealEsrganStagingClaim, frame: number): Promise<void> {
@@ -397,7 +499,6 @@ export function createRealEsrganPipelineClass(
       let cropPlanarBuffer: ArrayBuffer | null = null;
       let cropRgbaBuffer: ArrayBuffer | null = null;
       let tCopy = 0, tUnpack = 0;
-      let heldPresented = false;
       let staleSkipped = false;
       let t1 = performance.now();
       const outcome = {
@@ -407,6 +508,7 @@ export function createRealEsrganPipelineClass(
         composeUsedGpu: false,
         inferUsedRunner: false,
         servedNative: false,
+        heldPresented: false,
         stage: 'enter',
       };
       try {
@@ -432,13 +534,13 @@ export function createRealEsrganPipelineClass(
         outcome.stage = 'still';
         const hashBytes = inferRgba ?? (inferPlanar ? new Uint8Array(inferPlanar.buffer) : null);
         if (!hashBytes) throw new Error('RealESRGAN drain has no hashable inference input.');
-        if (shouldHoldPresentedResult({
+        if (inputPlan !== 'tight-rgba' && shouldHoldPresentedResult({
           stillTracker: this.stillTracker,
           hashBytes,
           geometryKey: stillframeGeometryKey(inferW, inferH, crop),
           firstResultLanded: this.firstResultLanded,
         })) {
-          heldPresented = true;
+          outcome.heldPresented = true;
           return;
         }
         outcome.stage = 'diag-prime';
@@ -478,7 +580,7 @@ export function createRealEsrganPipelineClass(
         if (tightRgbaBuffer) this.pool.release(tightRgbaBuffer);
         if (cropPlanarBuffer) this.pool.release(cropPlanarBuffer);
         if (cropRgbaBuffer) this.pool.release(cropRgbaBuffer);
-        if (!heldPresented && !staleSkipped) {
+        if (!outcome.heldPresented && !staleSkipped) {
           this.recordPhaseSample(tCopy, tUnpack, outcome.tKernel, outcome.tCompose, outcome.composeUsedGpu, outcome.inferUsedRunner, outcome.servedNative);
         }
       }
@@ -596,6 +698,11 @@ export function createRealEsrganPipelineClass(
       outcome.t1 = performance.now();
       outcome.stage = 'present';
       if (this.frameJobs.claimPresentation(frame)) {
+        if (this.presentedNative?.result.deref() === result && rectEquals(this.presentedNative.crop, crop)) {
+          outcome.heldPresented = true;
+          return;
+        }
+        this.presentedNative = null;
         if (result.tiles) {
           outcome.composeUsedGpu = cropActive
             ? this.writeCroppedComposedResult(result.tiles, crop)
@@ -608,6 +715,7 @@ export function createRealEsrganPipelineClass(
             this.writeRgbaResult(result.data, result.width, result.height);
           }
           outcome.servedNative = runnerPath.kind === 'runner-rgba';
+          if (outcome.servedNative) this.presentedNative = { result: new WeakRef(result), crop };
         }
         this.firstResultLanded = true;
       } else {
@@ -635,13 +743,7 @@ export function createRealEsrganPipelineClass(
       const tightRgbaBuffer = useFastRgba && !tightDirect ? this.pool.acquire(4 * pixels) : null;
       try {
         outcome.stage = 'map';
-        await Promise.race([
-          claim.buffer.mapAsync(GPUMapMode.READ),
-          new Promise<never>((_, reject) => setTimeout(() => reject(withRealEsrganCode(
-            new Error(`RealESRGAN readback map timed out after ${MAP_ASYNC_TIMEOUT_MS}ms`),
-            REALESRGAN_ERROR_CODES.PIPELINE_INFER_RETRY,
-          )), MAP_ASYNC_TIMEOUT_MS)),
-        ]);
+        await mapStagingBuffer(claim.buffer, this.device.queue);
         if (this.destroyed) {
           return { readbackBytes, inputRgbBuffer, tightRgbaBuffer, mapped: null, tightDirect };
         }
@@ -781,7 +883,7 @@ export function createRealEsrganPipelineClass(
     public getPhaseStats(): RealEsrganPhaseStats | null {
       const a = this.phaseAccumulator;
       if (!a || a.n === 0) return null;
-      const precision: RealEsrganPrecision = 'fp32';
+      const precision: RealEsrganPrecision = this.runner?.precision ?? 'fp32';
       const snapshot: RealEsrganPhaseStats = {
         readbackMs: (a.c + a.r) / a.n,
         inferMs: a.k / a.n,
@@ -810,9 +912,11 @@ export function createRealEsrganPipelineClass(
       this.frameJobs.reset();
       const releases: Array<() => void> = [
         () => this.output.destroy(),
+        () => this.textureFrame?.destroy(),
         () => this.downscaleTexture?.destroy(),
         () => this.stagingSlots.destroy(),
         () => this.outputTexture.destroy(),
+        () => this.nativeCache.clear(),
         () => this.pool.clear(),
       ];
       for (const release of releases) {

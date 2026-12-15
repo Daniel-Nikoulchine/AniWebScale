@@ -3,8 +3,14 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 
 namespace aniwebscale {
+
+struct FrameUpdate {
+    uint64_t id = 0;
+    int x = 0, y = 0, width = 0, height = 0;
+};
 
 inline size_t alignedFrameBytes(size_t bytes) {
     return (bytes + 15u) & ~(size_t)15u;

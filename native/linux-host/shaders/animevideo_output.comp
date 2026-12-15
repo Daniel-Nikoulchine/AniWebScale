@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive: require
+#extension GL_EXT_shader_16bit_storage: require
+#define ANIMEVIDEO_OUTPUT
+#define CHANNEL_TYPE float16_t
+#include "realesrgan_spike_postproc_body.comp"

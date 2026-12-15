@@ -314,13 +314,14 @@ export class LetterboxTracker {
   private pending: ContentRect | null = null;
   private pendingConfirmations = 0;
 
+  get detectionDue(): boolean {
+    return this.framesSinceDetect + 1 >= LETTERBOX_REDETECT_INTERVAL;
+  }
+
   poll(): boolean {
-    this.framesSinceDetect += 1;
-    if (this.framesSinceDetect >= LETTERBOX_REDETECT_INTERVAL) {
-      this.framesSinceDetect = 0;
-      return true;
-    }
-    return false;
+    const due = this.detectionDue;
+    this.framesSinceDetect = due ? 0 : this.framesSinceDetect + 1;
+    return due;
   }
 
   current(fullWidth: number, fullHeight: number): ContentRect {

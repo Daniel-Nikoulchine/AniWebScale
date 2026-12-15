@@ -51,9 +51,9 @@ struct CoreUpscaleHandler final : aniwebscale::UpscaleHandler {
                      int target_w, int target_h,
                      std::vector<unsigned char>& out, int& out_w, int& out_h,
                      std::string& emsg, std::string& err_stage,
-                     const std::string& engine) override {
+                     const std::string& engine, aniwebscale::FrameUpdate& update) override {
         const bool ok = core_.run_upscale(rgba_in, in_w, in_h, target_w, target_h,
-                                          out, out_w, out_h, emsg, engine, &err_stage);
+                                          out, out_w, out_h, emsg, engine, &err_stage, &update);
         if (ok) core_.note_activity();
         return ok ? 0 : 1;
     }

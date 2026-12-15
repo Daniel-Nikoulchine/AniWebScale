@@ -1,3 +1,5 @@
+import type { TextureUpdate } from '../shared/realesrgan-regions';
+import type { ContentRect } from '../shared/realesrgan-letterbox';
 import { log } from '../utils/logger';
 import { RealEsrganWgpuEngine } from './realesrgan-wgpu-engine';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
@@ -7,7 +9,7 @@ const WEIGHTS_PATH = 'models/realesrgan/realesrgan-wgsl-weights.bin';
 interface RealEsrganWgslRunnerOptions {
   resolveUrl?: (path: string) => string;
   fetchImpl?: (url: string) => Promise<Response>;
-  requestAdapter?: () => Promise<GPUAdapter | null>;
+  device?: GPUDevice | undefined;
 }
 
 export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
@@ -16,18 +18,15 @@ export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
   public readonly maxFrameDim = 2048;
   public onFramePath: ((path: string) => void) | null = null;
 
-  private constructor(private readonly engine: RealEsrganWgpuEngine) {}
+  private constructor(
+    private readonly engine: RealEsrganWgpuEngine,
+    public readonly precision: 'fp16' | 'fp32',
+  ) {}
 
   public static async create(options: RealEsrganWgslRunnerOptions = {}): Promise<RealEsrganInferenceRunner | null> {
     try {
-      const gpu = (globalThis as { navigator?: Navigator }).navigator?.gpu;
-      if (!gpu || typeof gpu.requestAdapter !== 'function') return null;
-      const requestAdapter = options.requestAdapter ?? (() => gpu.requestAdapter({ powerPreference: 'high-performance' }));
-      const adapter = await requestAdapter();
-      if (!adapter) return null;
-      const device = await adapter.requestDevice({
-        requiredFeatures: adapter.features.has('shader-f16') ? ['shader-f16'] : [],
-      });
+      const device = options.device;
+      if (!device) return null;
       const resolveUrl = options.resolveUrl ?? ((path: string) => chrome.runtime.getURL(path));
       const fetchImpl = options.fetchImpl ?? ((url: string) => fetch(url));
       const response = await fetchImpl(resolveUrl(WEIGHTS_PATH));
@@ -38,11 +37,26 @@ export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
       const weights = await response.arrayBuffer();
       const engine = await RealEsrganWgpuEngine.create(device, weights);
       if (!engine) return null;
-      return new RealEsrganWgslRunner(engine);
+      return new RealEsrganWgslRunner(engine, device.features.has('shader-f16') ? 'fp16' : 'fp32');
     } catch (error) {
       log.debug('[wgpu-sr] runner creation failed', error);
       return null;
     }
+  }
+
+  public get supportsDenseQueue(): boolean {
+    return this.engine.supportsDenseQueue;
+  }
+
+  public async runTexture(
+    pixels: GPUBuffer,
+    output: GPUTexture,
+    crop: ContentRect,
+    changed: TextureUpdate,
+    onSubmitted?: () => void,
+  ): Promise<void> {
+    await this.engine.runTexture(pixels, output, crop, changed, onSubmitted);
+    this.onFramePath?.('wgpu-sr-texture');
   }
 
   public async runFrame(

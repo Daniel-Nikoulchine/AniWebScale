@@ -82,6 +82,21 @@ presentation target is an exact integer shrink of the 4x output, each tile is
 box-downscaled on the GPU and stitched, otherwise the host composes the full 4x
 frame and runs a parallelized CPU box pass.
 
+For the bundled AnimeVideo fp16 graph the host fuses pixel shuffle,
+residual addition and scaling, retaining the previous input and GPU
+output to process local changes. With a matching `X-Frame-Base` request
+header the host can send just a packed RGBA rectangle. `X-Frame-Patch`
+contains the base ID, x, y, width and height in that order, separated by
+commas. `X-Frame-Width` and `X-Frame-Height` always describe the complete
+image. Clients without a matching base receive the full image. See the
+[host parity and A/B tests](../../docs/TESTING.md#real-esrgan-webgpu).
+
+The default fp16 configuration on Mesa RADV can use a specialized
+Winograd matrix multiplication kernel on the 17 layers with 64 input
+channels. The startup log reports the number of optimized layers.
+This requires the bundled graph and the pinned ncnn pack4 layout.
+The host retains the original kernels when these checks fail.
+
 ## Verification
 
 ```bash

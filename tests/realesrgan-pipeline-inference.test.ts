@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
+import { RealEsrganTextureFrame } from '../src/core/realesrgan-texture-frame';
 import { planReadback } from '../src/shared/realesrgan-readback';
 import type { RealEsrganModelAssets } from '../src/core/realesrgan-model-assets';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from '../src/core/realesrgan-runner';
@@ -117,6 +118,57 @@ afterEach(() => {
 });
 
 describe('pipeline inference paths', () => {
+  it('releases the scan slot after submission but waits for presentation before planning the next update', async () => {
+    const pipeline = buildPipeline();
+    const crop = { x: 0, y: 0, width: 32, height: 32 };
+    let complete!: () => void;
+    const gpu = new Promise<void>(resolve => { complete = resolve; });
+    const texture = {
+      pixels: {},
+      plan: vi.fn().mockReturnValueOnce({ crop, changed: crop }).mockReturnValue(null),
+      markPresented: vi.fn(),
+    };
+    pipeline.firstResultLanded = true;
+    pipeline.runner = {
+      runTexture: vi.fn((_pixels, _output, _crop, _changed, submitted) => {
+        submitted();
+        return gpu;
+      }),
+    };
+    await pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
+    expect(texture.markPresented).not.toHaveBeenCalled();
+    const next = makeClaim(RealEsrganTextureFrame.readbackBytes);
+    const pending = pipeline.submitTextureFrame(texture, next, 3);
+    await vi.waitFor(() => expect(next.buffer.unmap).toHaveBeenCalledOnce());
+    expect(texture.plan).toHaveBeenCalledOnce();
+    complete();
+    await pending;
+    expect(texture.markPresented).toHaveBeenCalledWith(crop);
+    expect(texture.plan).toHaveBeenCalledTimes(2);
+    expect(pipeline.runner.runTexture).toHaveBeenCalledOnce();
+  });
+
+  it('does not dispatch a pending scan to a runner that failed after submission', async () => {
+    const pipeline = buildPipeline();
+    const crop = { x: 0, y: 0, width: 32, height: 32 };
+    const texture = { pixels: {}, plan: vi.fn(() => ({ crop, changed: crop })), markPresented: vi.fn() };
+    let fail!: (error: Error) => void;
+    const gpu = new Promise<void>((_, reject) => { fail = reject; });
+    const runTexture = vi.fn((_pixels, _output, _crop, _changed, submitted) => {
+      submitted();
+      return gpu;
+    });
+    pipeline.runner = { runTexture };
+    pipeline.firstResultLanded = true;
+    await pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
+    const pending = pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 3);
+    fail(new Error('GPU submission failed'));
+    await pending;
+    expect(runTexture).toHaveBeenCalledOnce();
+    expect(texture.markPresented).toHaveBeenCalledWith(null);
+    expect(pipeline.inferenceErrors).toBe(1);
+  });
+
   it('runWorkerInference delegates to the runner through the guard', async () => {
     const runFrame = vi.fn(async () => RESULT);
     const pipeline = buildPipeline({ runner: { runFrame } });
@@ -203,6 +255,37 @@ describe('pipeline frame drain', () => {
     expect(recordPhaseSample).not.toHaveBeenCalled();
   });
 
+  it.each(['resolved', 'rejected'])('waits for mapped data after a %s queue check', async status => {
+    vi.useFakeTimers();
+    const runFrame = vi.fn(async () => frameResult());
+    const pipeline = buildPipeline({ runner: { runFrame } });
+    const output = stubOutputWriter(pipeline);
+    const claim = makeClaim(pipeline.readbackByteLength);
+    let finishMap!: () => void;
+    vi.mocked(claim.buffer.mapAsync).mockReturnValue(new Promise<undefined>(resolve => { finishMap = () => resolve(undefined); }));
+    const check = pipeline.device.queue.onSubmittedWorkDone;
+    if (status === 'rejected') check.mockRejectedValueOnce(new Error('Queue check failed'));
+    const drain = pipeline.drainFrame(claim, 1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(check).toHaveBeenCalledOnce();
+    expect(claim.buffer.getMappedRange).not.toHaveBeenCalled();
+    expect(runFrame).not.toHaveBeenCalled();
+    finishMap();
+    await drain;
+    expect(output.writeRgbaResult).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancels the queue check when the mapped data is ready immediately', async () => {
+    vi.useFakeTimers();
+    const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => frameResult()) } });
+    const output = stubOutputWriter(pipeline);
+    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(output.writeRgbaResult).toHaveBeenCalledOnce();
+    expect(pipeline.device.queue.onSubmittedWorkDone).not.toHaveBeenCalled();
+  });
+
   it('runs the worker-planar path, presents, and skips phase samples for held stills', async () => {
     const result = frameResult();
     const runFrame = vi.fn(async () => result);
@@ -256,6 +339,25 @@ describe('pipeline frame drain', () => {
     expect(recordPhaseSample).toHaveBeenCalledTimes(1);
     expect(onRunnerDead).toHaveBeenCalledWith(runner);
     expect(pipeline.runner).toBeNull();
+  });
+
+  it('holds an identical native result but refreshes a change outside the stillframe samples', async () => {
+    const runFrameRgba = vi.fn(async () => frameResult(256, 128));
+    const pipeline = buildPipeline({
+      width: 64, height: 32, runner: { runFrame: vi.fn(), runFrameRgba },
+    });
+    const writer = stubOutputWriter(pipeline);
+    pipeline.firstResultLanded = true;
+    const claim = makeClaim(64 * 32 * 4);
+    await pipeline.drainFrame(claim, 1);
+    await pipeline.drainFrame(claim, 2);
+    expect(writer.writeRgbaResult).toHaveBeenCalledOnce();
+    const input = new Uint8Array(claim.buffer.getMappedRange());
+    input[6] = 255;
+    await pipeline.drainFrame(claim, 3);
+    await pipeline.drainFrame(claim, 4);
+    expect(runFrameRgba).toHaveBeenCalledTimes(2);
+    expect(writer.writeRgbaResult).toHaveBeenCalledTimes(2);
   });
 
   it('feeds the native rgba runner the tight readback bytes without repacking', async () => {

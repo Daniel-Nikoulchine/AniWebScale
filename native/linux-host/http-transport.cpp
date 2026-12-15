@@ -157,7 +157,7 @@ bool is_extension_origin(const std::string& origin) {
 void write_response(int fd, int status, const std::string& text,
                     const unsigned char* body, long long body_len,
                     int out_w, int out_h, bool keep_alive,
-                    const std::string& allow_origin) {
+                    const std::string& allow_origin, const FrameUpdate& update) {
     const bool has_text = !text.empty() && status != 200 && status != 204;
     const char* content_type = status == 200 ? "application/octet-stream" : "text/plain";
     std::string reason;
@@ -175,10 +175,10 @@ void write_response(int fd, int status, const std::string& text,
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
         "Content-Length: %lld\r\n"
-        "Access-Control-Allow-Headers: Content-Type, X-AniWebScale-Token, X-Frame-Width, X-Frame-Height\r\n"
+        "Access-Control-Allow-Headers: Content-Type, X-AniWebScale-Token, X-Frame-Width, X-Frame-Height, X-Frame-Base\r\n"
         "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
         "Access-Control-Allow-Private-Network: true\r\n"
-        "Access-Control-Expose-Headers: X-Frame-Width, X-Frame-Height\r\n"
+        "Access-Control-Expose-Headers: X-Frame-Width, X-Frame-Height, X-Frame-Id, X-Frame-Patch\r\n"
         "Access-Control-Max-Age: 86400\r\n"
         "X-Frame-Width: %d\r\n"
         "X-Frame-Height: %d\r\n"
@@ -194,6 +194,15 @@ void write_response(int fd, int status, const std::string& text,
         return;
     }
     std::string head_text(head, static_cast<size_t>(n));
+    if (update.id) {
+        std::string headers = "X-Frame-Id: " + std::to_string(update.id) + "\r\n";
+        if (update.width > 0) {
+            headers += "X-Frame-Patch: " + std::to_string(update.id - 1) + "," +
+                std::to_string(update.x) + "," + std::to_string(update.y) + "," +
+                std::to_string(update.width) + "," + std::to_string(update.height) + "\r\n";
+        }
+        head_text.insert(head_text.size() - 2, headers);
+    }
     if (!allow_origin.empty()) {
         const std::string line = "Access-Control-Allow-Origin: " + allow_origin + "\r\n";
         const size_t terminator = head_text.rfind("\r\n\r\n");
@@ -242,6 +251,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         int width = qwidth, height = qheight;
         bool keep_alive = true;
         std::string header_token;
+        std::string frame_base;
         std::string allow_origin;
 
         std::string line;
@@ -256,6 +266,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             const std::string value = line.substr(vs);
             if (key == "content-length") content_length = atoll(value.c_str());
             else if (key == "x-aniwebscale-token") header_token = value;
+            else if (key == "x-frame-base") frame_base = value;
             else if (key == "origin" && is_extension_origin(value)) allow_origin = value;
             else if (key == "x-frame-width" && width == 0) width = atoi(value.c_str());
             else if (key == "x-frame-height" && height == 0) height = atoi(value.c_str());
@@ -299,7 +310,8 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         int out_w = 0, out_h = 0;
         std::string err;
         std::string err_stage;
-        const int rc = handler.handle_frame(body.data(), width, height, qtw, qth, out, out_w, out_h, err, err_stage, qengine);
+        FrameUpdate update;
+        const int rc = handler.handle_frame(body.data(), width, height, qtw, qth, out, out_w, out_h, err, err_stage, qengine, update);
         if (rc != 0) {
             const std::string detail = err_stage.empty()
                 ? "upscale failed: " + err
@@ -307,8 +319,21 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             write_response(fd, 500, detail, nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
+        if (update.id > 1 && frame_base == std::to_string(update.id - 1) &&
+            update.width > 0 && update.height > 0 && update.x >= 0 && update.y >= 0 &&
+            update.width <= out_w - update.x && update.height <= out_h - update.y &&
+            (update.width < out_w || update.height < out_h) && out.size() == size_t(out_w) * out_h * 4) {
+            const size_t row_bytes = size_t(update.width) * 4;
+            for (int y = 0; y < update.height; ++y) {
+                const size_t src = (size_t(update.y + y) * out_w + update.x) * 4;
+                std::memmove(out.data() + row_bytes * y, out.data() + src, row_bytes);
+            }
+            out.resize(row_bytes * update.height);
+        } else {
+            update.width = 0;
+        }
         write_response(fd, 200, "", out.data(), static_cast<long long>(out.size()),
-                       out_w, out_h, keep_alive, allow_origin);
+                       out_w, out_h, keep_alive, allow_origin, update);
         if (!keep_alive) return;
     }
 }

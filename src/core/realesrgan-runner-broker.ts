@@ -23,7 +23,7 @@ interface RealEsrganBrokerPrimitives {
   readStorageKey?: (key: string) => Promise<unknown>;
   now?: () => number;
   createNativeRunner?: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
-  createWgslRunner?: () => Promise<RealEsrganInferenceRunner | null>;
+  createWgslRunner?: (device?: GPUDevice) => Promise<RealEsrganInferenceRunner | null>;
 }
 
 async function readFlag(
@@ -42,9 +42,10 @@ export class RealEsrganRunnerBroker {
   private readonly readStorageKey?: ((key: string) => Promise<unknown>) | undefined;
   private readonly now: () => number;
   private readonly createNativeRunner: (engine: RealEsrganNativeEngine) => Promise<RealEsrganInferenceRunner | null>;
-  private readonly createWgslRunner: () => Promise<RealEsrganInferenceRunner | null>;
+  private readonly createWgslRunner: (device?: GPUDevice) => Promise<RealEsrganInferenceRunner | null>;
   private readonly e2eOverrides: boolean;
   private nativePromise: Promise<RealEsrganInferenceRunner | null> | null = null;
+  private wgpuDevice: GPUDevice | undefined;
   private wgpuPromise: Promise<RealEsrganInferenceRunner | null> | null = null;
   private nativeMissAt = 0;
 
@@ -54,18 +55,18 @@ export class RealEsrganRunnerBroker {
     this.createNativeRunner = primitives.createNativeRunner
       ?? ((engine) => RealEsrganNativeVulkanClient.create({ engine }));
     this.createWgslRunner = primitives.createWgslRunner
-      ?? (() => RealEsrganWgslRunner.create());
+      ?? (device => RealEsrganWgslRunner.create({ device }));
     this.e2eOverrides = e2eOverrides
       ?? (typeof __ANIME4K_E2E__ !== 'undefined' && __ANIME4K_E2E__);
   }
 
-  async resolveRunner(): Promise<RealEsrganInferenceRunner | null> {
+  async resolveRunner(device?: GPUDevice): Promise<RealEsrganInferenceRunner | null> {
     if (this.e2eOverrides && await readFlag(this.readStorageKey, E2E_FORCE_WGPU_STORAGE_KEY)) {
-      return this.getWgslRunner();
+      return this.getWgslRunner(device);
     }
     const native = await this.getNativeRunner();
     if (native) return native;
-    return this.getWgslRunner();
+    return this.getWgslRunner(device);
   }
 
   private getNativeRunner(): Promise<RealEsrganInferenceRunner | null> {
@@ -87,19 +88,20 @@ export class RealEsrganRunnerBroker {
     return this.nativePromise;
   }
 
-  private getWgslRunner(): Promise<RealEsrganInferenceRunner | null> {
-    if (!this.wgpuPromise) {
-      const attempt = this.createWgslRunner();
-      this.wgpuPromise = attempt.then(
+  private getWgslRunner(device?: GPUDevice): Promise<RealEsrganInferenceRunner | null> {
+    if (!this.wgpuPromise || this.wgpuDevice !== device) {
+      this.wgpuDevice = device;
+      const attempt = this.createWgslRunner(device).then(
         runner => {
-          if (!runner) this.wgpuPromise = null;
+          if (!runner && this.wgpuPromise === attempt) this.wgpuPromise = null;
           return runner;
         },
         error => {
-          this.wgpuPromise = null;
+          if (this.wgpuPromise === attempt) this.wgpuPromise = null;
           throw error;
         },
       );
+      this.wgpuPromise = attempt;
     }
     return this.wgpuPromise;
   }
@@ -110,7 +112,8 @@ export class RealEsrganRunnerBroker {
         this.nativePromise = null;
         this.nativeMissAt = this.now();
       }
-      if (this.wgpuPromise && await this.wgpuPromise.then(r => r === deadRunner, () => false)) {
+      const attempt = this.wgpuPromise;
+      if (attempt && await attempt.then(r => r === deadRunner, () => false) && this.wgpuPromise === attempt) {
         this.wgpuPromise = null;
       }
     })();

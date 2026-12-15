@@ -69,8 +69,9 @@ instead of concatenating a fresh copy first.
 (`src/core/realesrgan-runner-broker.ts`): native-first with
 retry cooldown, then the WGSL SR runner, E2E override to force the WGSL runner. The interface carries its
 capabilities (target downscale, `maxInFlight`, RGBA fast path) as
-declared optional members — no duck typing. Longevity: runners
-are process-lifetime singletons of the broker; a runner-guard death verdict
+declared optional members — no duck typing. The broker caches the native runner across renderer changes and binds
+the WGSL runner to the current renderer device. Device replacement creates
+a new WGSL runner. A runner-guard death verdict
 escalates via `markRunnerDead` to the broker (health owner), which
 discards the cache and re-selects on the next resolve. Policy and
 statistics vocabulary says **Runner**.
@@ -90,6 +91,178 @@ non-obvious kernel cost: addressing weights through a uniform-carried
 base offset inside the inner loop measured 4x slower than a zero base
 with per-layer weight buffers, so each layer owns a weight buffer and
 the kernel reads weights from offset zero.
+
+Each feature plane stores four channels per pixel in a vector. Every
+3×3 tap reads its 4×4 weight matrix directly from the exported layout.
+Bias and PReLU offsets in the GPU uniforms count vectors. The metadata
+counts scalars. The last layer produces 12 vectors per input position.
+Each vector holds a row of four subpixels for one color channel. The
+final shader combines three such vectors with the input RGB and writes
+four output pixels per invocation.
+
+On RDNA 2 with shader-f16 and Float16Array, the engine prepares
+Winograd F(2,3) weights for the sixteen 64-to-64 layers and the
+64-to-48 output convolution. The latter uses six groups of eight
+channels, adds bias without applying PReLU and always checks tile
+edges. If its shader fails to compile, the last convolution falls back
+to the direct path independently of the hidden layers. One thread
+produces a 2×2 tile of eight channels. The shader multiplies the 16
+transformed taps one column at a time. This groups the four vertical
+transforms that read the same horizontal intermediates. Tap indices
+remain in row-major order in the weight buffer and accumulators.
+Each matrix-vector product accumulates columns 3 through 0 with
+explicit vector FMAs. This order matched the previous matrix operator
+on the RDNA 2 video benchmark.
+Each feature plane includes a
+zero border of one pixel on each side. Odd dimensions add another zero
+column on the right or row at the bottom so the last tile can read all
+16 values unconditionally. WebGPU initializes these buffers to zero.
+Both direct and transformed layers write only the interior, preserving
+the border across partial updates. The RGB input stays tightly packed.
+The edge shader suppresses stores beyond the final pixel. If the padded
+plane exceeds 1,048,576 positions, the engine uses direct convolution
+with unpadded planes to keep each FP16 feature buffer within 128 MiB.
+For a single change rectangle covering
+at least 75% of the crop, the engine recomputes the entire crop with
+Winograd when the crop covers at least
+12,000 input pixels. This keeps all layer inputs current across the
+full image, including the context outside the change rectangle.
+A single smaller rectangle with at least 65,536 changed bounding-box
+positions and both sides at least 128 pixels also uses Winograd.
+Each layer rounds the dispatch origin down to the even tile grid of
+the crop. This preserves the same FP16 arithmetic as a full dispatch.
+The first direct layer has radius one. Rounding can couple both outputs
+on each axis of a transformed tile, so each of the next 17 layers has
+conservative radius two. The final texture update extends 35 pixels
+past the change. Earlier layers expand by another two pixels per step
+back to a 69-pixel margin at the first convolution. Extra workgroup
+lanes can write scratch features outside that margin. Only the valid
+interior reaches the persistent output.
+The transformed weights occupy 2 MiB plus 96 KiB for the output per engine. Initialization failure,
+smaller patches, multi-region updates, pans and buffer
+inference use direct convolution.
+FP16 rounding can change the final RGB bytes. A partial update can
+therefore combine previously transformed results with direct results.
+
+Each direct convolution invocation handles two positions and shares the weight
+matrix between them. For neighbors, the second input vector becomes
+the first on the next horizontal tap. This requires four input reads
+per row instead of six. Pairs straddling a pan gap read both sides
+independently. Odd widths skip the second store on the final pair.
+The third dispatch dimension indexes the region and a slice of the
+output channels. Large regions use two channel slices. Full images use
+16×4 workgroups. During horizontal pans the FP16 runner uses 4×8
+workgroups to fit the narrow vertical edge strips. Regions below
+12,000 pixels use four slices and 8×4 workgroups in both precisions.
+
+The texture path uses the same normalized byte table as the planar
+video input. Direct RGBA buffer calls preserve their original FP32
+multiplication by the rounded reciprocal of 255. The two normalization
+methods can round differently.
+
+**Staging readback** — both texture and CPU paths start mapping immediately.
+If a map is still pending after 1 ms, the pipeline asks the queue for
+completion once. This can prompt Chromium to deliver a completed map
+earlier. Only the map promise allows access to the bytes. The queue
+check is advisory and never delays a fast map or replaces the timeout.
+
+**WGSL texture updates** — the WGSL runner shares the renderer device.
+Two packed RGB buffers alternate as scan destination and previous input.
+The engine caches conversion bindings per buffer and shares the feature
+allocation across both. This avoids copying the full input after each scan
+or dense pack. A scan stores every quantized RGB pixel and
+returns a 40-byte header with change and content bounds, a candidate
+displacement and a mismatch flag. Two 8×8 grids of bounding rectangles
+add 2 KiB. One records changes against the previous frame and the other
+records differences after applying the candidate shift. One staging slot
+protects the scan until inference has been submitted to the same GPU
+queue. The first result must finish before the slot is released so a
+second priming pass cannot overwrite it. Subsequent scans may queue
+behind inference while the renderer waits for its completion. A scan
+can copy and unmap the bounds early, but waits for the preceding
+presentation or failure before planning a change. If the preceding
+runner has been disabled, the pending scan cannot submit to it.
+GPU completion still controls phase timing and error handling. The first
+frame, crop changes and recovery after a failed update require full
+inference. Scanned frames intersect changes with the active crop and
+hold an unchanged output immediately.
+
+When both the partial and output Winograd pipelines are available,
+30 consecutive dense scans of uncropped video enable a burst of up to
+four full inferences. Dense means a single rectangle covering at least
+75% of the input. A burst packs RGB directly and updates the previous
+frame buffer without mapping change bounds. It can recompute unchanged
+frames until the next scan. A scheduled letterbox check always takes
+priority. A non-dense scan or invalidated presentation resets the streak.
+The GPU queue orders the shared buffers. Each packed frame can submit
+before the preceding GPU completion, but its staging slot stays claimed
+until both that submission and the preceding completion. This bounds
+the pipeline to two outstanding texture inferences.
+
+The direct x4 path has 18 stride-one 3×3 convolutions. A change can affect
+output within 18 input pixels. Each preceding layer needs one more pixel
+of context, so the first convolution computes a 35-pixel margin and
+the last computes 18. Coordinates stay relative to the entire crop to
+preserve padding at image edges. The final shader writes only the affected
+region to the persistent output texture. The renderer consumes it on the
+next presentation. See [the A/B benchmark](docs/TESTING.md#real-esrgan-webgpu).
+
+For horizontal and vertical pans of up to 16 input pixels, a sparse search
+nominates a displacement. The scan must verify every overlapping RGB pixel
+before reuse. With enough overlap, the engine shifts the unaffected interior
+through a temporary texture allocated on the first pan. Each convolution
+dispatch covers both border strips, including the new pixels and the
+context needed on each side. A mismatch requires recomputing its whole
+neighborhood. For each layer, the engine clips these additional regions
+to the interior so the border and interior never write the same pixel.
+
+The planner merges regions whose 35-pixel margins overlap and regions
+that are cheaper to compute together. It falls back to the ordinary change
+bounds when more than eight remain or the estimated saving is below 20%.
+The shader checks each region's exact extent before writing either pixel
+of a pair. All regions share a single dispatch per layer.
+
+**Native frame reuse** — each pipeline retains up to three recent RGBA
+inputs and corresponding native results within a combined 32 MiB budget.
+An exact byte comparison after a quick rejection test allows identical
+requests to share pending work or reuse a completed response. Input and
+target dimensions must match. A repeated result already on screen also
+requires the same crop position to skip presentation. Failed requests
+and malformed results are discarded. Destruction clears the cache.
+
+**Linux Vulkan updates** — for the bundled fp16 AnimeVideo graph, the
+host reads convolution output `105` and fuses pixel shuffle, residual
+addition, channel rounding and output scaling. The graph fingerprint
+guards the blob name, dimensions and layer assumptions. The rounding
+step preserves the ten explicit fraction bits of the original half-float
+store, including ties to even for values that survive conversion to RGBA8.
+
+On RADV, the same graph can use a specialized Winograd 4×4 matrix
+multiplication shader. It keeps ncnn's transformed weights and dispatch
+shape. Each pair of invocations computes four tiles across two groups of
+four output channels. The outer loop stays rolled to keep the final fp16
+conversion separate from the fp32 accumulation. The original pipeline
+stays in place for incompatible layouts, cooperative matrices and
+unsupported devices. The ncnn layer owns the replacement pipeline.
+
+The host compares the entire input with the last successful one. A
+Winograd 4×4 tile may couple all four outputs along each axis through
+rounding. The conservative dependency radius is one pixel for the first
+convolution plus four for each of the remaining 17. The input window
+includes the affected output and another radius of context, aligns
+to the tile grid and allows for the fractional box filter. The postprocessor
+uses full-frame coordinates and updates a persistent GPU output. A geometry
+change, a failed update or a window covering at least 75% of the input
+requires a complete pass.
+
+The client snapshots each upload as a Blob. It reads responses of 1 MiB
+or more through a Blob before accessing their bytes. This reduced the
+time to receive full frames in Chromium. A host response can advertise
+a revision with `X-Frame-Id`. Only a client holding the corresponding output
+from the same endpoint sends `X-Frame-Base`. The host sends a rectangle
+only when that base matches the preceding revision. The client checks the
+base, bounds and exact byte count before applying it to a fresh copy. Older
+hosts and clients continue to exchange full images.
 
 **Runner Guard** — the failover policy (`src/core/realesrgan-runner-guard.ts`):
 transient timeouts get a budget, permanent errors and
@@ -165,9 +338,10 @@ settings.
 hysteretically adopted content rectangle, verified per frame against the bars;
 only the content goes into inference.
 
-**Stillframe** — the holding (`src/shared/realesrgan-stillframe.ts`):
-when the exact runner input repeats, inference and compose are
-skipped and the presented result is held.
+**Stillframe** — the fallback paths use sampled input hashes and a
+geometry key (`src/shared/realesrgan-stillframe.ts`) to hold a repeated
+frame. The WGSL texture and native RGBA paths use full pixel comparisons
+as described above.
 
 **Error Codes** — the taxonomy (`src/shared/realesrgan-error-codes.ts`):
 `[RealESRGAN:{code}]` before plain text in logs, codes on rejections for

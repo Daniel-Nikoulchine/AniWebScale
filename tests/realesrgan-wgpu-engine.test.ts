@@ -24,13 +24,13 @@ function makeWeightsBuffer(): ArrayBuffer {
   return buffer;
 }
 
-function makeFakeDevice(options: { half: boolean; stagingBytes?: Uint8Array }) {
+function makeFakeDevice(options: { architecture?: string; half: boolean; stagingBytes?: Uint8Array }) {
   const buffers: FakeBuffer[] = [];
-  const dispatches: Array<[number, number]> = [];
+  const dispatches: Array<[number, number, number]> = [];
   const pass = {
     setPipeline: vi.fn(),
     setBindGroup: vi.fn(),
-    dispatchWorkgroups: vi.fn((x: number, y: number) => { dispatches.push([x, y]); }),
+    dispatchWorkgroups: vi.fn((x: number, y: number, z = 1) => { dispatches.push([x, y, z]); }),
     end: vi.fn(),
   };
   const encoder = {
@@ -39,6 +39,7 @@ function makeFakeDevice(options: { half: boolean; stagingBytes?: Uint8Array }) {
     finish: vi.fn(() => ({})),
   };
   const device = {
+    adapterInfo: { architecture: options.architecture },
     features: { has: (name: string) => options.half && name === 'shader-f16' },
     createBuffer: vi.fn((descriptor: { size: number; usage: number }) => {
       const stagingData = descriptor.usage & 2 ? (options.stagingBytes ?? new Uint8Array(descriptor.size)) : null;
@@ -130,6 +131,165 @@ describe('RealEsrganWgpuEngine', () => {
     expect(result.height).toBe(height * 4);
     expect(result.data).toEqual(stagingBytes);
     expect(dispatches).toHaveLength(WGSL_SR_LAYERS.length + 2);
+    engine!.destroy();
+  });
+
+  it('signals submission after enqueueing and keeps the texture promise pending until GPU completion', async () => {
+    const { device } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const output = { width: 128, height: 128, createView: () => ({}) } as unknown as GPUTexture;
+    const crop = { x: 0, y: 0, width: 32, height: 32 };
+    let finish!: () => void;
+    const gpu = new Promise<undefined>(resolve => { finish = () => resolve(undefined); });
+    vi.mocked(device.queue.onSubmittedWorkDone).mockReturnValueOnce(gpu);
+    const submitted = vi.fn();
+    const completed = vi.fn();
+    const result = engine!.runTexture({} as GPUBuffer, output, crop, crop, submitted).then(completed);
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+    expect(device.queue.submit).toHaveBeenCalledBefore(submitted);
+    expect(completed).not.toHaveBeenCalled();
+    finish();
+    await result;
+    expect(completed).toHaveBeenCalledOnce();
+    engine!.destroy();
+  });
+
+  it('submits the next texture before the preceding GPU fence resolves', async () => {
+    const { device } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const output = { width: 128, height: 128, createView: () => ({}) } as unknown as GPUTexture;
+    const pixels = {} as GPUBuffer;
+    const crop = { x: 0, y: 0, width: 32, height: 32 };
+    let finish!: () => void;
+    const gpu = new Promise<undefined>(resolve => { finish = () => resolve(undefined); });
+    vi.mocked(device.queue.onSubmittedWorkDone).mockReturnValue(gpu);
+    const submitted = vi.fn();
+    const completed = vi.fn();
+    const frames = [1, 2].map(() => engine!.runTexture(pixels, output, crop, crop, submitted).then(completed));
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(2));
+    expect(completed).not.toHaveBeenCalled();
+    finish();
+    await Promise.all(frames);
+    expect(completed).toHaveBeenCalledTimes(2);
+    engine!.destroy();
+  });
+
+  it('reuses allocated features across alternating RGB history buffers', async () => {
+    const { device } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const output = { width: 128, height: 128, createView: () => ({}) } as unknown as GPUTexture;
+    const crop = { x: 0, y: 0, width: 32, height: 32 };
+    const first = {} as GPUBuffer;
+    const second = {} as GPUBuffer;
+    await engine!.runTexture(first, output, crop, crop);
+    vi.mocked(device.createBuffer).mockClear();
+    await engine!.runTexture(second, output, crop, crop);
+    await engine!.runTexture(first, output, crop, crop);
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    engine!.destroy();
+  });
+
+  it('writes changed areas directly to the texture and leaves external resources owned by the pipeline', async () => {
+    const { device, encoder, dispatches } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const pixels = { destroy: vi.fn() } as unknown as GPUBuffer;
+    const output = { width: 3412, height: 1920, createView: () => ({}), destroy: vi.fn() } as unknown as GPUTexture;
+    const crop = { x: 0, y: 0, width: 853, height: 480 };
+    await engine!.runTexture(pixels, output, crop, crop);
+    const full = dispatches.splice(0);
+    await engine!.runTexture(pixels, output, crop, { x: 426, y: 240, width: 1, height: 1 });
+    const groups = (work: typeof dispatches) => work.reduce((total, [x, y, z]) => total + x * y * z, 0);
+    expect(groups(dispatches)).toBeLessThan(groups(full) / 10);
+    expect(encoder.copyBufferToBuffer).not.toHaveBeenCalled();
+    engine!.destroy();
+    expect(pixels.destroy).not.toHaveBeenCalled();
+    expect(output.destroy).not.toHaveBeenCalled();
+  });
+
+  it('limits Winograd work to large patches and uses direct convolution for smaller changes', async () => {
+    const { device, dispatches, buffers } = makeFakeDevice({ half: true, architecture: 'rdna-2' });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const pixels = {} as GPUBuffer;
+    const output = { width: 2560, height: 1920, createView: () => ({}) } as unknown as GPUTexture;
+    const crop = { x: 0, y: 0, width: 640, height: 480 };
+    await engine!.runTexture(pixels, output, crop, crop);
+    const full = dispatches.splice(0);
+    expect(full.at(-2)).toEqual([30, 240, 1]);
+    expect(full.filter(([x, y, z]) => x === 40 && y === 240 && z === 1)).toHaveLength(16);
+    await engine!.runTexture(pixels, output, crop, { ...crop, x: 80, width: 480 });
+    expect(dispatches.splice(0)).toEqual(full);
+    await engine!.runTexture(pixels, output, crop, { x: 191, y: 111, width: 256, height: 256 });
+    const patch = dispatches.splice(0);
+    expect(patch.at(-2)).toEqual([18, 163, 1]);
+    expect(patch.slice(1).filter(([x, , z]) => x % 8 === 0 && z === 1)).toHaveLength(16);
+    expect(patch.at(-1)).toEqual([21, 326, 1]);
+    await engine!.runTexture(pixels, output, crop, { x: 191, y: 111, width: 255, height: 256 });
+    expect(dispatches.splice(0).slice(1).some(([x, , z]) => x % 8 === 0 && z === 1)).toBe(false);
+    await engine!.runTexture(pixels, output, crop, crop);
+    expect(dispatches.splice(0)).toEqual(full);
+    for (const [width, height] of [[853, 480], [640, 479], [853, 479]] as const) {
+      const odd = { ...crop, width, height };
+      await engine!.runTexture(pixels, { ...output, width: width * 4, height: height * 4 } as GPUTexture, odd, odd);
+      const spatialX = Math.ceil(width / 128);
+      const spatialY = Math.ceil(height / 2);
+      expect(dispatches.at(-2)).toEqual([spatialX * 6, spatialY, 1]);
+      expect(dispatches.splice(0).filter(([x, y, z]) =>
+        x === spatialX * 8 && y === spatialY && z === 1)).toHaveLength(16);
+    }
+    engine!.destroy();
+    expect(buffers.every(buffer => buffer.destroy.mock.calls.length === 1)).toBe(true);
+  });
+
+  it('keeps the zero border inside the feature buffer budget and falls back at the limit', async () => {
+    const { device, dispatches, buffers } = makeFakeDevice({ half: true, architecture: 'rdna-2' });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    for (const width of [1021, 1024]) {
+      const crop = { x: 0, y: 0, width, height: width };
+      const output = { width: width * 4, height: width * 4, createView: () => ({}) } as unknown as GPUTexture;
+      const start = buffers.length;
+      await engine!.runTexture({} as GPUBuffer, output, crop, crop);
+      expect(Math.max(...buffers.slice(start).map(buffer => buffer.size))).toBe(128 * 1024 * 1024);
+      expect(dispatches.splice(0).some(([x, y, z]) =>
+        z === 1 && x === Math.ceil(width / 128) * 8 && y === Math.ceil(width / 2))).toBe(width === 1021);
+    }
+    engine!.destroy();
+  });
+
+  it('keeps even tiles accelerated if the edge shader fails to compile', async () => {
+    const { device, dispatches } = makeFakeDevice({ half: true, architecture: 'rdna-2' });
+    const compile = device.createComputePipelineAsync;
+    device.createComputePipelineAsync = descriptor => descriptor.label === 'wgpu-sr Winograd edges'
+      ? Promise.reject(new Error('Unsupported shader')) : compile(descriptor);
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    for (const width of [853, 640]) {
+      const crop = { x: 0, y: 0, width, height: 480 };
+      const output = { width: width * 4, height: 1920, createView: () => ({}) } as unknown as GPUTexture;
+      await engine!.runTexture({} as GPUBuffer, output, crop, crop);
+      const passes = dispatches.splice(0);
+      expect(passes.length).toBeGreaterThan(16);
+      expect(passes.some(([x, y, z]) =>
+        z === 1 && x === Math.ceil(width / 128) * 8 && y === Math.ceil(480 / 2))).toBe(width === 640);
+    }
+    engine!.destroy();
+  });
+
+  it('keeps the hidden layers accelerated if the output shader fails to compile', async () => {
+    const { device, dispatches } = makeFakeDevice({ half: true, architecture: 'rdna-2' });
+    const compile = device.createComputePipelineAsync;
+    device.createComputePipelineAsync = descriptor => descriptor.label === 'wgpu-sr Winograd output'
+      ? Promise.reject(new Error('Unsupported shader')) : compile(descriptor);
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    for (const width of [853, 640]) {
+      const crop = { x: 0, y: 0, width, height: 480 };
+      const output = { width: width * 4, height: 1920, createView: () => ({}) } as unknown as GPUTexture;
+      await engine!.runTexture({} as GPUBuffer, output, crop, crop);
+      const passes = dispatches.splice(0);
+      expect(passes.length).toBeGreaterThan(16);
+      const spatialX = Math.ceil(width / 128);
+      const spatialY = Math.ceil(480 / 2);
+      expect(passes.filter(([x, y, z]) => x === spatialX * 8 && y === spatialY && z === 1)).toHaveLength(16);
+      expect(passes.at(-2)?.[2]).toBe(2);
+    }
     engine!.destroy();
   });
 

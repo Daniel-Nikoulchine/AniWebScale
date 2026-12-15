@@ -9,7 +9,7 @@ import type { GeneratedKernelSet, PipelineConstructor } from './pipeline-types';
 import { log } from '../utils/logger';
 
 type ModuleLoader = () => Promise<Record<string, unknown>>;
-type ConstructorLoader = () => Promise<PipelineConstructor>;
+type ConstructorLoader = (device?: GPUDevice) => Promise<PipelineConstructor>;
 
 const vendorLoaders: Record<string, ModuleLoader> = {
   CNNM: () => import('anime4k-webgpu/quality-m'),
@@ -46,7 +46,7 @@ const localLoaders: Record<string, ConstructorLoader> = {
   )),
 };
 
-type PipelineLoader = (className: string) => Promise<PipelineConstructor | null>;
+type PipelineLoader = (className: string, device?: GPUDevice) => Promise<PipelineConstructor | null>;
 
 function createPipelineLoader(): PipelineLoader {
   const broker = createProductionBroker();
@@ -54,7 +54,7 @@ function createPipelineLoader(): PipelineLoader {
   const constructorCache = new Map<string, PipelineConstructor>();
 
   function realEsrganLoader(className: string): ConstructorLoader {
-    return async () => {
+    return async device => {
       void startPixelsWasmLoad();
       let assets: RealEsrganModelAssets | null = null;
       try {
@@ -73,7 +73,7 @@ function createPipelineLoader(): PipelineLoader {
       let runner: RealEsrganInferenceRunner | null = null;
       if (assets) {
         try {
-          runner = await broker.resolveRunner();
+          runner = await broker.resolveRunner(device);
         } catch (error) {
           log.warn('[RealESRGAN] runner resolution failed; pipeline runs without a runner', error);
         }
@@ -93,9 +93,9 @@ function createPipelineLoader(): PipelineLoader {
     Object.keys(REALESRGAN_CLASS_TO_MODEL_FILE).map(className => [className, realEsrganLoader(className)]),
   );
 
-  return async function loadPipelineConstructor(className: string): Promise<PipelineConstructor | null> {
+  return async function loadPipelineConstructor(className: string, device?: GPUDevice): Promise<PipelineConstructor | null> {
     const realEsrganLoader = realEsrganLoaders[className];
-    if (realEsrganLoader) return realEsrganLoader();
+    if (realEsrganLoader) return realEsrganLoader(device);
 
     const cached = constructorCache.get(className);
     if (cached) return cached;

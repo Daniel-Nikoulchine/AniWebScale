@@ -1,0 +1,58 @@
+#version 450
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(constant_id = 0) const int output_groups = 16;
+layout(binding = 0) readonly buffer InputTiles { f16vec4 tiles[]; };
+layout(binding = 1) writeonly buffer OutputTiles { f16vec4 results[]; };
+layout(binding = 2) readonly buffer Weights { f16vec4 weights[]; };
+
+layout(push_constant) uniform parameter
+{
+    int input_stride;
+    int tile_count;
+    int output_stride;
+} p;
+
+mat4 kernel(int offset)
+{
+    return mat4(vec4(weights[offset]), vec4(weights[offset + 1]),
+                vec4(weights[offset + 2]), vec4(weights[offset + 3]));
+}
+
+void main()
+{
+    int group = int(gl_GlobalInvocationID.y);
+    int plane = int(gl_GlobalInvocationID.z);
+    int tile = int(gl_GlobalInvocationID.x) * 4 + (group & 1) * 2;
+    if (tile >= p.tile_count || group >= output_groups) return;
+
+    int next = min(tile + 1, p.tile_count - 1);
+    int row = plane * output_groups + (group & ~1);
+    vec4 a = vec4(0.0), b = vec4(0.0), c = vec4(0.0), d = vec4(0.0);
+    [[dont_unroll]]
+    for (int block = 0; block < 16; block += 4)
+    {
+        for (int k = block; k < block + 4; ++k)
+        {
+            int input_base = (plane * 16 + k) * p.input_stride;
+            vec4 first = vec4(tiles[input_base + tile]);
+            vec4 second = vec4(tiles[input_base + next]);
+            int offset = (row * 16 + k) * 4;
+            mat4 low = kernel(offset);
+            mat4 high = kernel(offset + 64);
+            a += first * low;
+            b += second * low;
+            c += first * high;
+            d += second * high;
+        }
+    }
+    int base = row * p.output_stride + tile;
+    results[base] = f16vec4(a);
+    results[base + p.output_stride] = f16vec4(c);
+    if (next != tile)
+    {
+        results[base + 1] = f16vec4(b);
+        results[base + p.output_stride + 1] = f16vec4(d);
+    }
+}

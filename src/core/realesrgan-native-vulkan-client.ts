@@ -11,6 +11,7 @@ import { log } from '../utils/logger';
 
 const CAP_TIMEOUT_MS = 10_000;
 const FRAME_TIMEOUT_MS = 6_000;
+const BLOB_READ_MIN_BYTES = 1024 * 1024;
 export const REALESRGAN_NATIVE_MAX_FRAME_DIM = 4096;
 const MAX_DIM = REALESRGAN_NATIVE_MAX_FRAME_DIM;
 
@@ -18,6 +19,51 @@ interface HttpEndpointInfo {
   ok: true;
   port: number;
   token: string;
+}
+
+interface NativeFrameBase {
+  endpoint: HttpEndpointInfo;
+  id: string;
+  frame: WeakRef<RealEsrganFrameResult>;
+}
+
+async function readFrameBody(response: Response): Promise<ArrayBuffer> {
+  if (Number(response.headers.get('Content-Length')) >= BLOB_READ_MIN_BYTES) {
+    const blob = await response.blob();
+    return blob.arrayBuffer();
+  }
+  return response.arrayBuffer();
+}
+
+function decodeFrame(
+  buffer: ArrayBuffer,
+  width: number,
+  height: number,
+  patch: string | null,
+  baseId: string | undefined,
+  base: RealEsrganFrameResult | undefined,
+): RealEsrganFrameResult {
+  const bytes = new Uint8Array(buffer);
+  const expected = width * height * 4;
+  if (patch === null) {
+    if (!width || !height || bytes.length !== expected) {
+      throw new Error(`native host returned ${bytes.length} bytes; expected ${expected}`);
+    }
+    return { data: bytes, width, height };
+  }
+  const [id, ...region] = patch.split(',');
+  const [x = -1, y = -1, w = 0, h = 0] = region.map(Number);
+  if (!base || id !== baseId || base.width !== width || base.height !== height || base.data.length !== expected
+      || region.length !== 4 || !region.every(n => /^\d+$/.test(n))
+      || x + w > width || y + h > height || !w || !h || bytes.length !== w * h * 4) {
+    throw new Error('native host returned an invalid frame patch');
+  }
+  const data = base.data.slice();
+  const stride = w * 4;
+  for (let row = 0; row < h; ++row) {
+    data.set(bytes.subarray(row * stride, (row + 1) * stride), ((y + row) * width + x) * 4);
+  }
+  return { data, width, height };
 }
 
 interface HttpEndpointFailure {
@@ -145,6 +191,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   private readonly resolveEndpoint: () => Promise<HttpEndpointInfo | null>;
   private readonly engine: 'ncnn' | 'srvgg';
   private endpoint: HttpEndpointInfo | null = null;
+  private base: NativeFrameBase | null = null;
   private endpointPromise: Promise<HttpEndpointInfo | null> | null = null;
   public readonly kind = 'native' as const;
   public onFramePath: ((path: string) => void) | null = null;
@@ -154,9 +201,6 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   public readonly maxInFlight = 8;
   private readonly waiters: Array<() => void> = [];
   public readonly maxFrameDim = REALESRGAN_NATIVE_MAX_FRAME_DIM;
-
-  private readonly uploadBuffers: Array<Uint8Array<ArrayBuffer> | null> = [null, null, null, null, null, null, null, null];
-  private uploadSlot = 0;
 
   private constructor(
     fetchImpl: FetchLike,
@@ -208,16 +252,6 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
     }
   }
 
-  private claimUploadBuffer(byteLength: number): Uint8Array<ArrayBuffer> {
-    this.uploadSlot = (this.uploadSlot + 1) % this.uploadBuffers.length;
-    let buffer = this.uploadBuffers[this.uploadSlot];
-    if (!buffer || buffer.byteLength !== byteLength) {
-      buffer = new Uint8Array(byteLength);
-      this.uploadBuffers[this.uploadSlot] = buffer;
-    }
-    return buffer;
-  }
-
   async runFrame(
     _modelUrl: string,
     _modelUrlFp16: string | null,
@@ -229,7 +263,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   ): Promise<RealEsrganFrameResult> {
     const rgba = planarToRgba(data, width, height);
     try {
-      return await this.withSlot(() => this.runFrameInner(width, height, rgba, targetWidth, targetHeight));
+      return await this.withSlot(() => this.runFrameInner(width, height, new Blob([rgba]), targetWidth, targetHeight));
     } catch (error) {
       throw tagNativeTransient(error);
     }
@@ -248,9 +282,10 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
     }
     try {
       return await this.withSlot(() => {
-        const rgba = this.claimUploadBuffer(data.length);
-        rgba.set(data);
-        return this.runFrameInner(width, height, rgba, targetWidth, targetHeight);
+        const view = data.buffer instanceof ArrayBuffer
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : new Uint8Array(data);
+        return this.runFrameInner(width, height, new Blob([view]), targetWidth, targetHeight);
       });
     } catch (error) {
       throw tagNativeTransient(error);
@@ -260,7 +295,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   private async runFrameInner(
     width: number,
     height: number,
-    rgba: Uint8Array<ArrayBuffer>,
+    rgba: Blob,
     targetWidth: number,
     targetHeight: number,
   ): Promise<RealEsrganFrameResult> {
@@ -287,9 +322,13 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
       const url = `http://127.0.0.1:${endpoint.port}/upscale?${query}`;
       const t0 = performance.now();
       const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(FRAME_TIMEOUT_MS) : undefined;
+      const previous = this.base?.endpoint === endpoint ? this.base : null;
+      const base = previous?.frame.deref();
+      const headers: Record<string, string> = { 'Content-Type': 'text/plain', 'X-AniWebScale-Token': endpoint.token };
+      if (base && previous) headers['X-Frame-Base'] = previous.id;
       const response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain', 'X-AniWebScale-Token': endpoint.token },
+        headers,
         body: rgba,
         ...(signal ? { signal } : {}),
       }).catch(error => {
@@ -330,7 +369,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
         try {
           runStage = 'arraybuffer';
           const raw = await Promise.race([
-            response.arrayBuffer(),
+            readFrameBody(response),
             new Promise<never>((_, reject) => {
               bodyTimeout = setTimeout(
                 () => reject(withRealEsrganCode(
@@ -350,12 +389,11 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
           }
           const tRehome = performance.now();
           runStage = 'validate';
-          const expected = outW * outH * 4;
-          if (!outW || !outH || buffer.byteLength !== expected) {
-            throw new Error(`native host returned ${buffer.byteLength} bytes; expected ${expected}`);
+          const frame = decodeFrame(buffer, outW, outH, response.headers.get('X-Frame-Patch'), previous?.id, base);
+          const id = response.headers.get('X-Frame-Id');
+          if (id && /^[1-9]\d{0,19}$/.test(id) && this.endpoint === endpoint) {
+            this.base = { endpoint, id, frame: new WeakRef(frame) };
           }
-          runStage = 'view';
-          const data = new Uint8Array(buffer);
           runStage = 'done';
           const ms = performance.now() - t0;
           const engineLabel = this.engine === 'srvgg' ? 'native-srvgg' : 'native-vulkan-gpu';
@@ -377,7 +415,7 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
             const postMs = Math.round(tRehome - tBody);
             firePath(`${engineLabel} (frame#${this.frameCount} ${width}x${height} ${ms.toFixed(0)}ms http net=${netMs}ms post=${postMs}ms)`);
           }
-          return { data, width: outW, height: outH };
+          return frame;
         } finally {
           if (bodyTimeout !== undefined) clearTimeout(bodyTimeout);
         }

@@ -9,6 +9,8 @@
 #include <thread>
 #include <vector>
 
+#include "frame-plan.h"
+
 namespace aniwebscale {
 
 class UpscaleHandler {
@@ -18,7 +20,7 @@ public:
                              int target_w, int target_h,
                              std::vector<unsigned char>& out, int& out_w, int& out_h,
                              std::string& err, std::string& err_stage,
-                             const std::string& engine) = 0;
+                             const std::string& engine, FrameUpdate& update) = 0;
 };
 
 inline constexpr long long MAX_BODY = 64 * 1024 * 1024;
@@ -31,7 +33,7 @@ void parse_query(const std::string& query, std::string& token, int& w, int& h,
 void write_response(int fd, int status, const std::string& text,
                     const unsigned char* body, long long body_len,
                     int out_w, int out_h, bool keep_alive,
-                    const std::string& allow_origin = "");
+                    const std::string& allow_origin = "", const FrameUpdate& update = {});
 
 void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token,
                  UpscaleHandler& handler);

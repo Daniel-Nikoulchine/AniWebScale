@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <memory>
 #include <cstdint>
 #include <string>
 
@@ -8,6 +9,7 @@
 #include "gpu.h"
 #if NCNN_VULKAN
 #include "pipelinecache.h"
+#include "animevideo-output.h"
 #endif
 
 namespace ncnn {
@@ -63,6 +65,7 @@ public:
     double fp32_min_scale() const { return fp32_min_scale_; }
 
 #if NCNN_VULKAN
+    AnimeVideoOutput* animevideo() const { return animevideo_.get(); }
     ncnn::Pipeline* postproc() const { return postproc_; }
     ncnn::Pipeline* preproc() const { return preproc_; }
     ncnn::Pipeline* postproc_f32() const { return postproc_f32_; }
@@ -83,6 +86,7 @@ private:
     ncnn::VkAllocator* blob_ = nullptr;
     ncnn::VkAllocator* staging_ = nullptr;
 #if NCNN_VULKAN
+    std::unique_ptr<AnimeVideoOutput> animevideo_;
     ncnn::Pipeline* postproc_ = nullptr;
     ncnn::Pipeline* preproc_ = nullptr;
     ncnn::Pipeline* postproc_f32_ = nullptr;

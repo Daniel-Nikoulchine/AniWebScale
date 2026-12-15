@@ -1,3 +1,8 @@
+import { transformKernels, winogradMain, WINOGRAD_WORKGROUP_WIDTH } from './realesrgan-winograd';
+import { intersectChange, MAX_REGIONS, type TextureUpdate } from '../shared/realesrgan-regions';
+import type { PanUpdate } from '../shared/realesrgan-pan';
+import { ensureByteToF32 } from '../shared/realesrgan-pixels';
+import { fullContentRect, isFullFrame, type ContentRect } from '../shared/realesrgan-letterbox';
 import {
   WGSL_SR_LAYERS,
   WGSL_SR_PARAM_F32_COUNT,
@@ -11,66 +16,98 @@ const UNIFORM_STRIDE_BYTES = 256;
 const MAX_INPUT_PIXELS = 1_048_576;
 const MAX_INPUT_DIM = 2048;
 
-function convWGSL(coutGroups: number, half: boolean): string {
+const regionParams = `regions: array<vec4u, ${MAX_REGIONS + 1}>,`;
+
+const regionWGSL = `
+fn extent(region: vec4u) -> vec2u {
+  return vec2u(region.w & 65535u, region.w >> 16u);
+}
+
+fn regionPosition(pos: vec2u, origin: vec2u, gap: u32) -> vec2u {
+  if (gap == 0u) { return pos + origin; }
+  let skip = vec2u(gap & 65535u, gap >> 16u);
+  return pos + select(vec2u(0), skip, pos >= origin);
+}
+`;
+
+function convolutionShape(groupX: number, groupY: number, splits: number) {
+  return { groupX, groupY, splits, pipelines: new Map<number, GPUComputePipeline>() };
+}
+
+const PATCH_PIXEL_LIMIT = 12_000;
+const WINOGRAD_FULL_COVERAGE = 0.75;
+const WINOGRAD_PATCH_PIXELS = 65_536;
+const WINOGRAD_PATCH_SIDE = 128;
+const PIXELS_PER_THREAD = 2;
+
+function convHeader(half: boolean): string {
   const ct = half ? 'vec4<f16>' : 'vec4f';
   const m4 = half ? 'mat4x4<f16>' : 'mat4x4<f32>';
-  const zero = half ? 'vec4<f16>(0.0)' : 'vec4f(0.0)';
-  const cvt = (expr: string): string => (half ? `f16(${expr})` : expr);
-  const accDecls = Array.from({ length: coutGroups }, (_, i) => `  var acc${i} = ${zero};`).join('\n');
-  const matDecls = Array.from({ length: coutGroups }, (_, i) => {
-    const cols = [0, 1, 2, 3].map(col =>
-      `${ct}(${[0, 1, 2, 3].map(row => `weights[wo${i} + ${col * 4 + row}u]`).join(', ')})`,
-    ).join(', ');
-    return `        let wo${i} = (u32(${i}) * p.cinGroups + icg) * 144u + tap * 16u;\n        let mat${i} = ${m4}(${cols});`;
-  }).join('\n');
-  const accAdds = Array.from({ length: coutGroups }, (_, i) => `        acc${i} += mat${i} * v;`).join('\n');
-  const stores = Array.from({ length: coutGroups }, (_, i) => {
-    const oc = i * 4;
-    return `  {
-    var r${i} = acc${i} + ${ct}(${cvt(`params32[p.biasOffset + ${oc}u]`)}, ${cvt(`params32[p.biasOffset + ${oc + 1}u]`)}, ${cvt(`params32[p.biasOffset + ${oc + 2}u]`)}, ${cvt(`params32[p.biasOffset + ${oc + 3}u]`)});
-    if ((p.flags & 1u) != 0u) {
-      let s${i} = ${ct}(${cvt(`params32[p.slopeOffset + ${oc}u]`)}, ${cvt(`params32[p.slopeOffset + ${oc + 1}u]`)}, ${cvt(`params32[p.slopeOffset + ${oc + 2}u]`)}, ${cvt(`params32[p.slopeOffset + ${oc + 3}u]`)});
-      r${i} = select(r${i} * s${i}, r${i}, r${i} >= ${zero});
-    }
-    let dst${i} = ${oc} * hw + y * w + x;
-    outp[dst${i}] = r${i}.x;
-    outp[dst${i} + hw] = r${i}.y;
-    outp[dst${i} + 2 * hw] = r${i}.z;
-    outp[dst${i} + 3 * hw] = r${i}.w;
-  }`;
-  }).join('\n');
+  const zero = `${ct}(0.0)`;
   return `${half ? 'enable f16;\n' : ''}struct Params {
-  width: u32, height: u32, cinGroups: u32, coutGroups: u32,
-  biasOffset: u32, slopeOffset: u32, flags: u32, pad: u32,
+  width: u32, height: u32, cinGroups: u32, flags: u32,
+  biasOffset: u32, slopeOffset: u32, featurePitch: u32, featureSize: u32,
+  ${regionParams}
 }
-@group(0) @binding(0) var<storage, read> inp: array<${half ? 'f16' : 'f32'}>;
-@group(0) @binding(1) var<storage, read> weights: array<${half ? 'f16' : 'f32'}>;
-@group(0) @binding(2) var<storage, read> params32: array<f32>;
-@group(0) @binding(3) var<storage, read_write> outp: array<${half ? 'f16' : 'f32'}>;
+@group(0) @binding(0) var<storage, read> inp: array<${ct}>;
+@group(0) @binding(1) var<storage, read> weights: array<${m4}>;
+@group(0) @binding(2) var<storage, read> params32: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> outp: array<${ct}>;
 @group(0) @binding(4) var<uniform> p: Params;
-@compute @workgroup_size(${WORKGROUP_X}, ${WORKGROUP_Y})
+${regionWGSL}
+fn readPixel(x: u32, y: u32, plane: u32) -> ${ct} {
+  if (x >= p.width || y >= p.height) { return ${zero}; }
+  return inp[plane + y * select(p.featurePitch, p.width, p.cinGroups == 1u) + x];
+}
+`;
+}
+
+function convWGSL(coutGroups: number, half: boolean, { groupX, groupY, splits }: ReturnType<typeof convolutionShape>): string {
+  const ct = half ? 'vec4<f16>' : 'vec4f';
+  const zero = `${ct}(0.0)`;
+  const groups = coutGroups / splits;
+  const generate = (code: (i: number) => string): string =>
+    Array.from({ length: groups }, (_, i) => code(i)).join('\n');
+  const accDecls = generate(i => `  var a${i} = ${zero};
+  var b${i} = ${zero};`);
+  const products = generate(i => `        let mat${i} = weights[((group + ${i}u) * p.cinGroups + icg) * 9u + tap];
+        a${i} += mat${i} * first;
+        b${i} += mat${i} * second;`);
+  const stores = generate(i => `  {
+    let bias = ${ct}(params32[p.biasOffset + group + ${i}u]);
+    var r0 = a${i} + bias;
+    var r1 = b${i} + bias;
+    if ((p.flags & 1u) != 0u) {
+      let slope = ${ct}(params32[p.slopeOffset + group + ${i}u]);
+      r0 = select(r0 * slope, r0, r0 >= ${zero});
+      r1 = select(r1 * slope, r1, r1 >= ${zero});
+    }
+    let plane = (group + ${i}u) * p.featureSize + origin + pos.y * p.featurePitch;
+    outp[plane + pos.x] = r0;
+    if (start.x + 1u < size.x) { outp[plane + nextX] = r1; }
+  }`);
+  return `${convHeader(half)}@compute @workgroup_size(${groupX}, ${groupY})
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= p.width || gid.y >= p.height) { return; }
-  let x = i32(gid.x);
-  let y = i32(gid.y);
-  let w = i32(p.width);
-  let h = i32(p.height);
-  let hw = w * h;
+  let region = p.regions[gid.z / ${splits}u];
+  let start = vec2u(gid.x * ${PIXELS_PER_THREAD}u, gid.y);
+  let size = extent(region);
+  if (any(start >= size)) { return; }
+  let pos = regionPosition(start, region.xy, region.z);
+  let nextX = regionPosition(start + vec2u(1, 0), region.xy, region.z).x;
+  let group = (gid.z % ${splits}u) * ${groups}u;
+  let origin = select(0u, p.featurePitch + 1u, p.featurePitch != p.width);
 ${accDecls}
   for (var icg = 0u; icg < p.cinGroups; icg++) {
-    let ic0 = i32(icg * 4u);
-    for (var ty = -1; ty <= 1; ty++) {
-      let yy = y + ty;
-      for (var tx = -1; tx <= 1; tx++) {
-        let xx = x + tx;
-        var v = ${zero};
-        if (xx >= 0 && yy >= 0 && xx < w && yy < h) {
-          let base = yy * w + xx;
-          v = ${ct}(inp[ic0 * hw + base], inp[(ic0 + 1) * hw + base], inp[(ic0 + 2) * hw + base], inp[(ic0 + 3) * hw + base]);
-        }
-        let tap = u32((ty + 1) * 3 + (tx + 1));
-${matDecls}
-${accAdds}
+    let plane = icg * p.featureSize + select(origin, 0u, p.cinGroups == 1u);
+    for (var ty = 0u; ty < 3u; ty++) {
+      let y = pos.y + ty - 1u;
+      var first = readPixel(pos.x - 1u, y, plane);
+      for (var tx = 0u; tx < 3u; tx++) {
+        let second = readPixel(nextX + tx - 1u, y, plane);
+        if (nextX != pos.x + 1u) { first = readPixel(pos.x + tx - 1u, y, plane); }
+        let tap = ty * 3u + tx;
+${products}
+        first = second;
       }
     }
   }
@@ -79,89 +116,165 @@ ${stores}
 `;
 }
 
+const frameParams = `struct Params {
+  width: u32, height: u32, stride: u32, textureInput: u32,
+  crop: vec2u, featurePitch: u32, featureSize: u32,
+  ${regionParams}
+}`;
+
 function convertRgbaWGSL(half: boolean): string {
   const t = half ? 'f16' : 'f32';
-  return `${half ? 'enable f16;\n' : ''}struct Params { width: u32, height: u32, pad0: u32, pad1: u32 }
+  return `${half ? 'enable f16;\n' : ''}${frameParams}
 @group(0) @binding(0) var<storage, read> src: array<u32>;
-@group(0) @binding(1) var<storage, read_write> dst: array<${t}>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec4<${t}>>;
 @group(0) @binding(2) var<uniform> p: Params;
+@group(0) @binding(3) var<storage, read> normalized: array<f32>;
 @compute @workgroup_size(16, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= p.width || gid.y >= p.height) { return; }
   let idx = gid.y * p.width + gid.x;
-  let px = src[idx];
-  let hw = i32(p.width * p.height);
-  let base = i32(idx);
-  dst[base] = ${t}(f32(px & 255u) * (1.0 / 255.0));
-  dst[hw + base] = ${t}(f32((px >> 8u) & 255u) * (1.0 / 255.0));
-  dst[2 * hw + base] = ${t}(f32((px >> 16u) & 255u) * (1.0 / 255.0));
-  dst[3 * hw + base] = ${t}(0.0);
+  let px = src[(gid.y + p.crop.y) * p.stride + gid.x + p.crop.x];
+  let rgb = vec3u(px, px >> 8u, px >> 16u) & vec3u(255u);
+  if (p.textureInput != 0u) {
+    dst[idx] = vec4<${t}>(vec4f(normalized[rgb.x], normalized[rgb.y], normalized[rgb.z], 0.0));
+  } else {
+    dst[idx] = vec4<${t}>(vec4f(vec3f(rgb) * (1.0 / 255.0), 0.0));
+  }
 }
 `;
 }
 
 function convertPlanarWGSL(half: boolean): string {
   const t = half ? 'f16' : 'f32';
-  return `${half ? 'enable f16;\n' : ''}struct Params { width: u32, height: u32, pad0: u32, pad1: u32 }
+  return `${half ? 'enable f16;\n' : ''}${frameParams}
 @group(0) @binding(0) var<storage, read> src: array<f32>;
-@group(0) @binding(1) var<storage, read_write> dst: array<${t}>;
+@group(0) @binding(1) var<storage, read_write> dst: array<vec4<${t}>>;
 @group(0) @binding(2) var<uniform> p: Params;
 @compute @workgroup_size(16, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (gid.x >= p.width || gid.y >= p.height) { return; }
   let idx = i32(gid.y * p.width + gid.x);
   let hw = i32(p.width * p.height);
-  dst[idx] = ${t}(src[idx]);
-  dst[hw + idx] = ${t}(src[hw + idx]);
-  dst[2 * hw + idx] = ${t}(src[2 * hw + idx]);
-  dst[3 * hw + idx] = ${t}(0.0);
+  dst[idx] = vec4<${t}>(vec4f(src[idx], src[hw + idx], src[2 * hw + idx], 0.0));
 }
 `;
 }
 
-function finalWGSL(half: boolean): string {
+function finalWGSL(half: boolean, texture: boolean): string {
   const t = half ? 'f16' : 'f32';
-  return `${half ? 'enable f16;\n' : ''}struct Params { width: u32, height: u32, pad0: u32, pad1: u32 }
-@group(0) @binding(0) var<storage, read> depth: array<${t}>;
-@group(0) @binding(1) var<storage, read> inp3: array<${t}>;
-@group(0) @binding(2) var<storage, read_write> outBytes: array<u32>;
+  return `${half ? 'enable f16;\n' : ''}${frameParams}
+@group(0) @binding(0) var<storage, read> depth: array<vec4<${t}>>;
+@group(0) @binding(1) var<storage, read> inp3: array<vec4<${t}>>;
+@group(0) @binding(2) ${texture ? 'var outputTex: texture_storage_2d<rgba8unorm, write>;' : 'var<storage, read_write> outBytes: array<vec4u>;'}
 @group(0) @binding(3) var<uniform> p: Params;
+${regionWGSL}
 @compute @workgroup_size(16, 4)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-  let outW = p.width * 4u;
-  let outH = p.height * 4u;
-  if (gid.x >= outW || gid.y >= outH) { return; }
-  let sx = i32(gid.x >> 2u);
-  let sy = i32(gid.y >> 2u);
-  let sub = i32((gid.y & 3u) * 4u + (gid.x & 3u));
-  let hw = i32(p.width * p.height);
-  let base = sy * i32(p.width) + sx;
-  var word = 255u << 24u;
-  for (var c = 0; c < 3; c++) {
-    let sr = f32(depth[(c * 16 + sub) * hw + base]);
-    let low = f32(inp3[c * hw + base]);
-    let v = clamp(sr + low, 0.0, 1.0);
-    word |= u32(v * 255.0 + 0.5) << u32(c * 8);
+  let region = p.regions[gid.z];
+  let start = vec2u(gid.x, gid.y >> 2u);
+  if (any(start >= extent(region))) { return; }
+  let pos = regionPosition(start, region.xy, region.z);
+  let row = gid.y & 3u;
+  let origin = select(0u, p.featurePitch + 1u, p.featurePitch != p.width);
+  let base = origin + pos.y * p.featurePitch + pos.x;
+  let low = vec4f(inp3[pos.y * p.width + pos.x]);
+  var words = vec4u(255u << 24u);
+  for (var c = 0u; c < 3u; c++) {
+    let sr = vec4f(depth[(c * 4u + row) * p.featureSize + base]);
+    let v = clamp(sr + low[c], vec4f(0.0), vec4f(1.0));
+    words |= vec4u(v * 255.0 + 0.5) << vec4u(c * 8u);
   }
-  outBytes[gid.y * outW + gid.x] = word;
+  ${texture
+    ? `let dst = (pos + p.crop) * 4u + vec2u(0, row);
+  for (var x = 0u; x < 4u; x++) {
+    textureStore(outputTex, dst + vec2u(x, 0), unpack4x8unorm(words[x]));
+  }`
+    : 'outBytes[(pos.y * 4u + row) * p.width + pos.x] = words;'}
 }
 `;
+}
+
+interface TextureTarget {
+  pixels: GPUBuffer;
+  output: GPUTexture;
+  crop: ContentRect;
+  changed: TextureUpdate;
+}
+
+function convolutionRegion(crop: ContentRect, changed: ContentRect | PanUpdate, radius: number) {
+  if ('reuse' in changed) {
+    const horizontal = changed.dx !== 0;
+    const shift = horizontal ? changed.dx : changed.dy;
+    const split = radius + Math.max(0, -shift);
+    const span = radius * 2 + Math.abs(shift);
+    return horizontal
+      ? { x: split, y: 0, width: span, height: crop.height, gap: crop.width - span }
+      : { x: 0, y: split, width: crop.width, height: span, gap: (crop.height - span) << 16 };
+  }
+  const x = Math.max(0, changed.x - crop.x - radius);
+  const y = Math.max(0, changed.y - crop.y - radius);
+  const right = Math.min(crop.width, changed.x - crop.x + changed.width + radius);
+  const bottom = Math.min(crop.height, changed.y - crop.y + changed.height + radius);
+  return { x, y, width: right - x, height: bottom - y, gap: 0 };
+}
+
+function writeRegions(
+  words: Uint32Array, offset: number, crop: ContentRect, changed: TextureUpdate, radius: number,
+) {
+  let width = 0, height = 0, count = 0;
+  function append(area: ContentRect, gap = 0): void {
+    words[offset++] = area.x;
+    words[offset++] = area.y;
+    words[offset++] = gap;
+    words[offset++] = area.width | (area.height << 16);
+    width = Math.max(width, area.width);
+    height = Math.max(height, area.height);
+    ++count;
+  }
+  if ('regions' in changed) {
+    const pan = changed.pan;
+    let interior: ContentRect | null = null;
+    if (pan) {
+      const border = convolutionRegion(crop, pan, radius);
+      append(border, border.gap);
+      interior = {
+        x: border.x,
+        y: border.y,
+        width: crop.width - (pan.dx ? border.width : 0),
+        height: crop.height - (pan.dy ? border.height : 0),
+      };
+    }
+    for (const rect of changed.regions) {
+      const region = convolutionRegion(crop, rect, radius);
+      const area = interior ? intersectChange(region, interior) : region;
+      if (area) append(area);
+    }
+  } else {
+    const area = convolutionRegion(crop, changed, radius);
+    append(area, area.gap);
+  }
+  return { width, height, count };
 }
 
 interface SizeConfig {
   width: number;
   height: number;
+  featurePitch: number;
+  featureSize: number;
   inputF16: GPUBuffer;
   featA: GPUBuffer;
   featB: GPUBuffer;
   upload: GPUBuffer;
-  outBytes: GPUBuffer;
-  staging: GPUBuffer;
+  output: GPUTexture | null;
+  scratch: GPUTexture | null;
+  readback: { outBytes: GPUBuffer; staging: GPUBuffer } | null;
+  uniformData: Uint32Array<ArrayBuffer>;
   uniform: GPUBuffer;
   convertParams: GPUBuffer;
-  convertRgbaBindGroup: GPUBindGroup;
-  convertPlanarBindGroup: GPUBindGroup;
+  convertRgbaBindGroup: (pixels: GPUBuffer) => GPUBindGroup;
+  convertPlanarBindGroup: GPUBindGroup | null;
   finalBindGroup: GPUBindGroup;
+  transformedGroups: Map<number, GPUBindGroup>;
   convBindGroups: GPUBindGroup[];
 }
 
@@ -172,10 +285,20 @@ interface WgslSrFrameResult {
 }
 
 export class RealEsrganWgpuEngine {
-  private readonly pipelinesByCoutGroups = new Map<number, GPUComputePipeline>();
+  private readonly transformedWeights = new Map<number, GPUBuffer>();
+  private transformedPipeline: {
+    full: GPUComputePipeline;
+    partial: GPUComputePipeline | null;
+    output: GPUComputePipeline | null;
+  } | null = null;
+  private readonly dense = convolutionShape(WORKGROUP_X, WORKGROUP_Y, 2);
+  private readonly strip = convolutionShape(4, 8, 2);
+  private readonly patch = convolutionShape(8, WORKGROUP_Y, 4);
   private convertRgbaPipeline: GPUComputePipeline | null = null;
   private convertPlanarPipeline: GPUComputePipeline | null = null;
+  private texturePipeline: GPUComputePipeline | null = null;
   private finalPipeline: GPUComputePipeline | null = null;
+  private readonly normalized: GPUBuffer;
   private readonly convLayout: GPUBindGroupLayout;
   private weightsBuffers: GPUBuffer[];
   private paramsBuffer: GPUBuffer;
@@ -189,6 +312,12 @@ export class RealEsrganWgpuEngine {
     paramsBuffer: GPUBuffer,
     private readonly half: boolean,
   ) {
+    this.normalized = device.createBuffer({
+      label: 'wgpu-sr normalized bytes',
+      size: 256 * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.normalized, 0, ensureByteToF32() as Float32Array<ArrayBuffer>);
     this.weightsBuffers = weightsBuffers;
     this.paramsBuffer = paramsBuffer;
     this.convLayout = device.createBindGroupLayout({
@@ -257,6 +386,9 @@ export class RealEsrganWgpuEngine {
       device.queue.writeBuffer(paramsBuffer, 0, new Uint8Array(weightsArrayBuffer, 12 + weightCount * 2, paramCount * 4));
       const engine = new RealEsrganWgpuEngine(device, weightsBuffers, paramsBuffer, half);
       await engine.preparePipelines();
+      if (half && device.adapterInfo?.architecture === 'rdna-2' && typeof Float16Array !== 'undefined') {
+        await engine.prepareWinograd(weightsArrayBuffer);
+      }
       return engine;
     } catch (error) {
       log.debug('[wgpu-sr] engine creation failed', error);
@@ -264,19 +396,54 @@ export class RealEsrganWgpuEngine {
     }
   }
 
+  private async prepareWinograd(data: ArrayBuffer): Promise<void> {
+    try {
+      const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.convLayout] });
+      const compile = (partialTiles: boolean, activate = true) => this.device.createComputePipelineAsync({
+        label: !activate ? 'wgpu-sr Winograd output' : partialTiles ? 'wgpu-sr Winograd edges' : 'wgpu-sr Winograd',
+        layout,
+        compute: {
+          module: this.device.createShaderModule({ code: convHeader(true) + winogradMain(partialTiles, activate) }),
+          entryPoint: 'main',
+        },
+      });
+      const [full, partial, output] = await Promise.all([
+        compile(false),
+        compile(true).catch(() => null),
+        compile(true, false).catch(() => null),
+      ]);
+      WGSL_SR_LAYERS.forEach((layer, index) => {
+        if (layer.cin !== 64 || layer.cout % 8 !== 0) return;
+        if (layer.slopeOffset < 0 && !output) return;
+        const values = transformKernels(new Float16Array(data, 12 + layer.weightOffset * 2, layer.cin * layer.cout * 9));
+        const buffer = this.device.createBuffer({
+          size: values.byteLength,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        this.transformedWeights.set(index, buffer);
+        this.device.queue.writeBuffer(buffer, 0, values);
+      });
+      this.transformedPipeline = { full, partial, output };
+    } catch (error) {
+      for (const buffer of this.transformedWeights.values()) buffer.destroy();
+      this.transformedWeights.clear();
+      log.debug('[wgpu-sr] Winograd unavailable', error);
+    }
+  }
+
   private async preparePipelines(): Promise<void> {
     const coutGroupValues = [...new Set(WGSL_SR_LAYERS.map(layer => layer.cout / 4))];
+    const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.convLayout] });
+    const shapes = [this.dense, this.patch];
+    if (this.half) shapes.push(this.strip);
     for (const coutGroups of coutGroupValues) {
-      const module = this.device.createShaderModule({
-        label: `wgpu-sr conv ${coutGroups}`,
-        code: convWGSL(coutGroups, this.half),
-      });
-      const pipeline = await this.device.createComputePipelineAsync({
-        label: `wgpu-sr conv ${coutGroups}`,
-        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.convLayout] }),
-        compute: { module, entryPoint: 'main' },
-      });
-      this.pipelinesByCoutGroups.set(coutGroups, pipeline);
+      for (const shape of shapes) {
+        const label = `wgpu-sr conv ${coutGroups} groups, ${shape.groupX}x${shape.groupY}, ${shape.splits} splits`;
+        const module = this.device.createShaderModule({ label, code: convWGSL(coutGroups, this.half, shape) });
+        shape.pipelines.set(coutGroups, await this.device.createComputePipelineAsync({
+          label, layout, compute: { module, entryPoint: 'main' },
+        }));
+      }
     }
     const makeAuto = async (label: string, code: string): Promise<GPUComputePipeline> => {
       const module = this.device.createShaderModule({ label, code });
@@ -288,7 +455,8 @@ export class RealEsrganWgpuEngine {
     };
     this.convertRgbaPipeline = await makeAuto('wgpu-sr convert rgba', convertRgbaWGSL(this.half));
     this.convertPlanarPipeline = await makeAuto('wgpu-sr convert planar', convertPlanarWGSL(this.half));
-    this.finalPipeline = await makeAuto('wgpu-sr final', finalWGSL(this.half));
+    this.finalPipeline = await makeAuto('wgpu-sr final', finalWGSL(this.half, false));
+    this.texturePipeline = await makeAuto('wgpu-sr texture', finalWGSL(this.half, true));
   }
 
   public runRgba(rgba: Uint8Array, width: number, height: number): Promise<WgslSrFrameResult> {
@@ -299,10 +467,30 @@ export class RealEsrganWgpuEngine {
     return this.enqueue(() => this.runFrameInner(null, planar, width, height));
   }
 
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+  private enqueue<T>(work: () => T | Promise<T>): Promise<T> {
     const run = this.queue.then(work, work);
     this.queue = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  public get supportsDenseQueue(): boolean {
+    return !!this.transformedPipeline?.partial && !!this.transformedPipeline.output;
+  }
+
+  public async runTexture(
+    pixels: GPUBuffer,
+    output: GPUTexture,
+    crop: ContentRect,
+    changed: TextureUpdate,
+    onSubmitted?: () => void,
+  ): Promise<void> {
+    const submitted = await this.enqueue(() => {
+      this.dispatch(crop.width, crop.height, null, null, { pixels, output, crop, changed });
+      const completion = this.device.queue.onSubmittedWorkDone();
+      onSubmitted?.();
+      return { completion };
+    });
+    return submitted.completion;
   }
 
   private async runFrameInner(
@@ -311,50 +499,144 @@ export class RealEsrganWgpuEngine {
     width: number,
     height: number,
   ): Promise<WgslSrFrameResult> {
+    const { readback } = this.dispatch(width, height, rgba, planar, null);
+    const { staging } = readback!;
+    await staging.mapAsync(GPUMapMode.READ);
+    try {
+      const data = new Uint8Array(staging.getMappedRange().slice(0));
+      return { data, width: width * 4, height: height * 4 };
+    } finally {
+      staging.unmap();
+    }
+  }
+
+  private copyPan(encoder: GPUCommandEncoder, config: SizeConfig, output: GPUTexture, pan: PanUpdate): void {
+    const { reuse, dx, dy } = pan;
+    config.scratch ??= this.device.createTexture({
+      label: 'wgpu-sr pan scratch',
+      size: [output.width, output.height],
+      format: output.format,
+      usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST,
+    });
+    const size: GPUExtent3D = [reuse.width * 4, reuse.height * 4];
+    const src = { x: (reuse.x + dx) * 4, y: (reuse.y + dy) * 4 };
+    const dst = { x: reuse.x * 4, y: reuse.y * 4 };
+    encoder.copyTextureToTexture({ texture: output, origin: src }, { texture: config.scratch }, size);
+    encoder.copyTextureToTexture({ texture: config.scratch }, { texture: output, origin: dst }, size);
+  }
+
+  private dispatch(
+    width: number,
+    height: number,
+    rgba: Uint8Array | null,
+    planar: Float32Array | null,
+    target: TextureTarget | null,
+  ): SizeConfig {
     if (this.destroyed) throw new Error('wgpu-sr engine is destroyed');
     if (width <= 0 || height <= 0 || width > MAX_INPUT_DIM || height > MAX_INPUT_DIM
       || width * height > MAX_INPUT_PIXELS) {
       throw new Error(`wgpu-sr frame ${width}x${height} exceeds engine limits`);
     }
-    const config = this.configFor(width, height);
+    const config = this.configFor(width, height, target);
     const device = this.device;
-    device.queue.writeBuffer(config.upload, 0, (rgba ?? planar) as BufferSource);
+    const crop = target?.crop ?? fullContentRect(width, height);
+    const update = target?.changed ?? crop;
+    const tileMode = width % 2 || height % 2 ? 'partial' : 'full';
+    const changedPixels = 'x' in update ? update.width * update.height : 0;
+    const dense = changedPixels >= width * height * WINOGRAD_FULL_COVERAGE;
+    const largePatch = 'x' in update && changedPixels >= WINOGRAD_PATCH_PIXELS
+      && Math.min(update.width, update.height) >= WINOGRAD_PATCH_SIDE;
+    const transformed = config.featurePitch !== width && (dense || largePatch)
+      ? this.transformedPipeline?.[tileMode] : null;
+    const changed = transformed && dense ? crop : update;
+    const radius = WGSL_SR_LAYERS.length;
+    const outputRadius = transformed ? radius * 2 - 1 : radius;
+    const params = new Uint32Array(UNIFORM_STRIDE_BYTES / 4);
+    params.set([width, height, target ? target.output.width / 4 : width, target ? 1 : 0, crop.x, crop.y,
+      config.featurePitch, config.featureSize]);
+    const region = writeRegions(params, 8, crop, changed, outputRadius);
+    if (!target) device.queue.writeBuffer(config.upload, 0, (rgba ?? planar) as BufferSource);
+    device.queue.writeBuffer(config.convertParams, 0, params);
     const encoder = device.createCommandEncoder({ label: 'wgpu-sr frame' });
+    const pan = 'regions' in changed ? changed.pan : 'reuse' in changed ? changed : null;
+    if (target && pan) this.copyPan(encoder, config, target.output, pan);
+    if (target && !isFullFrame(crop, target.output.width / 4, target.output.height / 4)
+      && !pan && region.count === 1 && region.width === width && region.height === height) {
+      encoder.beginRenderPass({ colorAttachments: [{
+        view: target.output.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1],
+      }] }).end();
+    }
     const pass = encoder.beginComputePass({ label: 'wgpu-sr frame' });
-    pass.setPipeline((rgba ? this.convertRgbaPipeline : this.convertPlanarPipeline) as GPUComputePipeline);
-    pass.setBindGroup(0, rgba ? config.convertRgbaBindGroup : config.convertPlanarBindGroup);
+    pass.setPipeline(planar ? this.convertPlanarPipeline! : this.convertRgbaPipeline!);
+    pass.setBindGroup(0, planar ? config.convertPlanarBindGroup : config.convertRgbaBindGroup(target?.pixels ?? config.upload));
     pass.dispatchWorkgroups(Math.ceil(width / WORKGROUP_X), Math.ceil(height / WORKGROUP_Y));
+    const largeShape = this.half && pan?.dx ? this.strip : this.dense;
     WGSL_SR_LAYERS.forEach((layer, layerIndex) => {
-      pass.setPipeline(this.pipelinesByCoutGroups.get(layer.cout / 4) as GPUComputePipeline);
-      pass.setBindGroup(0, config.convBindGroups[layerIndex] as GPUBindGroup, [layerIndex * UNIFORM_STRIDE_BYTES]);
-      pass.dispatchWorkgroups(Math.ceil(width / WORKGROUP_X), Math.ceil(height / WORKGROUP_Y));
+      const group = transformed && config.transformedGroups.get(layerIndex);
+      const pipeline = layer.slopeOffset < 0 ? this.transformedPipeline?.output : transformed;
+      const margin = outputRadius + (radius - 1 - layerIndex) * (transformed ? 2 : 1);
+      const offset = layerIndex * UNIFORM_STRIDE_BYTES;
+      const regionOffset = offset / 4 + 8;
+      if (pipeline && group && 'x' in changed) {
+        const area = convolutionRegion(crop, changed, margin);
+        const x = area.x & ~1;
+        const y = area.y & ~1;
+        const spatialCount = Math.ceil((area.x + area.width - x) / (WINOGRAD_WORKGROUP_WIDTH * 2));
+        const channelCount = layer.cout / 8;
+        config.uniformData[regionOffset] = x;
+        config.uniformData[regionOffset + 1] = y;
+        config.uniformData[regionOffset + 3] = channelCount;
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group, [offset]);
+        pass.dispatchWorkgroups(spatialCount * channelCount, Math.ceil((area.y + area.height - y) / 2), 1);
+        return;
+      }
+      const area = writeRegions(config.uniformData, regionOffset, crop, changed, margin);
+      const shape = area.width * area.height < PATCH_PIXEL_LIMIT ? this.patch : largeShape;
+      pass.setPipeline(shape.pipelines.get(layer.cout / 4)!);
+      pass.setBindGroup(0, config.convBindGroups[layerIndex], [offset]);
+      pass.dispatchWorkgroups(
+        Math.ceil(area.width / (shape.groupX * PIXELS_PER_THREAD)),
+        Math.ceil(area.height / shape.groupY),
+        shape.splits * area.count,
+      );
     });
-    pass.setPipeline(this.finalPipeline as GPUComputePipeline);
+    device.queue.writeBuffer(config.uniform, 0, config.uniformData);
+    pass.setPipeline(target ? this.texturePipeline! : this.finalPipeline!);
     pass.setBindGroup(0, config.finalBindGroup);
-    pass.dispatchWorkgroups(Math.ceil((width * 4) / WORKGROUP_X), Math.ceil((height * 4) / WORKGROUP_Y));
+    pass.dispatchWorkgroups(Math.ceil(region.width / WORKGROUP_X), Math.ceil((region.height * 4) / WORKGROUP_Y), region.count);
     pass.end();
-    encoder.copyBufferToBuffer(config.outBytes, 0, config.staging, 0, config.outBytes.size);
+    if (config.readback) {
+      const { outBytes, staging } = config.readback;
+      encoder.copyBufferToBuffer(outBytes, 0, staging, 0, outBytes.size);
+    }
     device.queue.submit([encoder.finish()]);
-    await config.staging.mapAsync(GPUMapMode.READ);
-    const data = new Uint8Array(config.staging.getMappedRange().slice(0));
-    config.staging.unmap();
-    return { data, width: width * 4, height: height * 4 };
+    return config;
   }
 
-  private configFor(width: number, height: number): SizeConfig {
-    if (this.config && this.config.width === width && this.config.height === height) return this.config;
+  private configFor(width: number, height: number, target: TextureTarget | null): SizeConfig {
+    if (this.config && this.config.width === width && this.config.height === height
+      && this.config.output === (target?.output ?? null)) {
+      return this.config;
+    }
     if (this.config) this.destroyConfig(this.config);
-    this.config = this.buildConfig(width, height);
+    this.config = this.buildConfig(width, height, target);
     return this.config;
   }
 
   private destroyConfig(config: SizeConfig): void {
-    for (const buffer of [config.inputF16, config.featA, config.featB, config.upload, config.outBytes, config.staging, config.uniform, config.convertParams]) {
+    config.scratch?.destroy();
+    for (const buffer of [config.inputF16, config.featA, config.featB, config.uniform, config.convertParams]) {
       buffer.destroy();
+    }
+    if (config.readback) {
+      config.upload.destroy();
+      config.readback.outBytes.destroy();
+      config.readback.staging.destroy();
     }
   }
 
-  private buildConfig(width: number, height: number): SizeConfig {
+  private buildConfig(width: number, height: number, target: TextureTarget | null): SizeConfig {
     const device = this.device;
     const pixels = width * height;
     const storage = (label: string, size: number): GPUBuffer => device.createBuffer({
@@ -364,19 +646,27 @@ export class RealEsrganWgpuEngine {
     });
     const elementBytes = this.half ? 2 : 4;
     const inputF16 = storage('wgpu-sr input f16', 4 * pixels * elementBytes);
-    const featA = storage('wgpu-sr feat a', 64 * pixels * elementBytes);
-    const featB = storage('wgpu-sr feat b', 64 * pixels * elementBytes);
-    const upload = storage('wgpu-sr upload', 12 * pixels);
-    const outBytes = device.createBuffer({
-      label: 'wgpu-sr out bytes',
-      size: 64 * pixels,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-    });
-    const staging = device.createBuffer({
-      label: 'wgpu-sr staging',
-      size: 64 * pixels,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    const paddedPitch = width + 2 + width % 2;
+    const paddedSize = paddedPitch * (height + 2 + height % 2);
+    const padded = target && this.transformedPipeline && pixels >= PATCH_PIXEL_LIMIT
+      && paddedSize <= MAX_INPUT_PIXELS;
+    const featurePitch = padded ? paddedPitch : width;
+    const featureSize = padded ? paddedSize : pixels;
+    const featA = storage('wgpu-sr feat a', 64 * featureSize * elementBytes);
+    const featB = storage('wgpu-sr feat b', 64 * featureSize * elementBytes);
+    const upload = target?.pixels ?? storage('wgpu-sr upload', 12 * pixels);
+    const readback = target ? null : {
+      outBytes: device.createBuffer({
+        label: 'wgpu-sr out bytes',
+        size: 64 * pixels,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+      }),
+      staging: device.createBuffer({
+        label: 'wgpu-sr staging',
+        size: 64 * pixels,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+    };
     const uniform = device.createBuffer({
       label: 'wgpu-sr layer params',
       size: WGSL_SR_LAYERS.length * UNIFORM_STRIDE_BYTES,
@@ -389,23 +679,23 @@ export class RealEsrganWgpuEngine {
       uniformData[base] = width;
       uniformData[base + 1] = height;
       uniformData[base + 2] = Math.ceil(layer.cin / 4);
-      uniformData[base + 3] = layer.cout / 4;
-      uniformData[base + 4] = layer.biasOffset;
-      uniformData[base + 5] = layer.slopeOffset >= 0 ? layer.slopeOffset : 0;
-      uniformData[base + 6] = layer.slopeOffset >= 0 ? 1 : 0;
+      uniformData[base + 4] = layer.biasOffset / 4;
+      uniformData[base + 5] = layer.slopeOffset >= 0 ? layer.slopeOffset / 4 : 0;
+      uniformData[base + 6] = featurePitch;
+      uniformData[base + 7] = featureSize;
+      uniformData[base + 3] = layer.slopeOffset >= 0 ? 1 : 0;
     });
-    device.queue.writeBuffer(uniform, 0, uniformData);
     const convertParams = device.createBuffer({
       label: 'wgpu-sr convert params',
-      size: 32,
+      size: UNIFORM_STRIDE_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    device.queue.writeBuffer(convertParams, 0, new Uint32Array([width, height, 0, 0, 0, 0, 0, 0]));
     const rangeOf = (buffer: GPUBuffer, elementBytes: number, channels: number): GPUBufferBinding => ({
       buffer,
       offset: 0,
-      size: channels * pixels * elementBytes,
+      size: channels * (buffer === inputF16 ? pixels : featureSize) * elementBytes,
     });
+    const transformedGroups = new Map<number, GPUBindGroup>();
     const convBindGroups = WGSL_SR_LAYERS.map((_layer, i) => {
       const isLast = i === WGSL_SR_LAYERS.length - 1;
       const src = i === 0
@@ -414,51 +704,67 @@ export class RealEsrganWgpuEngine {
       const dst = isLast
         ? rangeOf(featB, elementBytes, 48)
         : rangeOf(i % 2 === 0 ? featA : featB, elementBytes, 64);
-      return device.createBindGroup({
+      const bind = (buffer: GPUBuffer) => device.createBindGroup({
         label: `wgpu-sr conv bind ${i}`,
         layout: this.convLayout,
         entries: [
           { binding: 0, resource: src },
-          { binding: 1, resource: { buffer: this.weightsBuffers[i] as GPUBuffer } },
+          { binding: 1, resource: { buffer } },
           { binding: 2, resource: { buffer: this.paramsBuffer } },
           { binding: 3, resource: dst },
-          { binding: 4, resource: { buffer: uniform, size: 32 } },
+          { binding: 4, resource: { buffer: uniform, size: UNIFORM_STRIDE_BYTES } },
         ],
       });
+      const weights = this.transformedWeights.get(i);
+      if (target && weights) transformedGroups.set(i, bind(weights));
+      return bind(this.weightsBuffers[i]!);
     });
     const autoBind = (pipeline: GPUComputePipeline, entries: GPUBindGroupEntry[]): GPUBindGroup =>
       device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
-    const convertRgbaBindGroup = autoBind(this.convertRgbaPipeline as GPUComputePipeline, [
+    const rgbaGroups = new WeakMap<GPUBuffer, GPUBindGroup>();
+    const convertRgbaBindGroup = (pixels: GPUBuffer): GPUBindGroup => {
+      const cached = rgbaGroups.get(pixels);
+      if (cached) return cached;
+      const group = autoBind(this.convertRgbaPipeline!, [
+        { binding: 0, resource: { buffer: pixels } },
+        { binding: 1, resource: { buffer: inputF16 } },
+        { binding: 2, resource: { buffer: convertParams } },
+        { binding: 3, resource: { buffer: this.normalized } },
+      ]);
+      rgbaGroups.set(pixels, group);
+      return group;
+    };
+    const convertPlanarBindGroup = target ? null : autoBind(this.convertPlanarPipeline as GPUComputePipeline, [
       { binding: 0, resource: { buffer: upload } },
       { binding: 1, resource: { buffer: inputF16 } },
       { binding: 2, resource: { buffer: convertParams } },
     ]);
-    const convertPlanarBindGroup = autoBind(this.convertPlanarPipeline as GPUComputePipeline, [
-      { binding: 0, resource: { buffer: upload } },
-      { binding: 1, resource: { buffer: inputF16 } },
-      { binding: 2, resource: { buffer: convertParams } },
-    ]);
-    const finalBindGroup = autoBind(this.finalPipeline as GPUComputePipeline, [
+    const finalBindGroup = autoBind(target ? this.texturePipeline! : this.finalPipeline!, [
       { binding: 0, resource: rangeOf(featB, elementBytes, 48) },
-      { binding: 1, resource: rangeOf(inputF16, elementBytes, 3) },
-      { binding: 2, resource: { buffer: outBytes } },
+      { binding: 1, resource: rangeOf(inputF16, elementBytes, 4) },
+      { binding: 2, resource: target ? target.output.createView() : { buffer: readback!.outBytes } },
       { binding: 3, resource: { buffer: convertParams } },
     ]);
     return {
       width,
       height,
+      featurePitch,
+      featureSize,
       inputF16,
       featA,
       featB,
       upload,
-      outBytes,
-      staging,
+      output: target?.output ?? null,
+      scratch: null,
+      readback,
+      uniformData,
       uniform,
       convertParams,
       convertRgbaBindGroup,
       convertPlanarBindGroup,
       finalBindGroup,
       convBindGroups,
+      transformedGroups,
     };
   }
 
@@ -467,6 +773,8 @@ export class RealEsrganWgpuEngine {
     if (this.config) this.destroyConfig(this.config);
     this.config = null;
     for (const buffer of this.weightsBuffers) buffer.destroy();
+    for (const buffer of this.transformedWeights.values()) buffer.destroy();
+    this.normalized.destroy();
     this.paramsBuffer.destroy();
   }
 }

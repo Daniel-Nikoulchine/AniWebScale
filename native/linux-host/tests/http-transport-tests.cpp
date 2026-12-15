@@ -77,7 +77,7 @@ private:
 class EchoHandler final : public aniwebscale::UpscaleHandler {
     int handle_frame(const unsigned char* rgba, int, int, int, int,
                      std::vector<unsigned char>& out, int& width, int& height,
-                     std::string&, std::string&, const std::string&) override {
+                     std::string&, std::string&, const std::string&, aniwebscale::FrameUpdate&) override {
         out.assign(rgba, rgba + 4);
         width = height = 1;
         return 0;

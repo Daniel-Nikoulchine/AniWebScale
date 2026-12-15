@@ -165,6 +165,18 @@ describe('RealEsrganRunnerBroker', () => {
     expect(await broker.resolveRunner()).toBe(native);
   });
 
+  it('keeps GPU resources on the current renderer device across recovery', async () => {
+    const firstDevice = {} as GPUDevice;
+    const recovered = {} as GPUDevice;
+    const h = makeHarness({ native: [null] });
+    const first = await h.broker.resolveRunner(firstDevice);
+    expect(await h.broker.resolveRunner(firstDevice)).toBe(first);
+    const replacement = await h.broker.resolveRunner(recovered);
+    expect(replacement).not.toBe(first);
+    await h.broker.markRunnerDead(first!);
+    expect(await h.broker.resolveRunner(recovered)).toBe(replacement);
+  });
+
   it('surfaces wgpu creation through the seam', async () => {
     const wgpu = fakeRunner('wgpu');
     const createWgslRunner = vi.fn(async () => wgpu);

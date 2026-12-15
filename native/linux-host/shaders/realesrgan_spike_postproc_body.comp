@@ -3,6 +3,10 @@ layout (constant_id = 0) const int bgr = 0;
 layout (binding = 0) readonly buffer bottom_blob { CHANNEL_TYPE bottom_blob_data[]; };
 layout (binding = 1) writeonly buffer top_blob { uint top_blob_data[]; };
 
+#ifdef ANIMEVIDEO_OUTPUT
+layout (binding = 2) readonly buffer source_blob { float16_t source_data[]; };
+#endif
+
 layout (push_constant) uniform parameter
 {
     int w;
@@ -10,21 +14,49 @@ layout (push_constant) uniform parameter
     int cstep;
     int tw;
     int th;
+#ifdef ANIMEVIDEO_OUTPUT
+    int source_step;
+    int stride;
+    int x;
+    int y;
+    int left;
+    int top;
+    int right;
+    int bottom;
+#endif
 } p;
 
 float tap(int c, int x, int y)
 {
-    return floor(clamp(float(bottom_blob_data[c * p.cstep + y * p.w + x]) * 255.0 + 0.5, 0.0, 255.0));
+#ifdef ANIMEVIDEO_OUTPUT
+    int pixel = ((y >> 2) - p.y) * p.stride + ((x >> 2) - p.x);
+    int group = c * 4 + (y & 3);
+    float residual = float(bottom_blob_data[(group * p.cstep + pixel) * 4 + (x & 3)]);
+    float base = float(source_data[c * p.source_step + pixel]);
+    uint bits = floatBitsToUint(residual + base);
+    uint tie = (bits >> 13u) & 1u;
+    float value = uintBitsToFloat((bits + 4095u + tie) & 0xffffe000u);
+#else
+    float value = float(bottom_blob_data[c * p.cstep + y * p.w + x]);
+#endif
+    return floor(clamp(value * 255.0 + 0.5, 0.0, 255.0));
 }
 
 void main()
 {
+#ifdef ANIMEVIDEO_OUTPUT
+    const int gx = int(gl_GlobalInvocationID.x) + p.left;
+    const int gy = int(gl_GlobalInvocationID.y) + p.top;
+    if (gx >= p.right || gy >= p.bottom)
+        return;
+#else
     const int gx = int(gl_GlobalInvocationID.x);
     const int gy = int(gl_GlobalInvocationID.y);
 
     if (gx >= p.tw || gy >= p.th)
         return;
 
+#endif
     float r;
     float g;
     float b;
@@ -78,16 +110,15 @@ void main()
             const float wy = min(y1f, float(y + 1)) - max(y0f, float(y));
             if (wy <= 0.0)
                 continue;
-            const int row = y * p.w;
             for (int x = x0; x < x1; ++x)
             {
                 const float wx = min(x1f, float(x + 1)) - max(x0f, float(x));
                 if (wx <= 0.0)
                     continue;
                 const float wgt = wx * wy;
-                ar += floor(clamp(float(bottom_blob_data[0 * p.cstep + row + x]) * 255.0 + 0.5, 0.0, 255.0)) * wgt;
-                ag += floor(clamp(float(bottom_blob_data[1 * p.cstep + row + x]) * 255.0 + 0.5, 0.0, 255.0)) * wgt;
-                ab += floor(clamp(float(bottom_blob_data[2 * p.cstep + row + x]) * 255.0 + 0.5, 0.0, 255.0)) * wgt;
+                ar += tap(0, x, y) * wgt;
+                ag += tap(1, x, y) * wgt;
+                ab += tap(2, x, y) * wgt;
                 wsum += wgt;
             }
         }

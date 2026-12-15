@@ -1,3 +1,4 @@
+import { RealEsrganTextureFrame } from './realesrgan-texture-frame';
 import { planReadback, type ReadbackFormat } from '../shared/realesrgan-readback';
 import type { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
 import type { PipelineGpuDevice } from './pipeline-types';
@@ -17,6 +18,7 @@ interface RealEsrganPipelineSetupArgs {
   supportsTargetDownscale: boolean;
   downscaleBindGroupLayout: GPUBindGroupLayout;
   stagingBufferCount: number;
+  textureInference: boolean;
   pool: RealEsrganBufferPool;
   onPresentedDropped: () => void;
 }
@@ -51,6 +53,7 @@ export function createRealEsrganPipelineSetup({
   supportsTargetDownscale,
   downscaleBindGroupLayout,
   stagingBufferCount,
+  textureInference,
   pool,
   onPresentedDropped,
 }: RealEsrganPipelineSetupArgs): RealEsrganPipelineSetup {
@@ -108,7 +111,7 @@ export function createRealEsrganPipelineSetup({
       label: 'RealESRGAN inference downscale',
       size: [inferenceWidth, inferenceHeight, 1],
       format: readbackFormat,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
     });
     downscalePipeline = device.createRenderPipeline({
       label: 'RealESRGAN downscale',
@@ -137,8 +140,8 @@ export function createRealEsrganPipelineSetup({
   const readbackBytesPerRow = plan.bytesPerRow;
   const readbackByteLength = plan.byteLength;
   const stagingSlots = new RealEsrganStagingSlots(device, {
-    count: stagingBufferCount,
-    size: Math.max(1, plan.byteLength),
+    count: textureInference ? 1 : stagingBufferCount,
+    size: textureInference ? RealEsrganTextureFrame.readbackBytes : Math.max(1, plan.byteLength),
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     label: 'RealESRGAN readback staging',
   });
@@ -147,7 +150,7 @@ export function createRealEsrganPipelineSetup({
     label: 'RealESRGAN output',
     size: [outputWidth, outputHeight, 1],
     format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
   });
   const primePipeline = device.createRenderPipeline({
     label: 'RealESRGAN output prime',

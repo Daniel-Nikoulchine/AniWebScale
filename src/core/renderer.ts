@@ -368,39 +368,29 @@ export class Renderer {
       );
   }
 
-  private async copyCurrentVideoFrame(): Promise<void> {
+  private copyCurrentVideoFrame(): Promise<void> | undefined {
     const size: GPUExtent3D = [this.video.videoWidth, this.video.videoHeight, 1];
-    if (this.useImageBitmap) {
-      this.bitmapFrames += 1;
-      if (this.bitmapFrames % 60 === 0) {
-        try {
-          this.device.queue.copyExternalImageToTexture({ source: this.video }, { texture: this.videoFrameTexture }, size);
-          this.useImageBitmap = false;
-          return;
-        } catch (error) {
-          if (this.isSecurityError(error)) throw error;
-        }
-      }
-      const bitmap = await createImageBitmap(this.video);
-      try {
-        this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: this.videoFrameTexture }, size);
-      } finally {
-        bitmap.close();
-      }
-      return;
+    if (this.useImageBitmap && ++this.bitmapFrames % 60 !== 0) {
+      return this.copyVideoViaBitmap(size);
     }
 
     try {
       this.device.queue.copyExternalImageToTexture({ source: this.video }, { texture: this.videoFrameTexture }, size);
+      this.useImageBitmap = false;
+      return undefined;
     } catch (error) {
       if (this.isSecurityError(error)) throw error;
-      const bitmap = await createImageBitmap(this.video);
-      try {
-        this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: this.videoFrameTexture }, size);
-        this.useImageBitmap = true;
-      } finally {
-        bitmap.close();
-      }
+      return this.copyVideoViaBitmap(size);
+    }
+  }
+
+  private async copyVideoViaBitmap(size: GPUExtent3D): Promise<void> {
+    const bitmap = await createImageBitmap(this.video);
+    try {
+      this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: this.videoFrameTexture }, size);
+      this.useImageBitmap = true;
+    } finally {
+      bitmap.close();
     }
   }
 
@@ -414,7 +404,8 @@ export class Renderer {
     }
 
     const started = performance.now();
-    await this.copyCurrentVideoFrame();
+    const pendingCopy = this.copyCurrentVideoFrame();
+    if (pendingCopy) await pendingCopy;
     if (this.destroyed) return false;
     let encoder: GPUCommandEncoder;
     try {

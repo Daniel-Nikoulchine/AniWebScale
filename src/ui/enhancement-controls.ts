@@ -3,7 +3,7 @@ import { isWindowsPlatform } from '../shared/backend-selection';
 import { populateModeSelect } from './mode-select';
 import { message } from './i18n';
 
-export type EnhancementProfile = 'balanced' | 'strong' | 'ai';
+type EnhancementProfile = 'balanced' | 'strong' | 'ai';
 
 export interface MixedViewControls {
   profileButtons: HTMLButtonElement[];

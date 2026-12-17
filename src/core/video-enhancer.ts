@@ -728,10 +728,6 @@ export class VideoEnhancer {
     this.applyAutoFullscreenMarker(previousSettings);
   }
 
-  public isActive(): boolean {
-    return this.transitions.isActive;
-  }
-
   public getDiagnostics(): VideoDiagnostics {
     const settings = this.currentSettings;
     const stats = this.lastStats;

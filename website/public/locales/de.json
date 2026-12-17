@@ -14,14 +14,8 @@
   "appearance": {
     "message": "Darstellung"
   },
-  "autoFullscreen": {
-    "message": "Auto-Vollbild"
-  },
   "autoSaveHint": {
     "message": "Änderungen werden automatisch gespeichert."
-  },
-  "backToHome": {
-    "message": "Zurück zur Startseite"
   },
   "backToWebsite": {
     "message": "Zur Website"
@@ -206,9 +200,6 @@
   "feat6Title": {
     "message": "Gemacht für Line Art"
   },
-  "featSub": {
-    "message": "Gebaut für animierte Inhalte, bei denen klare Konturen und feine Farbabstufungen am wichtigsten sind."
-  },
   "featTitle": {
     "message": "Eine kleine Erweiterung.<br>Jedes Frame geschärft."
   },
@@ -265,12 +256,6 @@
   },
   "heroTitle": {
     "message": "Schärferes Anime,<br><em>Frame für Frame.</em>"
-  },
-  "home": {
-    "message": "Startseite"
-  },
-  "imprint": {
-    "message": "Impressum"
   },
   "imprintDate": {
     "message": "Stand: 25. Juli 2026"
@@ -419,9 +404,6 @@
   "onboardingTitle": {
     "message": "Schärfere Anime, in Echtzeit."
   },
-  "openMenu": {
-    "message": "Menü öffnen"
-  },
   "optionsSavedNotApplied": {
     "message": "Einstellungen gespeichert, konnten aber nicht angewendet werden. Lade den Video-Tab neu."
   },
@@ -434,9 +416,6 @@
   "permissions": {
     "message": "Berechtigungen"
   },
-  "pleaseWait": {
-    "message": "Bitte warten…"
-  },
   "previewEnhanced": {
     "message": "AniWebScale"
   },
@@ -445,9 +424,6 @@
   },
   "previewOriginal": {
     "message": "Original"
-  },
-  "privacy": {
-    "message": "Datenschutz"
   },
   "privacyDate": {
     "message": "Stand: 25. Juli 2026"
@@ -515,33 +491,6 @@
   "privacyTitle": {
     "message": "Datenschutz,<br><em>verständlich erklärt.</em>"
   },
-  "profileBestAt2x": {
-    "message": "Am besten ab 2x"
-  },
-  "profileGpuBalanced": {
-    "message": "GPU: ausgewogen"
-  },
-  "profileGpuMedium": {
-    "message": "GPU: mittel"
-  },
-  "profileGpuRealtime": {
-    "message": "GPU: Echtzeit"
-  },
-  "profileGpuVeryLight": {
-    "message": "GPU: sehr gering"
-  },
-  "profileNoisySources": {
-    "message": "Verrauschte Quellen"
-  },
-  "profileOff": {
-    "message": "Aus"
-  },
-  "profileRecommended": {
-    "message": "Empfohlen"
-  },
-  "profileSoftSources": {
-    "message": "Weiche Quellen"
-  },
   "quality": {
     "message": "Qualität"
   },
@@ -553,12 +502,6 @@
   },
   "qualityTierVeryLarge": {
     "message": "Sehr groß · höhere GPU-Last"
-  },
-  "quickSetup": {
-    "message": "Schnelleinrichtung"
-  },
-  "realTimeVideoEnhancement": {
-    "message": "Videoverbesserung in Echtzeit"
   },
   "remove": {
     "message": "Entfernen"
@@ -574,9 +517,6 @@
   },
   "removingSiteAccess": {
     "message": "Website-Zugriff wird entfernt..."
-  },
-  "rendererRejectedSettings": {
-    "message": "Der aktive Renderer hat die Einstellungen abgelehnt."
   },
   "repoCaption": {
     "message": "Echte Modellausgabe"
@@ -604,12 +544,6 @@
   },
   "resetToDefaults": {
     "message": "Auf Standard zurücksetzen"
-  },
-  "saveApply": {
-    "message": "Speichern & anwenden"
-  },
-  "saveSettings": {
-    "message": "Einstellungen speichern"
   },
   "saving": {
     "message": "Wird gespeichert..."
@@ -674,9 +608,6 @@
   "siteAccessRemoved": {
     "message": "Website-Zugriff entfernt. Lade die Seite neu, um die Bereinigung abzuschließen."
   },
-  "siteAccessSyncFailed": {
-    "message": "Website-Zugriff konnte nicht angewendet werden."
-  },
   "siteAccessUnavailable": {
     "message": "Auf dieser Seite ist kein Website-Zugriff möglich."
   },
@@ -706,9 +637,6 @@
   },
   "storeComingSoon": {
     "message": "Demnächst"
-  },
-  "support": {
-    "message": "Support"
   },
   "supportKicker": {
     "message": "HILFE / SUPPORT"
@@ -745,9 +673,6 @@
   },
   "systemStatusDescription": {
     "message": "Aktuelle Rendering-Fähigkeiten dieses Browsers."
-  },
-  "terms": {
-    "message": "Nutzungsbedingungen"
   },
   "termsDate": {
     "message": "Stand: 25. Juli 2026"
@@ -821,9 +746,6 @@
   "trustGpu": {
     "message": "Moderne GPU erforderlich"
   },
-  "trustedSites": {
-    "message": "Vertrauenswürdige Websites"
-  },
   "undo": {
     "message": "Rückgängig"
   },
@@ -844,9 +766,6 @@
   },
   "websiteAccessDescription": {
     "message": "AniWebScale läuft nur auf Websites, die du im Popup ausdrücklich freigibst."
-  },
-  "welcomeStep": {
-    "message": "WILLKOMMEN / 01"
   },
   "modeRealEsrganOption": {
     "message": "Real-ESRGAN · Max. Details"
@@ -905,68 +824,17 @@
   "grantFine": {
     "message": "Die Freigabe gilt nur für diese Player-Domain. Du kannst sie jederzeit im Erweiterungs-Popup widerrufen."
   },
-  "quickProfile": {
-    "message": "Profil"
-  },
-  "profileStandard": {
-    "message": "Standard"
-  },
-  "profileSoft": {
-    "message": "Weiche Konturen"
-  },
-  "profileDenoise": {
-    "message": "Entrauschen"
-  },
-  "profileCustom": {
-    "message": "Benutzerdefiniert / erweitert"
-  },
-  "advancedControls": {
-    "message": "Erweitert"
-  },
   "nativeWindowsAvailable": {
     "message": "Windows-Aufnahme verfügbar"
   },
   "nativeVulkanAvailable": {
     "message": "Linux-Vulkan-Inferenz verfügbar"
   },
-  "rememberSiteProfile": {
-    "message": "Einstellungen für diese Website merken"
-  },
-  "siteProfileGlobal": {
-    "message": "Globale Einstellungen aktiv. Änderungen gelten für alle Websites."
-  },
-  "siteProfileLocal": {
-    "message": "Änderungen gelten nur für {site}."
-  },
-  "siteProfileUnavailable": {
-    "message": "Website-Profile sind auf HTTP(S)-Seiten verfügbar."
-  },
-  "siteProfiles": {
-    "message": "Website-Profile"
-  },
-  "siteProfilesDescription": {
-    "message": "Gespeicherte Bildeinstellungen überschreiben die globalen Vorgaben für die jeweilige Website."
-  },
-  "noSiteProfiles": {
-    "message": "Keine Website-Profile gespeichert."
-  },
-  "clearSiteProfiles": {
-    "message": "Auf allen Websites globale Vorgaben verwenden"
-  },
-  "siteProfileRemoved": {
-    "message": "Website-Profil entfernt. Es gelten die globalen Vorgaben."
-  },
-  "siteProfileSaved": {
-    "message": "Website-Einstellungen gespeichert."
-  },
   "diagnosticsTarget": {
     "message": "Video-Tab für die Diagnose"
   },
   "diagnosticsNoTabs": {
     "message": "Kein erreichbarer Video-Tab"
-  },
-  "siteProfileChangeFailed": {
-    "message": "Website-Profile konnten nicht geändert werden. Bitte erneut versuchen."
   },
   "modeAaFastDescription": {
     "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten."

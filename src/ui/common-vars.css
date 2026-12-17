@@ -33,8 +33,6 @@
   --yellow: #f4dda0;
   --yellow-soft: #fbf2d4;
 
-  --border-radius-sm: 10px;
-  --border-radius-lg: 20px;
   --shadow-1: 0 3px 0 rgba(73, 67, 101, .04), 0 8px 24px rgba(73, 67, 101, .06);
   --shadow-2: 0 5px 0 rgba(73, 67, 101, .045), 0 14px 36px rgba(73, 67, 101, .08);
   --shadow-3: 0 7px 0 rgba(73, 67, 101, .05), 0 20px 50px rgba(73, 67, 101, .1);

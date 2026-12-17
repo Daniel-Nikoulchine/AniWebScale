@@ -1,4 +1,4 @@
-export const REALESRGAN_CAP_LADDER = [2160, 1440, 1080, 720, 480, 432, 405, 360] as const;
+const REALESRGAN_CAP_LADDER = [2160, 1440, 1080, 720, 480, 432, 405, 360] as const;
 
 export type RealEsrganCapHeight = (typeof REALESRGAN_CAP_LADDER)[number];
 

@@ -14,14 +14,8 @@
   "appearance": {
     "message": "Appearance"
   },
-  "autoFullscreen": {
-    "message": "Auto fullscreen"
-  },
   "autoSaveHint": {
     "message": "Changes are saved automatically."
-  },
-  "backToHome": {
-    "message": "Back to home"
   },
   "backToWebsite": {
     "message": "Back to website"
@@ -206,9 +200,6 @@
   "feat6Title": {
     "message": "Made for line art"
   },
-  "featSub": {
-    "message": "Built for animated content where crisp outlines and subtle color transitions matter most."
-  },
   "featTitle": {
     "message": "One small extension.<br>Every frame sharpened."
   },
@@ -265,12 +256,6 @@
   },
   "heroTitle": {
     "message": "Sharper anime,<br><em>frame by frame.</em>"
-  },
-  "home": {
-    "message": "Home"
-  },
-  "imprint": {
-    "message": "Imprint"
   },
   "imprintDate": {
     "message": "Last updated: July 25, 2026"
@@ -419,9 +404,6 @@
   "onboardingTitle": {
     "message": "Sharper anime, in real time."
   },
-  "openMenu": {
-    "message": "Open menu"
-  },
   "optionsSavedNotApplied": {
     "message": "Settings saved, but could not be applied. Reload the video tab."
   },
@@ -434,9 +416,6 @@
   "permissions": {
     "message": "Permissions"
   },
-  "pleaseWait": {
-    "message": "Please wait…"
-  },
   "previewEnhanced": {
     "message": "AniWebScale"
   },
@@ -445,9 +424,6 @@
   },
   "previewOriginal": {
     "message": "Original"
-  },
-  "privacy": {
-    "message": "Privacy"
   },
   "privacyDate": {
     "message": "Last updated: July 25, 2026"
@@ -515,33 +491,6 @@
   "privacyTitle": {
     "message": "Privacy,<br><em>plain and simple.</em>"
   },
-  "profileBestAt2x": {
-    "message": "Best at 2x+"
-  },
-  "profileGpuBalanced": {
-    "message": "GPU: balanced"
-  },
-  "profileGpuMedium": {
-    "message": "GPU: medium"
-  },
-  "profileGpuRealtime": {
-    "message": "GPU: real-time"
-  },
-  "profileGpuVeryLight": {
-    "message": "GPU: very light"
-  },
-  "profileNoisySources": {
-    "message": "Noisy sources"
-  },
-  "profileOff": {
-    "message": "Off"
-  },
-  "profileRecommended": {
-    "message": "Recommended"
-  },
-  "profileSoftSources": {
-    "message": "Soft sources"
-  },
   "quality": {
     "message": "Quality"
   },
@@ -553,12 +502,6 @@
   },
   "qualityTierVeryLarge": {
     "message": "Very Large · higher GPU load"
-  },
-  "quickSetup": {
-    "message": "Quick setup"
-  },
-  "realTimeVideoEnhancement": {
-    "message": "Real-time video enhancement"
   },
   "remove": {
     "message": "Remove"
@@ -574,9 +517,6 @@
   },
   "removingSiteAccess": {
     "message": "Removing site access..."
-  },
-  "rendererRejectedSettings": {
-    "message": "The active renderer rejected the settings."
   },
   "repoCaption": {
     "message": "Real model output"
@@ -604,12 +544,6 @@
   },
   "resetToDefaults": {
     "message": "Reset to defaults"
-  },
-  "saveApply": {
-    "message": "Save & apply"
-  },
-  "saveSettings": {
-    "message": "Save settings"
   },
   "saving": {
     "message": "Saving..."
@@ -674,9 +608,6 @@
   "siteAccessRemoved": {
     "message": "Site access removed. Reload the page to finish cleanup."
   },
-  "siteAccessSyncFailed": {
-    "message": "Site access could not be applied."
-  },
   "siteAccessUnavailable": {
     "message": "Site access is unavailable on this page."
   },
@@ -706,9 +637,6 @@
   },
   "storeComingSoon": {
     "message": "Coming soon"
-  },
-  "support": {
-    "message": "Support"
   },
   "supportKicker": {
     "message": "HELP / SUPPORT"
@@ -745,9 +673,6 @@
   },
   "systemStatusDescription": {
     "message": "Current rendering capabilities of this browser."
-  },
-  "terms": {
-    "message": "Terms"
   },
   "termsDate": {
     "message": "Last updated: July 25, 2026"
@@ -821,9 +746,6 @@
   "trustGpu": {
     "message": "Modern GPU required"
   },
-  "trustedSites": {
-    "message": "Trusted sites"
-  },
   "undo": {
     "message": "Undo"
   },
@@ -844,9 +766,6 @@
   },
   "websiteAccessDescription": {
     "message": "AniWebScale runs only on sites you explicitly allow from the popup."
-  },
-  "welcomeStep": {
-    "message": "WELCOME / 01"
   },
   "modeRealEsrganOption": {
     "message": "Real-ESRGAN · Max detail"
@@ -905,68 +824,17 @@
   "grantFine": {
     "message": "The grant covers this player domain only. You can revoke it anytime from the extension popup."
   },
-  "quickProfile": {
-    "message": "Profile"
-  },
-  "profileStandard": {
-    "message": "Standard"
-  },
-  "profileSoft": {
-    "message": "Soft contours"
-  },
-  "profileDenoise": {
-    "message": "Denoise"
-  },
-  "profileCustom": {
-    "message": "Custom / advanced"
-  },
-  "advancedControls": {
-    "message": "Advanced"
-  },
   "nativeWindowsAvailable": {
     "message": "Windows capture available"
   },
   "nativeVulkanAvailable": {
     "message": "Linux Vulkan inference available"
   },
-  "rememberSiteProfile": {
-    "message": "Remember settings for this website"
-  },
-  "siteProfileGlobal": {
-    "message": "Using global defaults. Changes apply to all websites."
-  },
-  "siteProfileLocal": {
-    "message": "Changes apply only to {site}."
-  },
-  "siteProfileUnavailable": {
-    "message": "Website profiles are available on http(s) pages."
-  },
-  "siteProfiles": {
-    "message": "Website profiles"
-  },
-  "siteProfilesDescription": {
-    "message": "Saved image settings override the global defaults for that website."
-  },
-  "noSiteProfiles": {
-    "message": "No website profiles saved."
-  },
-  "clearSiteProfiles": {
-    "message": "Use global defaults on all websites"
-  },
-  "siteProfileRemoved": {
-    "message": "Website profile removed. Global defaults apply."
-  },
-  "siteProfileSaved": {
-    "message": "Website settings saved."
-  },
   "diagnosticsTarget": {
     "message": "Video tab to diagnose"
   },
   "diagnosticsNoTabs": {
     "message": "No accessible video tab"
-  },
-  "siteProfileChangeFailed": {
-    "message": "Could not change website profiles. Try again."
   },
   "modeAaFastDescription": {
     "message": "Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates."

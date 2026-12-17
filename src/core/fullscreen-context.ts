@@ -33,7 +33,7 @@ export function electFullscreenCandidate(
   return winner;
 }
 
-export class FullscreenContext {
+class FullscreenContext {
   private readonly listeners = new Set<() => void>();
   private installed = false;
   private elementCache: Element | null | undefined = undefined;

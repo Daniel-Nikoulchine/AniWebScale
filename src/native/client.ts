@@ -25,8 +25,6 @@ export class NativeHostUnavailableError extends Error {
 }
 
 class NativeRequestTimeoutError extends Error {
-  readonly code = 'native-request-timeout';
-  readonly recoverable = true;
   constructor(message: string) {
     super(message);
     this.name = 'NativeRequestTimeoutError';
@@ -34,11 +32,7 @@ class NativeRequestTimeoutError extends Error {
 }
 
 class NativeRequestError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly recoverable: boolean,
-  ) {
+  constructor(message: string) {
     super(message);
     this.name = 'NativeRequestError';
   }
@@ -155,11 +149,7 @@ export class NativeMessagingClient {
         clearTimeout(pending.timer);
         this.pending.delete(requestId);
         if (nativeError) {
-          pending.reject(new NativeRequestError(
-            nativeError.code,
-            `${nativeError.code}: ${nativeError.message}`,
-            nativeError.recoverable,
-          ));
+          pending.reject(new NativeRequestError(`${nativeError.code}: ${nativeError.message}`));
         } else {
           pending.resolve(message);
         }

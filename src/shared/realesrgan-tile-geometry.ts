@@ -1,4 +1,4 @@
-export interface GeometryTile {
+interface GeometryTile {
   x: number;
   y: number;
   width: number;

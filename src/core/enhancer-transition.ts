@@ -11,10 +11,6 @@ export class EnhancerTransition {
   private switchRevision: number | null = null;
   private switchSessionId: string | null = null;
 
-  get destroyed(): boolean {
-    return this.destroyedFlag;
-  }
-
   get isActive(): boolean {
     return this.phase === 'webgpu-active' || this.phase === 'native-active';
   }

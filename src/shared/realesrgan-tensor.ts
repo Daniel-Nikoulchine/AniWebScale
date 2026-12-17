@@ -1,4 +1,3 @@
-import { adaptiveRealEsrganTiling, featherWindowForOverlap, planRealEsrganTiles } from './realesrgan-tile-geometry';
 import { packedRgbaView } from './realesrgan-pixels';
 import { composePlanarTilesWasm, readyPixelsModule } from './pixels-wasm';
 
@@ -101,23 +100,6 @@ export function extractTilePlanar(
   return out;
 }
 
-type TileInference = (
-  tileRgb: Float32Array,
-  tileWidth: number,
-  tileHeight: number,
-) => Promise<Float32Array>;
-
-interface ComposeOptions {
-  inputRgb: Float32Array;
-  width: number;
-  height: number;
-  maxTileSize: number;
-  overlap: number;
-  singleTileMaxHeight: number;
-  infer: TileInference;
-  accumulator?: Float32Array;
-}
-
 interface ComposedResult {
   rgb: Float32Array;
   width: number;
@@ -137,24 +119,6 @@ export interface TiledInferenceResult {
   featherWindow: number;
   outWidth: number;
   outHeight: number;
-}
-
-export async function inferTiledResults(options: ComposeOptions): Promise<TiledInferenceResult> {
-  const { inputRgb, width, height, infer } = options;
-  const geometry = adaptiveRealEsrganTiling(width, height, {
-    maxTileSize: options.maxTileSize,
-    overlap: options.overlap,
-    singleTileMaxHeight: options.singleTileMaxHeight,
-  });
-  const plan = planRealEsrganTiles(width, height, geometry);
-  const featherWindow = featherWindowForOverlap(geometry.overlap);
-  const tiles: InferredTile[] = [];
-  for (const tile of plan.tiles) {
-    const tileRgb = extractTilePlanar(inputRgb, width, height, tile.x, tile.y, tile.width, tile.height);
-    const rgb = await infer(tileRgb, tile.width, tile.height);
-    tiles.push({ x: tile.x, y: tile.y, width: tile.width, height: tile.height, rgb });
-  }
-  return { tiles, featherWindow, outWidth: width * 4, outHeight: height * 4 };
 }
 
 export function isSingleFullCoverTile(tiled: TiledInferenceResult): boolean {

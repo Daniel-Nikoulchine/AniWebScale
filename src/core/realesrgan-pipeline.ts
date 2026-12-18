@@ -133,7 +133,9 @@ export function createRealEsrganPipelineClass(
     private readonly primePipeline: GPURenderPipeline;
     private readonly primeBindGroup: GPUBindGroup;
     private readonly output: RealEsrganPipelineOutput;
-    private outputPrimed = false;
+    private pendingPrime: Promise<boolean> | null = null;
+    private readonly downscaleView: GPUTextureView | undefined;
+    private readonly primeView: GPUTextureView;
     private colorDiagDone = false;
     private colorDiagOutputDone = false;
     private firstResultLanded = false;
@@ -224,6 +226,8 @@ export function createRealEsrganPipelineClass(
       this.readbackByteLength = setup.readbackByteLength;
       this.stagingSlots = setup.stagingSlots;
       this.outputTexture = setup.outputTexture;
+      this.primeView = this.outputTexture.createView();
+      this.downscaleView = this.downscaleTexture?.createView();
       this.primePipeline = setup.primePipeline;
       this.primeBindGroup = setup.primeBindGroup;
       this.output = setup.output;
@@ -266,7 +270,7 @@ export function createRealEsrganPipelineClass(
         return;
       }
       try {
-        this.primeOutputTexture(encoder, frame);
+        this.pendingPrime = this.firstResultLanded ? null : this.primeOutputTexture(encoder, frame);
         this.encodeReadbackCopy(encoder, claim, frame);
       } catch (error) {
         this.textureFrame?.markPresented(null);
@@ -280,10 +284,10 @@ export function createRealEsrganPipelineClass(
     private encodeReadbackCopy(encoder: GPUCommandEncoder, claim: RealEsrganStagingClaim, frame: number): void {
       const stagingBuffer = claim.buffer;
       let readbackSource = this.inputTexture;
-      if (this.downscaleTexture && this.downscalePipeline && this.downscaleBindGroup) {
+      if (this.downscaleTexture && this.downscaleView && this.downscalePipeline && this.downscaleBindGroup) {
         const renderPass = encoder.beginRenderPass({
           colorAttachments: [{
-            view: this.downscaleTexture.createView(),
+            view: this.downscaleView,
             loadOp: 'clear',
             storeOp: 'store',
           }],
@@ -315,9 +319,11 @@ export function createRealEsrganPipelineClass(
         return;
       }
       const texture = this.textureFrame;
+      const prime = this.pendingPrime;
+      this.pendingPrime = null;
       const submitted = this.frameJobs.submitStagingFrame(
         frame, claim, released => { this.stagingSlots.release(released); }, this.inferenceDepth(),
-        slot => texture ? this.submitTextureFrame(texture, slot, frame) : this.drainFrame(slot, frame),
+        slot => texture ? this.submitTextureFrame(texture, slot, frame) : this.drainFrame(slot, frame, prime),
       );
       if (!submitted) {
         texture?.markPresented(null);
@@ -325,20 +331,18 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private primeOutputTexture(encoder: GPUCommandEncoder, frameCounter: number): void {
-      if (this.destroyed) return;
-      if (this.outputPrimed && this.firstResultLanded) return;
-      this.outputPrimed = true;
+    private async primeOutputTexture(encoder: GPUCommandEncoder, frameCounter: number): Promise<boolean> {
       try {
         if (frameCounter <= 2) {
           log.info('[RealESRGAN] priming output', this.outputTexture.width, 'x', this.outputTexture.height,
             'from', this.inputWidth, 'x', this.inputHeight, 'fmt', this.outputTexture.format);
         }
         this.device.pushErrorScope('validation');
+        let encoded = false;
         try {
           const renderPass = encoder.beginRenderPass({
             colorAttachments: [{
-              view: this.outputTexture.createView(),
+              view: this.primeView,
               loadOp: 'clear',
               clearValue: { r: 0, g: 0, b: 0, a: 1 },
               storeOp: 'store',
@@ -348,13 +352,18 @@ export function createRealEsrganPipelineClass(
           renderPass.setBindGroup(0, this.primeBindGroup);
           renderPass.draw(6);
           renderPass.end();
+          encoded = true;
         } finally {
-          void this.device.popErrorScope().then(error => {
-            if (error) log.warn('[RealESRGAN] prime validation error:', error.message);
-          }, () => undefined);
+          const error = await this.device.popErrorScope();
+          if (error) {
+            log.warn('[RealESRGAN] prime validation error:', error.message);
+            encoded = false;
+          }
         }
+        return encoded;
       } catch (error) {
         log.warn('[RealESRGAN] output texture priming failed; first frames may be black', error);
+        return false;
       }
     }
 
@@ -475,7 +484,7 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private async drainFrame(claim: RealEsrganStagingClaim, frame: number): Promise<void> {
+    private async drainFrame(claim: RealEsrganStagingClaim, frame: number, prime: Promise<boolean> | null): Promise<void> {
       if (this.firstResultLanded && !this.destroyed
           && this.frameJobs.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
         this.frameJobs.noteStaleSkipped();
@@ -545,7 +554,7 @@ export function createRealEsrganPipelineClass(
         }
         outcome.stage = 'diag-prime';
         if (inputRgb) this.logInputColorDiag(inputRgb);
-        if (inputRgb && !this.firstResultLanded && !this.destroyed) {
+        if (inputRgb && prime && !await prime && !this.firstResultLanded && !this.destroyed) {
           try {
             this.stretchNearestNeighbor(inputRgb, this.inferenceWidth, this.inferenceHeight);
           } catch (e) {

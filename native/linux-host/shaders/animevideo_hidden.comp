@@ -1,0 +1,65 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(binding = 0) readonly buffer Products { f16vec4 products[]; };
+layout(binding = 1) writeonly buffer Features { f16vec4 features[]; };
+layout(binding = 2) readonly buffer Bias { f16vec4 biases[]; };
+layout(binding = 3) readonly buffer Slopes { f16vec4 slopes[]; };
+
+layout(push_constant) uniform parameter {
+    int tile_stride;
+    int columns;
+    int rows;
+    int width;
+    int height;
+    int channel_stride;
+} p;
+
+mat4 inverse_transform(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f)
+{
+    const float root = 1.41421356237;
+    return mat4(a + b + c + d + e,
+                (b - c) * (root * 0.5) + (d - e) * root,
+                (b + c) * 0.5 + (d + e) * 2.0,
+                f + (b - c) * (root * 0.25) + (d - e) * (root * 2.0));
+}
+
+shared f16vec4 rounded_channel[32];
+
+void main()
+{
+    ivec3 tile = ivec3(gl_GlobalInvocationID);
+    if (tile.x >= p.columns || tile.y >= p.rows) return;
+    int base = tile.z * p.tile_stride + tile.y * p.columns + tile.x;
+    int step_size = 16 * p.tile_stride;
+    mat4 horizontal[6];
+    [[unroll]]
+    for (int i = 0; i < 6; ++i) {
+        int start = base + 6 * i * step_size;
+        horizontal[i] = inverse_transform(vec4(products[start]), vec4(products[start + step_size]),
+            vec4(products[start + 2 * step_size]), vec4(products[start + 3 * step_size]),
+            vec4(products[start + 4 * step_size]), vec4(products[start + 5 * step_size]));
+    }
+    vec4 bias = vec4(biases[tile.z]);
+    vec4 slope = vec4(slopes[tile.z]);
+    [[unroll]]
+    for (int y = 0; y < 4; ++y) {
+        mat4 row = inverse_transform(horizontal[0][y], horizontal[1][y], horizontal[2][y],
+                                     horizontal[3][y], horizontal[4][y], horizontal[5][y]);
+        int py = tile.y * 4 + y;
+        int offset = tile.z * p.channel_stride + (py + 1) * (p.width + 2) + 1;
+        [[unroll]]
+        for (int x = 0; x < 4; ++x) {
+            int px = tile.x * 4 + x;
+            if (px < p.width && py < p.height) {
+                vec4 sum = bias + row[x];
+                rounded_channel[gl_LocalInvocationIndex] = f16vec4(sum);
+                memoryBarrierShared();
+                vec4 value = vec4(rounded_channel[gl_LocalInvocationIndex]);
+                features[offset + px] = f16vec4(mix(value, value * slope, lessThan(value, vec4(0.0))));
+            }
+        }
+    }
+}

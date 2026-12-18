@@ -10,6 +10,9 @@
 #if NCNN_VULKAN
 #include "animevideo_gemm.comp.hex.h"
 #include "layer/vulkan/convolution_vulkan.h"
+#include "layer/vulkan/padding_vulkan.h"
+#include "layer/vulkan/prelu_vulkan.h"
+#include "layer_shader_type.h"
 #include "realesrgan_spike_postproc.comp.hex.h"
 #include "realesrgan_spike_preproc.comp.hex.h"
 #include "realesrgan_spike_preproc_f32.comp.hex.h"
@@ -55,12 +58,32 @@ void GpuRuntime::load_pipeline_cache(const std::string& path, const std::string&
 }
 
 #if NCNN_VULKAN
-static void tune_animevideo_gemm(ncnn::Net& net, ncnn::VulkanDevice* device) {
+static bool tune_animevideo_pipelines(ncnn::Net& net, ncnn::VulkanDevice* device) {
     if (device->info.driver_id() != VK_DRIVER_ID_MESA_RADV ||
-        !net.opt.use_shader_local_memory || net.opt.use_fp16_arithmetic) return;
+        !net.opt.use_shader_local_memory || net.opt.use_fp16_arithmetic) return false;
+
+    constexpr uint32_t navi22 = 0x73df;
+    const bool tune_workgroups = device->info.device_id() == navi22;
+    auto retune = [&](ncnn::Pipeline*& slot, int shader, const std::vector<ncnn::vk_specialization_type>& params,
+                      int width, int height) {
+        if (!slot) return;
+        auto replacement = std::make_unique<ncnn::Pipeline>(device);
+        replacement->set_local_size_xyz(width, height, 1);
+        if (replacement->create(shader, net.opt, params) != 0) return;
+        delete slot;
+        slot = replacement.release();
+    };
 
     int optimized = 0;
     for (auto* layer : net.layers()) {
+        if (auto* activation = dynamic_cast<ncnn::PReLU_vulkan*>(layer);
+            tune_workgroups && activation && activation->num_slope == 64) {
+            std::vector<ncnn::vk_specialization_type> params(7);
+            params[0].i = activation->num_slope;
+            params[1].f = 1.f;
+            params[2].i = 3;
+            retune(activation->pipeline_prelu_pack4, ncnn::LayerShaderType::prelu_pack4, params, 16, 2);
+        }
         auto* conv = dynamic_cast<ncnn::Convolution_vulkan*>(layer);
         if (!conv || conv->use_cooperative_matrix || !conv->pipeline_convolution_3x3s1d1_winograd43_gemm ||
             (conv->num_output != 64 && conv->num_output != 48) ||
@@ -76,8 +99,27 @@ static void tune_animevideo_gemm(ncnn::Net& net, ncnn::VulkanDevice* device) {
         delete conv->pipeline_convolution_3x3s1d1_winograd43_gemm;
         conv->pipeline_convolution_3x3s1d1_winograd43_gemm = gemm.release();
         ++optimized;
+
+        if (!tune_workgroups || conv->activation_type != 0) continue;
+        if (auto* pad = dynamic_cast<ncnn::Padding_vulkan*>(conv->padding);
+            pad && pad->type == 0 && !pad->per_channel_pad_data_size) {
+            std::vector<ncnn::vk_specialization_type> params(13);
+            params[1].f = pad->value;
+            params[3].i = params[8].i = 3;
+            retune(pad->pipeline_padding_pack4, ncnn::LayerShaderType::padding_pack4, params, 16, 2);
+        }
+
+        std::vector<ncnn::vk_specialization_type> input(7), output(11);
+        input[0].i = 64 / 4;
+        output[0].i = conv->bias_term;
+        output[4].i = conv->num_output / 4;
+        retune(conv->pipeline_convolution_3x3s1d1_winograd43_transform_input,
+               ncnn::LayerShaderType::convolution_pack4_3x3s1d1_winograd43_transform_input, input, 16, 4);
+        retune(conv->pipeline_convolution_3x3s1d1_winograd43_transform_output,
+               ncnn::LayerShaderType::convolution_pack4_3x3s1d1_winograd43_transform_output, output, 32, 1);
     }
     if (optimized) fprintf(stderr, "[host] AnimeVideo RADV GEMM ready for %d layers\n", optimized);
+    return tune_workgroups && optimized == 17 && device->info.support_fp16_arithmetic();
 }
 #endif
 
@@ -123,7 +165,13 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
         if (!cfg.use_int8 && net_.opt.use_fp16_storage) {
             auto output = std::make_unique<AnimeVideoOutput>(device_);
             if (output->init(load_param)) {
-                tune_animevideo_gemm(net_, device_);
+                if (tune_animevideo_pipelines(net_, device_)) {
+                    auto hidden = std::make_unique<AnimeVideoHidden>(device_);
+                    if (hidden->init(net_)) {
+                        hidden_ = std::move(hidden);
+                        fprintf(stderr, "[host] fused AnimeVideo hidden convolutions ready\n");
+                    }
+                }
                 animevideo_ = std::move(output);
                 fprintf(stderr, "[host] fused AnimeVideo output ready\n");
             }
@@ -255,6 +303,7 @@ SrvggVulkan* GpuRuntime::ensure_srvgg() {
 
 void GpuRuntime::destroy_pipelines() {
 #if NCNN_VULKAN
+    hidden_.reset();
     animevideo_.reset();
     delete postproc_; postproc_ = nullptr;
     delete postproc_f32_; postproc_f32_ = nullptr;

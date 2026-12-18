@@ -410,7 +410,7 @@ function fakeComposerDevice() {
       created.push(buffer);
       return buffer;
     },
-    createBindGroup: () => ({}),
+    createBindGroup: vi.fn((descriptor: GPUBindGroupDescriptor) => descriptor),
     createCommandEncoder: () => ({
       beginComputePass: () => ({
         setPipeline: () => undefined,
@@ -430,7 +430,7 @@ function fakeComposerDevice() {
   const outputTexture = {
     width: 64,
     height: 64,
-    createView: () => ({}),
+    createView: vi.fn(() => ({})),
   };
   const composer = RealEsrganGpuComposer.tryCreate(
     device as unknown as GPUDevice,
@@ -438,7 +438,7 @@ function fakeComposerDevice() {
   );
   if (!composer) throw new Error('fake device composer creation failed');
   const paramsBuffer = created[0]!;
-  return { composer, writes, created, paramsBuffer };
+  return { composer, writes, created, paramsBuffer, device, outputTexture };
 }
 
 function dataWritesOf(writes: RecordedWrite[], created: Array<{ size: number }>): RecordedWrite[] {
@@ -460,6 +460,23 @@ describe('RealEsrganGpuComposer tile upload', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('reuses bindings until either storage buffer grows', () => {
+    const { composer, device, outputTexture, created } = fakeComposerDevice();
+    const tile = { x: 0, y: 0, width: 1, height: 1, rgb: new Float32Array(48) };
+    const large = { ...tile, width: 8, height: 4, rgb: new Float32Array(48 * 32) };
+    composer.compose([tile], 4, 4, 4);
+    composer.compose([tile], 4, 4, 4);
+    expect(device.createBindGroup).toHaveBeenCalledOnce();
+    composer.compose([large], 32, 16, 4);
+    expect(device.createBindGroup).toHaveBeenCalledTimes(2);
+    composer.compose(Array.from({ length: 17 }, (_, i) => ({ ...tile, x: i % 8, y: Math.floor(i / 8) })), 32, 12, 4);
+    expect(device.createBindGroup).toHaveBeenCalledTimes(3);
+    const entries = Array.from(device.createBindGroup.mock.calls[2]![0].entries);
+    expect((entries[1]!.resource as GPUBufferBinding).buffer).toBe(created[4]);
+    expect((entries[2]!.resource as GPUBufferBinding).buffer).toBe(created[3]);
+    expect(outputTexture.createView).toHaveBeenCalledOnce();
   });
 
   it('uploads contiguous batched tiles in one write at their byte offsets', () => {

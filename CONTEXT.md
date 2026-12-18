@@ -247,6 +247,24 @@ conversion separate from the fp32 accumulation. The original pipeline
 stays in place for incompatible layouts, cooperative matrices and
 unsupported devices. The ncnn layer owns the replacement pipeline.
 
+On RADV Navi 22 (device 0x73df), the same graph uses 16×4 workgroups
+for the Winograd input transform, 32×1 for its output transform and
+16×2 for packed PReLU and zero padding. These use ncnn's pack4 shaders
+with the graph's fixed channel counts and rank. Spatial dimensions
+remain dynamic for cropped frames. Each replacement keeps the original
+pipeline if creation fails.
+
+For the same Navi 22 graph with shaderFloat16 support, the host extracts
+blob `56` after the first PReLU and pads it once. Each of the 16 hidden
+convolutions combines the inverse Winograd transform, bias and PReLU in
+one dispatch. Each invocation stores its four channels in its own shared
+memory slot before applying the slope. This preserves the fp16 rounding
+of the original convolution output. Only the interior of the padded
+feature map changes, so the one-pixel zero border survives every layer.
+The two Winograd buffers are reused through the final 48-channel layer,
+which keeps ncnn's output transform. Inputs below 24 pixels on either
+axis use the regular extractor so ncnn can select its small-tile path.
+
 The host compares the entire input with the last successful one. A
 Winograd 4×4 tile may couple all four outputs along each axis through
 rounding. The conservative dependency radius is one pixel for the first
@@ -385,6 +403,18 @@ off there (the M tiers stay bit-identical to the f32 build). Measured
 on RX 6750 XT (720p source, GPU timestamps): VL 3.07→1.82 ms, UL
 6.93→3.34 ms, M 1.27→1.25 ms. Pixel difference against the f32 build
 on the golden fixture: RMSE ≈ 0.0004, p99 ≈ 0.0016 (VL/UL); M exact.
+
+**Anime4K horizontal Winograd** — RDNA 2 WebGPU devices with shader-f16
+use F(2,3) on each row of eligible VL and UL hidden convolutions. Each
+input texture supplies both the positive and negative rectified taps
+of a complete 3×3 kernel. The shader generator transforms the weights
+once. Each invocation loads four adjacent values per row and computes
+two adjacent output pixels with four matrix products per row and sign
+instead of six. A 4×8 workgroup still covers 8×8 pixels. Texture loads
+use the usual edge clamping. The first layer, depth expansion, single
+kernels, unsupported layouts and other adapters retain direct convolution.
+Reordering fp16 arithmetic changes rounding. The golden test compares
+the result to the official GLSL reference.
 
 ## Anime4K fast presets
 

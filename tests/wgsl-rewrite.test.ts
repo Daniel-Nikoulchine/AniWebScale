@@ -1,3 +1,4 @@
+import { GENERATED_KERNELS } from '../src/shared/generated-kernels';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anime4kDeviceHasShaderF16,
@@ -240,6 +241,34 @@ fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
 }
 `;
 }
+
+describe('Anime4K horizontal Winograd', () => {
+  const { conv2d1tf, conv2d1tf1, conv2d1tf2 } = GENERATED_KERNELS.CNNSoftUL;
+  const group = [conv2d1tf, conv2d1tf1, conv2d1tf2];
+  const options = { halfMat: true, architecture: 'rdna-2' };
+
+  it('covers an 8 by 8 output block with pairs of horizontal pixels', () => {
+    const code = fuseConvShaders(group, options)!;
+    expect(code).toContain('@workgroup_size(4, 8)');
+    expect(code.match(/textureStore\(/g)).toHaveLength(6);
+    expect(code.match(/textureLoad\(/g)).toHaveLength(36);
+    expect(code.match(/mat4x4h\(/g)).toHaveLength(216);
+    expect(clampTextureLoadCoordinates(code).match(/textureLoad\(\w+, clamp\(/g)).toHaveLength(36);
+  });
+
+  it('keeps the original path for other adapters, full precision and depth expansion', () => {
+    expect(fuseConvShaders(group, { ...options, architecture: 'rdna-3' }))
+      .toBe(fuseConvShaders(group, { halfMat: true }));
+    expect(fuseConvShaders(group, { ...options, halfMat: false })).toBe(fuseConvShaders(group));
+    expect(fuseConvShaders(group, { ...options, expandDepth: true }))
+      .toBe(fuseConvShaders(group, { halfMat: true, expandDepth: true }));
+  });
+
+  it('falls back when one input lacks a complete 3 by 3 neighborhood', () => {
+    const incomplete = [conv2d1tf.replace('pixel.xy, -1, -1', 'pixel.xy, 0, 0'), conv2d1tf1, conv2d1tf2];
+    expect(fuseConvShaders(incomplete, options)).toBe(fuseConvShaders(incomplete, { halfMat: true }));
+  });
+});
 
 describe('conv shader fusion', () => {
   const first = convKernel('out_a', '0.5, 0.25, 0.125, 0.0625, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12', '0.5, -0.5, 0.25, -0.25');

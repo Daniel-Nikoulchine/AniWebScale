@@ -1,3 +1,5 @@
+import { emitWinograd } from './anime4k-winograd';
+
 interface HelperInfo {
   sampledIndex: number;
   neg: boolean;
@@ -11,7 +13,7 @@ interface ConvTerm {
   oy: number;
 }
 
-interface ParsedConvShader {
+export interface ParsedConvShader {
   sampledNames: string[];
   helpers: Map<string, HelperInfo>;
   terms: ConvTerm[];
@@ -69,6 +71,7 @@ function helperExpr(helper: HelperInfo, valueName: string): string {
 interface FuseConvOptions {
   readonly expandDepth?: boolean;
   readonly halfMat?: boolean;
+  readonly architecture?: string;
 }
 
 function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions): string | null {
@@ -130,6 +133,10 @@ function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions):
     parsed.forEach((_, o) => {
       declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
     });
+  }
+  if (options?.halfMat && options.architecture === 'rdna-2' && !options.expandDepth && parsed.length >= 2) {
+    const winograd = emitWinograd(parsed, declarations);
+    if (winograd) return winograd;
   }
   const halfMat = options?.halfMat ?? false;
   const max4Decl = [...relByKey.values()].some(Boolean)

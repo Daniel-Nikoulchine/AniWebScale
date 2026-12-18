@@ -1,6 +1,5 @@
 import { decideCropPaste } from '../shared/realesrgan-frame-decision';
 import { contentRectKey, type ContentRect } from '../shared/realesrgan-letterbox';
-import { planReadback } from '../shared/realesrgan-readback';
 import {
   composeTileResults,
   isSingleFullCoverTile,
@@ -105,33 +104,12 @@ export class RealEsrganPipelineOutput {
   }
 
   private writeRgbaSubview(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, ox: number, oy: number): void {
-    const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
-    const tightRowBytes = width * 4;
-    const origin = { x: ox, y: oy };
-    if (bytesPerRow === tightRowBytes) {
-      this.device.queue.writeTexture(
-        { texture: this.outputTexture, origin },
-        rgba,
-        { bytesPerRow, rowsPerImage: height },
-        [width, height, 1],
-      );
-      return;
-    }
-    const uploadBuffer = this.pool.acquire(bytesPerRow * height);
-    try {
-      const padded = new Uint8Array(uploadBuffer);
-      for (let row = 0; row < height; row += 1) {
-        padded.set(rgba.subarray(row * tightRowBytes, (row + 1) * tightRowBytes), row * bytesPerRow);
-      }
-      this.device.queue.writeTexture(
-        { texture: this.outputTexture, origin },
-        padded,
-        { bytesPerRow, rowsPerImage: height },
-        [width, height, 1],
-      );
-    } finally {
-      this.pool.release(uploadBuffer);
-    }
+    this.device.queue.writeTexture(
+      { texture: this.outputTexture, origin: { x: ox, y: oy } },
+      rgba,
+      { bytesPerRow: width * 4, rowsPerImage: height },
+      [width, height, 1],
+    );
   }
 
   public presentCroppedResult(
@@ -188,7 +166,7 @@ export class RealEsrganPipelineOutput {
   }
 
   private writeBlackRect(x: number, y: number, width: number, height: number): void {
-    const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
+    const bytesPerRow = width * 4;
     const black = new Uint8Array(bytesPerRow * height);
     for (let row = 0; row < height; row += 1) {
       const base = row * bytesPerRow;
@@ -224,13 +202,13 @@ export class RealEsrganPipelineOutput {
       this.stretchNearestNeighbor(planarRgb, width, height);
       return;
     }
-    const { bytesPerRow } = planReadback(width, height, 'rgba8unorm');
+    const bytesPerRow = width * 4;
     const uploadBuffer = this.pool.acquire(bytesPerRow * height);
     try {
-      const padded = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
+      const rgba = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
       this.device.queue.writeTexture(
         { texture: this.outputTexture },
-        padded,
+        rgba,
         { bytesPerRow, rowsPerImage: height },
         [width, height, 1],
       );
@@ -242,10 +220,10 @@ export class RealEsrganPipelineOutput {
   public stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
     const outW = this.outputWidth;
     const outH = this.outputHeight;
-    const { bytesPerRow } = planReadback(outW, outH, 'rgba8unorm');
+    const bytesPerRow = outW * 4;
     const uploadBuffer = this.pool.acquire(bytesPerRow * outH);
     try {
-      const padded = new Uint8Array(uploadBuffer);
+      const rgba = new Uint8Array(uploadBuffer);
       const srcPixels = width * height;
       const sxScale = width / outW;
       const syScale = height / outH;
@@ -260,12 +238,12 @@ export class RealEsrganPipelineOutput {
           const g = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + srcPixels]!)) * 255);
           const b = Math.round(Math.min(1, Math.max(0, planarRgb[srcIdx + 2 * srcPixels]!)) * 255);
           const o = dstOff + x * 4;
-          padded[o] = r; padded[o + 1] = g; padded[o + 2] = b; padded[o + 3] = 255;
+          rgba[o] = r; rgba[o + 1] = g; rgba[o + 2] = b; rgba[o + 3] = 255;
         }
       }
       this.device.queue.writeTexture(
         { texture: this.outputTexture },
-        padded,
+        rgba,
         { bytesPerRow, rowsPerImage: outH },
         [outW, outH, 1],
       );

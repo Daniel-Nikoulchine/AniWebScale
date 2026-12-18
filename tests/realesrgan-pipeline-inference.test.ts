@@ -250,6 +250,27 @@ describe('pipeline frame drain', () => {
     return outputWriter;
   }
 
+  it.each(['success', 'validation', 'encode'])('uses CPU priming only after GPU failure (%s)', async status => {
+    const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => frameResult()) } });
+    const output = stubOutputWriter(pipeline);
+    const claim = makeClaim(pipeline.readbackByteLength);
+    pipeline.device.popErrorScope.mockResolvedValue(status === 'validation' ? { message: 'invalid pass' } : null);
+    pipeline.pass({
+      beginRenderPass: () => {
+        if (status === 'encode') throw new Error('render pass failed');
+        return { setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), end: vi.fn() };
+      },
+      copyTextureToBuffer: (_source: unknown, target: { buffer: GPUBuffer }) => {
+        Object.assign(target.buffer, claim.buffer);
+      },
+    });
+    pipeline.afterSubmit();
+    await vi.waitFor(() => expect(output.writeRgbaResult).toHaveBeenCalledOnce());
+    expect(output.stretchNearestNeighbor).toHaveBeenCalledTimes(status === 'success' ? 0 : 1);
+    expect(pipeline.device.popErrorScope).toHaveBeenCalledOnce();
+    pipeline.destroy();
+  });
+
   it('early stale-skip releases the slot without touching the pool or host work', async () => {
     const pipeline = buildPipeline();
     const outputWriter = stubOutputWriter(pipeline);

@@ -65,7 +65,7 @@ class Conv2d{
       members.push(candidate);
     }
     if(members.length<2)return null;
-    const fused=policy.fuseConvShaders(members.map(member=>member.shaderWGSL),{halfMat:deviceHalfMat(this.device)});
+    const fused=policy.fuseConvShaders(members.map(member=>member.shaderWGSL),{halfMat:deviceHalfMat(this.device),architecture:this.device.adapterInfo?.architecture});
     if(!fused)return null;
     const group={members:members,fusedShader:fused,inputs:this.inputTextures};
     members.forEach(member=>{member._group=group;member._groupChecked=true;});

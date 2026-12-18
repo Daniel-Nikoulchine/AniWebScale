@@ -108,8 +108,9 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         ex.set_workspace_vkallocator(runtime.blob_allocator());
         ex.set_staging_vkallocator(runtime.staging_allocator());
         ex.input("data", in_gpu_pre);
-        int ret = ex.extract(anime ? "105" : "output", out_gpu, cmd);
-        if (ret != 0) { outcome.error = "extractor extract failed"; set_stage("upload"); return false; }
+        const bool fused = anime && runtime.hidden() && iw >= 24 && ih >= 24 &&
+            runtime.hidden()->record(ex, cmd, topt, out_gpu);
+        if (!fused && ex.extract(anime ? "105" : "output", out_gpu, cmd) != 0) { outcome.error = "extractor extract failed"; set_stage("upload"); return false; }
     }
     const int pw = anime ? target_w : (fw > 0 ? fw : out_gpu.w);
     const int ph = anime ? target_h : (fh > 0 ? fh : out_gpu.h);

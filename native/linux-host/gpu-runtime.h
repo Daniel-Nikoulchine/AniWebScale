@@ -10,6 +10,7 @@
 #if NCNN_VULKAN
 #include "pipelinecache.h"
 #include "animevideo-output.h"
+#include "animevideo-hidden.h"
 #endif
 
 namespace ncnn {
@@ -65,6 +66,7 @@ public:
     double fp32_min_scale() const { return fp32_min_scale_; }
 
 #if NCNN_VULKAN
+    const AnimeVideoHidden* hidden() const { return hidden_.get(); }
     AnimeVideoOutput* animevideo() const { return animevideo_.get(); }
     ncnn::Pipeline* postproc() const { return postproc_; }
     ncnn::Pipeline* preproc() const { return preproc_; }
@@ -86,6 +88,7 @@ private:
     ncnn::VkAllocator* blob_ = nullptr;
     ncnn::VkAllocator* staging_ = nullptr;
 #if NCNN_VULKAN
+    std::unique_ptr<AnimeVideoHidden> hidden_;
     std::unique_ptr<AnimeVideoOutput> animevideo_;
     ncnn::Pipeline* postproc_ = nullptr;
     ncnn::Pipeline* preproc_ = nullptr;

@@ -988,20 +988,16 @@ describe('RealEsrganPipelineOutput', () => {
     expect(writeTexture.mock.calls[0]?.[3]).toEqual([64, 3, 1]);
   });
 
-  it('pads rows to the 256 byte alignment for a narrow RGBA result', () => {
-    const { output, writeTexture } = makePipelineOutput({ outputWidth: 32, outputHeight: 2 });
-    const rgba = new Uint8Array(32 * 2 * 4);
-    for (let i = 0; i < rgba.length; i += 1) rgba[i] = i % 256;
+  it('uploads odd-width RGBA subviews directly with tight rows', () => {
+    const { output, writeTexture } = makePipelineOutput({ outputWidth: 33, outputHeight: 2 });
+    const rgba = new Uint8Array(268).subarray(4);
 
-    output.writeRgbaResult(rgba, 32, 2);
+    output.writeRgbaResult(rgba, 33, 2);
 
-    const expected = new Uint8Array(512);
-    expected.set(rgba.subarray(0, 128), 0);
-    expected.set(rgba.subarray(128, 256), 256);
     expect(writeTexture).toHaveBeenCalledOnce();
-    expect(Array.from(writeTexture.mock.calls[0]?.[1] as Uint8Array)).toEqual(Array.from(expected));
-    expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 256, rowsPerImage: 2 });
-    expect(writeTexture.mock.calls[0]?.[3]).toEqual([32, 2, 1]);
+    expect(writeTexture.mock.calls[0]?.[1]).toBe(rgba);
+    expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 132, rowsPerImage: 2 });
+    expect(writeTexture.mock.calls[0]?.[3]).toEqual([33, 2, 1]);
   });
 
   it('pastes a cropped result and fills the bars only when the crop key changes', () => {
@@ -1140,10 +1136,10 @@ describe('RealEsrganPipelineOutput', () => {
     expect(Array.from(source.subarray(0, 16))).toEqual([
       255, 0, 128, 255, 255, 0, 128, 255, 0, 255, 64, 255, 0, 255, 64, 255,
     ]);
-    expect(Array.from(source.subarray(256, 272))).toEqual([
+    expect(Array.from(source.subarray(16, 32))).toEqual([
       128, 0, 255, 255, 128, 0, 255, 255, 255, 64, 0, 255, 255, 64, 0, 255,
     ]);
-    expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 256, rowsPerImage: 2 });
+    expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 16, rowsPerImage: 2 });
     expect(writeTexture.mock.calls[0]?.[3]).toEqual([4, 2, 1]);
   });
 

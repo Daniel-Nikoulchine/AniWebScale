@@ -112,6 +112,8 @@ export class RealEsrganGpuComposer {
   private readonly outputTexture: GPUTexture;
   private readonly computePipeline: GPUComputePipeline;
   private readonly bindGroupLayout: GPUBindGroupLayout;
+  private bindGroup: GPUBindGroup | null = null;
+  private readonly outputView: GPUTextureView;
   private readonly paramsBuffer: GPUBuffer;
   private descBuffer: GPUBuffer | null = null;
   private descCapacity = 0;
@@ -130,6 +132,7 @@ export class RealEsrganGpuComposer {
   private constructor(device: GPUDevice, outputTexture: GPUTexture) {
     this.device = device;
     this.outputTexture = outputTexture;
+    this.outputView = outputTexture.createView();
     const module = device.createShaderModule({ label: 'RealESRGAN compose', code: composeWGSL });
     this.bindGroupLayout = device.createBindGroupLayout({
       label: 'RealESRGAN compose',
@@ -212,20 +215,20 @@ export class RealEsrganGpuComposer {
     this.device.queue.writeBuffer(this.paramsBuffer, 0, new Uint32Array([outWidth, outHeight, tiles.length, 0]));
     this.device.queue.writeBuffer(descBuffer, 0, descs);
 
-    const bindGroup = this.device.createBindGroup({
+    this.bindGroup ??= this.device.createBindGroup({
       label: 'RealESRGAN compose',
       layout: this.bindGroupLayout,
       entries: [
         { binding: 0, resource: { buffer: this.paramsBuffer } },
         { binding: 1, resource: { buffer: descBuffer } },
         { binding: 2, resource: { buffer: dataBuffer } },
-        { binding: 3, resource: this.outputTexture.createView() },
+        { binding: 3, resource: this.outputView },
       ],
     });
     const encoder = this.device.createCommandEncoder({ label: 'RealESRGAN compose' });
     const pass = encoder.beginComputePass({ label: 'RealESRGAN compose' });
     pass.setPipeline(this.computePipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, this.bindGroup);
     pass.dispatchWorkgroups(
       Math.ceil(outWidth / WORKGROUP_SIZE_X),
       Math.ceil(outHeight / WORKGROUP_SIZE_Y),
@@ -238,6 +241,7 @@ export class RealEsrganGpuComposer {
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.bindGroup = null;
     this.paramsBuffer.destroy();
     this.descBuffer?.destroy();
     this.dataBuffer?.destroy();
@@ -245,6 +249,7 @@ export class RealEsrganGpuComposer {
 
   private ensureDescBuffer(tileCount: number): void {
     if (this.descCapacity >= tileCount) return;
+    this.bindGroup = null;
     this.descBuffer?.destroy();
     this.descCapacity = Math.max(tileCount, this.descCapacity * 2, 16);
     this.descBuffer = this.device.createBuffer({
@@ -256,6 +261,7 @@ export class RealEsrganGpuComposer {
 
   private ensureDataBuffer(floatCount: number): void {
     if (this.dataCapacity >= floatCount) return;
+    this.bindGroup = null;
     this.dataBuffer?.destroy();
     this.dataCapacity = Math.max(floatCount, this.dataCapacity * 2);
     this.dataBuffer = this.device.createBuffer({

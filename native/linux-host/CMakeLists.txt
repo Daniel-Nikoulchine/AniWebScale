@@ -56,7 +56,7 @@ set(SHADER_COMMON_BODIES
 )
 
 set(SHADER_HEADERS "")
-foreach(shader_name IN ITEMS animevideo_gemm animevideo_output realesrgan_spike_postproc realesrgan_spike_preproc realesrgan_spike_preproc_f32 realesrgan_spike_postproc_f32 realesrgan_spike_preproc_down2 srvgg_conv srvgg_tail srvgg_conv_tiled srvgg_traffic)
+foreach(shader_name IN ITEMS animevideo_hidden animevideo_gemm animevideo_output realesrgan_spike_postproc realesrgan_spike_preproc realesrgan_spike_preproc_f32 realesrgan_spike_postproc_f32 realesrgan_spike_preproc_down2 srvgg_conv srvgg_tail srvgg_conv_tiled srvgg_traffic)
     set(spv "${SHADER_GEN_DIR}/${shader_name}.spv")
     set(hex_header "${SHADER_GEN_DIR}/${shader_name}.comp.hex.h")
     set(shader_defines "")
@@ -90,6 +90,7 @@ add_executable(aniwebscale-ncnn-host
     http-transport.cpp
     gpu-runtime.cpp
     animevideo-output.cpp
+    animevideo-hidden.cpp
     gpu-frame.cpp
     tiled-composer.cpp
     srvgg-vulkan.cpp

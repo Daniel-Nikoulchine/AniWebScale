@@ -25,7 +25,7 @@ describe('shouldRetryNativeRunner', () => {
 
 function fakeRunner(tag: string): RealEsrganInferenceRunner {
   return {
-    kind: tag.startsWith('native') ? 'native' : tag.startsWith('wgpu') ? 'wgpu' : 'worker',
+    kind: tag.startsWith('native') ? 'native' : 'wgpu',
     runFrame: async () => ({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 }),
   };
 }
@@ -124,7 +124,7 @@ describe('RealEsrganRunnerBroker', () => {
     const second = await h.broker.resolveRunner();
     expect(first).toBe(h.wgpu);
     expect(second).not.toBe(first);
-    expect(await second!.runFrame('model', null, 1, 1, new Float32Array(3)))
+    expect(await second!.runFrame(1, 1, new Float32Array(3)))
       .toEqual({ data: new Uint8Array([255, 0, 0, 255]), width: 1, height: 1 });
   });
 

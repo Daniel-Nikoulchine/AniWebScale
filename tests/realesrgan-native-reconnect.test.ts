@@ -13,10 +13,10 @@ it('refreshes the endpoint after the native host restarts on a new port', async 
       return new Response(new Uint8Array(64).fill(255), { status: 200, headers: { 'X-Frame-Width': '4', 'X-Frame-Height': '4' } });
     },
   });
-  expect(await client!.runFrameRgba('model', 1, 1, new Uint8Array(4))).toMatchObject({ width: 4, height: 4 });
+  expect(await client!.runFrameRgba(1, 1, new Uint8Array(4))).toMatchObject({ width: 4, height: 4 });
   hostPort = 17002;
-  await expect(client!.runFrameRgba('model', 1, 1, new Uint8Array(4))).rejects.toThrow('Failed to fetch');
-  const retry = await client!.runFrameRgba('model', 1, 1, new Uint8Array(4))
+  await expect(client!.runFrameRgba(1, 1, new Uint8Array(4))).rejects.toThrow('Failed to fetch');
+  const retry = await client!.runFrameRgba(1, 1, new Uint8Array(4))
     .then(frame => ({ ok: true, width: frame.width, height: frame.height }), error => ({ ok: false, error: error.message }));
   expect(retry).toEqual({ ok: true, width: 4, height: 4 });
   expect(requests.map(url => new URL(url).port)).toEqual(['17001', '17001', '17002']);
@@ -46,12 +46,12 @@ it('reconnects using real HTTP sockets after port rotation', async () => {
     resolveEndpoint: async () => ({ ok: true, port: endpointPort, token: 'test-token' }),
   });
   try {
-    const before = await client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+    const before = await client!.runFrameRgba(1, 1, new Uint8Array(4));
     expect(Array.from(before.data)).toEqual(Array(64).fill(255));
     await closeServer(oldHost.server);
     endpointPort = newHost.port;
-    await expect(client!.runFrameRgba('model', 1, 1, new Uint8Array(4))).rejects.toThrow('fetch failed');
-    const after = await client!.runFrameRgba('model', 1, 1, new Uint8Array(4))
+    await expect(client!.runFrameRgba(1, 1, new Uint8Array(4))).rejects.toThrow('fetch failed');
+    const after = await client!.runFrameRgba(1, 1, new Uint8Array(4))
       .then(frame => ({ ok: true, width: frame.width }), error => ({ ok: false, error: error.message }));
     expect(after).toEqual({ ok: true, width: 4 });
   } finally {
@@ -76,15 +76,15 @@ it('does not discard a fresh endpoint when an older in-flight request fails late
     .mockRejectedValue(new Error('Fresh endpoint must remain cached'));
   const client = await RealEsrganNativeVulkanClient.create({ resolveEndpoint, fetchImpl });
   if (!client) throw new Error('Expected a native client');
-  const first = client.runFrameRgba('model', 1, 1, new Uint8Array(4)).catch(error => error);
-  const second = client.runFrameRgba('model', 1, 1, new Uint8Array(4)).catch(error => error);
+  const first = client.runFrameRgba(1, 1, new Uint8Array(4)).catch(error => error);
+  const second = client.runFrameRgba(1, 1, new Uint8Array(4)).catch(error => error);
   await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
   rejectFirst(new TypeError('Connection refused'));
   expect(await first).toMatchObject({ code: 'native-frame-failed' });
-  await expect(client.runFrameRgba('model', 1, 1, new Uint8Array(4))).resolves.toMatchObject({ width: 4 });
+  await expect(client.runFrameRgba(1, 1, new Uint8Array(4))).resolves.toMatchObject({ width: 4 });
   rejectSecond(new TypeError('Old connection failed late'));
   expect(await second).toMatchObject({ code: 'native-frame-failed' });
-  await expect(client.runFrameRgba('model', 1, 1, new Uint8Array(4))).resolves.toMatchObject({ width: 4 });
+  await expect(client.runFrameRgba(1, 1, new Uint8Array(4))).resolves.toMatchObject({ width: 4 });
   expect(resolveEndpoint).toHaveBeenCalledTimes(2);
   expect(fetchImpl.mock.calls[3][0]).toContain(':17002/');
 });

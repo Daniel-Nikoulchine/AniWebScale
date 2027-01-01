@@ -117,7 +117,7 @@ ${stores}
 }
 
 const frameParams = `struct Params {
-  width: u32, height: u32, stride: u32, textureInput: u32,
+  width: u32, height: u32, stride: u32, padding: u32,
   crop: vec2u, featurePitch: u32, featureSize: u32,
   ${regionParams}
 }`;
@@ -135,11 +135,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let idx = gid.y * p.width + gid.x;
   let px = src[(gid.y + p.crop.y) * p.stride + gid.x + p.crop.x];
   let rgb = vec3u(px, px >> 8u, px >> 16u) & vec3u(255u);
-  if (p.textureInput != 0u) {
-    dst[idx] = vec4<${t}>(vec4f(normalized[rgb.x], normalized[rgb.y], normalized[rgb.z], 0.0));
-  } else {
-    dst[idx] = vec4<${t}>(vec4f(vec3f(rgb) * (1.0 / 255.0), 0.0));
-  }
+  dst[idx] = vec4<${t}>(vec4f(normalized[rgb.x], normalized[rgb.y], normalized[rgb.z], 0.0));
 }
 `;
 }
@@ -463,12 +459,8 @@ export class RealEsrganWgpuEngine {
     this.texturePipeline = await makeAuto('wgpu-sr texture', finalWGSL(this.half, true));
   }
 
-  public runRgba(rgba: Uint8Array, width: number, height: number): Promise<WgslSrFrameResult> {
-    return this.enqueue(() => this.runFrameInner(rgba, null, width, height));
-  }
-
   public runPlanar(planar: Float32Array, width: number, height: number): Promise<WgslSrFrameResult> {
-    return this.enqueue(() => this.runFrameInner(null, planar, width, height));
+    return this.enqueue(() => this.runFrameInner(planar, width, height));
   }
 
   private enqueue<T>(work: () => T | Promise<T>): Promise<T> {
@@ -489,7 +481,7 @@ export class RealEsrganWgpuEngine {
     onSubmitted?: () => void,
   ): Promise<void> {
     const submitted = await this.enqueue(() => {
-      this.dispatch(crop.width, crop.height, null, null, { pixels, output, crop, changed });
+      this.dispatch(crop.width, crop.height, null, { pixels, output, crop, changed });
       const completion = this.device.queue.onSubmittedWorkDone();
       onSubmitted?.();
       return { completion };
@@ -498,12 +490,11 @@ export class RealEsrganWgpuEngine {
   }
 
   private async runFrameInner(
-    rgba: Uint8Array | null,
-    planar: Float32Array | null,
+    planar: Float32Array,
     width: number,
     height: number,
   ): Promise<WgslSrFrameResult> {
-    const { readback } = this.dispatch(width, height, rgba, planar, null);
+    const { readback } = this.dispatch(width, height, planar, null);
     const { staging } = readback!;
     await staging.mapAsync(GPUMapMode.READ);
     try {
@@ -532,7 +523,6 @@ export class RealEsrganWgpuEngine {
   private dispatch(
     width: number,
     height: number,
-    rgba: Uint8Array | null,
     planar: Float32Array | null,
     target: TextureTarget | null,
   ): SizeConfig {
@@ -556,10 +546,10 @@ export class RealEsrganWgpuEngine {
     const radius = WGSL_SR_LAYERS.length;
     const outputRadius = transformed ? radius * 2 - 1 : radius;
     const params = new Uint32Array(UNIFORM_STRIDE_BYTES / 4);
-    params.set([width, height, target ? target.output.width / 4 : width, target ? 1 : 0, crop.x, crop.y,
+    params.set([width, height, target ? target.output.width / 4 : width, 0, crop.x, crop.y,
       config.featurePitch, config.featureSize]);
     const region = writeRegions(params, 8, crop, changed, outputRadius);
-    if (!target) device.queue.writeBuffer(config.upload, 0, (rgba ?? planar) as BufferSource);
+    if (!target) device.queue.writeBuffer(config.upload, 0, planar as BufferSource);
     device.queue.writeBuffer(config.convertParams, 0, params);
     const encoder = device.createCommandEncoder({ label: 'wgpu-sr frame' });
     const pan = 'regions' in changed ? changed.pan : 'reuse' in changed ? changed : null;
@@ -582,8 +572,8 @@ export class RealEsrganWgpuEngine {
       }
     }
     const pass = encoder.beginComputePass({ label: 'wgpu-sr frame' });
-    pass.setPipeline(planar ? this.convertPlanarPipeline! : this.convertRgbaPipeline!);
-    pass.setBindGroup(0, planar ? config.convertPlanarBindGroup : config.convertRgbaBindGroup(target?.pixels ?? config.upload));
+    pass.setPipeline(target ? this.convertRgbaPipeline! : this.convertPlanarPipeline!);
+    pass.setBindGroup(0, target ? config.convertRgbaBindGroup(target.pixels) : config.convertPlanarBindGroup);
     pass.dispatchWorkgroups(Math.ceil(width / WORKGROUP_X), Math.ceil(height / WORKGROUP_Y));
     const largeShape = this.half && pan?.dx ? this.strip : this.dense;
     WGSL_SR_LAYERS.forEach((layer, layerIndex) => {

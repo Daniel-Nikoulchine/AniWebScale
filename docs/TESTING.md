@@ -89,8 +89,8 @@ including warmup frames and all letterbox transitions. Reading back each
 output between frames can change GPU clock behavior, so use the regular
 reports for timing.
 
-The WebGPU correctness run also checks two direct runner inputs, packed
-RGBA and planar RGB, against their respective baseline outputs. See
+The WebGPU correctness run also checks direct planar RGB runner input
+against its baseline output. See
 `bufferHashes` for dimensions and hashes. FP16 cases use even heights
 because the original three-channel FP16 input binding has a byte count
 indivisible by four when both dimensions are odd. The improved engine

@@ -9,12 +9,10 @@ export interface RealEsrganFrameResult {
   precision?: RealEsrganPrecision;
 }
 
-type RealEsrganRunnerKind = 'worker' | 'native' | 'wgpu';
+type RealEsrganRunnerKind = 'native' | 'wgpu';
 
 export interface RealEsrganInferenceRunner {
   runFrame(
-    modelUrl: string,
-    modelUrlFp16: string | null,
     width: number,
     height: number,
     data: Float32Array,
@@ -22,16 +20,6 @@ export interface RealEsrganInferenceRunner {
     targetHeight?: number,
   ): Promise<RealEsrganFrameResult>;
   runFrameRgba?(
-    modelUrl: string,
-    width: number,
-    height: number,
-    data: Uint8Array,
-    targetWidth?: number,
-    targetHeight?: number,
-  ): Promise<RealEsrganFrameResult>;
-  runFrameRgbaInput?(
-    modelUrl: string,
-    modelUrlFp16: string | null,
     width: number,
     height: number,
     data: Uint8Array,

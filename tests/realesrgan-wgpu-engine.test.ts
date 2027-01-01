@@ -126,8 +126,8 @@ describe('RealEsrganWgpuEngine', () => {
     const { device, dispatches } = makeFakeDevice({ half: true, stagingBytes });
     const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
     expect(engine).not.toBeNull();
-    const rgba = new Uint8Array(4 * width * height).fill(128);
-    const result = await engine!.runRgba(rgba, width, height);
+    const planar = new Float32Array(3 * width * height).fill(0.5);
+    const result = await engine!.runPlanar(planar, width, height);
     expect(result.width).toBe(width * 4);
     expect(result.height).toBe(height * 4);
     expect(result.data).toEqual(stagingBytes);

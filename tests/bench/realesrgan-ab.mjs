@@ -383,15 +383,13 @@ async function measure({ width, height, iterations, warmup, fp32, endpoint, prev
       const rgba = Uint8Array.from({ length: count * 4 }, (_, i) => (i * 53 + (i >> 5)) & 255);
       const planar = Float32Array.from({ length: count * 3 }, (_, i) =>
         rgba[(i % count) * 4 + Math.floor(i / count)] / 255);
-      const packed = await runner.runFrameRgbaInput('model', null, w, h, rgba);
-      const channels = await runner.runFrame('model', null, w, h, planar);
-      for (const [format, result] of Object.entries({ packed, channels })) {
-        if (result.width !== 4 * w || result.height !== 4 * h || result.data.length !== count * 64) {
-          throw new Error('Unexpected WebGPU buffer dimensions');
-        }
-        const digest = await crypto.subtle.digest('SHA-256', result.data);
-        bufferHashes[`${w}x${h}-${format}`] = new Uint8Array(digest).toHex();
+      const modelArguments = runner.runFrame.length > 3 ? ['model', null] : [];
+      const result = await runner.runFrame(...modelArguments, w, h, planar);
+      if (result.width !== 4 * w || result.height !== 4 * h || result.data.length !== count * 64) {
+        throw new Error('Unexpected WebGPU buffer dimensions');
       }
+      const digest = await crypto.subtle.digest('SHA-256', result.data);
+      bufferHashes[`${w}x${h}-channels`] = new Uint8Array(digest).toHex();
     }
     if (errors.length) throw new Error(JSON.stringify(errors));
   }

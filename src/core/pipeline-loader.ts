@@ -1,7 +1,6 @@
 import { createGeneratedPipelineClass } from '../shared/anime4k-pipelines';
 import { REALESRGAN_CLASS_TO_MODEL_FILE } from '../shared/realesrgan-models';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner-broker';
-import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganRunnerBinding } from './realesrgan-pipeline';
 import type { GeneratedKernelSet, PipelineConstructor } from './pipeline-types';
 import { log } from '../utils/logger';
@@ -51,23 +50,19 @@ const localLoaders: Record<string, ConstructorLoader> = {
 type PipelineLoader = (className: string, device?: GPUDevice) => Promise<PipelineConstructor | null>;
 
 function createPipelineLoader(): PipelineLoader {
-  const modelAssetsCache = new Map<string, Promise<RealEsrganModelAssets>>();
   const constructorCache = new Map<string, PipelineConstructor>();
   let realEsrganModules: Promise<{
     pipeline: typeof import('./realesrgan-pipeline');
     broker: ReturnType<typeof import('./realesrgan-runner-broker').createProductionBroker>;
-    assets: typeof import('./realesrgan-model-assets');
   }> | null = null;
 
   function loadRealEsrganModules() {
     realEsrganModules ??= Promise.all([
       import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-pipeline'),
       import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-runner-broker'),
-      import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-model-assets'),
-    ]).then(([pipeline, broker, assets]) => ({
+    ]).then(([pipeline, broker]) => ({
       pipeline,
       broker: broker.createProductionBroker(),
-      assets,
     })).catch(error => {
       realEsrganModules = null;
       throw error;
@@ -75,49 +70,30 @@ function createPipelineLoader(): PipelineLoader {
     return realEsrganModules;
   }
 
-  function realEsrganLoader(className: string): ConstructorLoader {
-    return async device => {
-      const modules = await loadRealEsrganModules();
-      let assets: RealEsrganModelAssets | null = null;
-      try {
-        let modelAssets = modelAssetsCache.get(className);
-        if (!modelAssets) {
-          modelAssets = Promise.resolve().then(() => modules.assets.loadRealEsrganModelAssets(className, {
-            resolveUrl: path => chrome.runtime.getURL(path),
-          }));
-          void modelAssets.catch(() => modelAssetsCache.delete(className));
-          modelAssetsCache.set(className, modelAssets);
-        }
-        assets = await modelAssets;
-      } catch (error) {
-        log.warn('[RealESRGAN] model assets unavailable; pipeline runs without a runner', error);
+  const realEsrganLoader: ConstructorLoader = async device => {
+    const modules = await loadRealEsrganModules();
+    let runner: RealEsrganInferenceRunner | null = null;
+    try {
+      runner = await modules.broker.resolveRunner(device);
+    } catch (error) {
+      log.warn('[RealESRGAN] runner resolution failed; pipeline runs without a runner', error);
+    }
+    const binding: RealEsrganRunnerBinding | null = runner
+      ? {
+        runner,
+        onRunnerDead: dead => modules.broker.markRunnerDead(dead),
       }
-      let runner: RealEsrganInferenceRunner | null = null;
-      if (assets) {
-        try {
-          runner = await modules.broker.resolveRunner(device);
-        } catch (error) {
-          log.warn('[RealESRGAN] runner resolution failed; pipeline runs without a runner', error);
-        }
-      }
-      const binding: RealEsrganRunnerBinding | null = runner && assets
-        ? {
-          runner,
-          modelAssets: assets,
-          onRunnerDead: dead => modules.broker.markRunnerDead(dead),
-        }
-        : null;
-      return modules.pipeline.createRealEsrganPipelineClass(binding);
-    };
-  }
+      : null;
+    return modules.pipeline.createRealEsrganPipelineClass(binding);
+  };
 
   const realEsrganLoaders: Record<string, ConstructorLoader> = Object.fromEntries(
-    Object.keys(REALESRGAN_CLASS_TO_MODEL_FILE).map(className => [className, realEsrganLoader(className)]),
+    Object.keys(REALESRGAN_CLASS_TO_MODEL_FILE).map(className => [className, realEsrganLoader]),
   );
 
   return async function loadPipelineConstructor(className: string, device?: GPUDevice): Promise<PipelineConstructor | null> {
-    const realEsrganLoader = realEsrganLoaders[className];
-    if (realEsrganLoader) return realEsrganLoader(device);
+    const loadRealEsrgan = realEsrganLoaders[className];
+    if (loadRealEsrgan) return loadRealEsrgan(device);
 
     const cached = constructorCache.get(className);
     if (cached) return cached;

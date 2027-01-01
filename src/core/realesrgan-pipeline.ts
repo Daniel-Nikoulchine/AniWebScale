@@ -38,7 +38,6 @@ import {
 } from '../shared/realesrgan-error-codes';
 import type { RealEsrganStagingSlots, RealEsrganStagingClaim } from './realesrgan-staging-slots';
 import type { RealEsrganInferenceRunner, RealEsrganFrameResult } from './realesrgan-runner';
-import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import { RealEsrganFrameJobRunner } from './realesrgan-frame-job';
 import { RealEsrganRunnerGuard } from './realesrgan-runner-guard';
 import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './pipeline-types';
@@ -136,7 +135,6 @@ export function createRealEsrganPipelineClass(
     private packedFrame = 0;
     private textureCompletion = Promise.resolve();
     private runner: RealEsrganInferenceRunner | null;
-    private readonly modelAssets: RealEsrganModelAssets | null;
     private readonly runnerGuard = new RealEsrganRunnerGuard({
       onTimeout: (attempt, max, error) => {
         log.warn(formatRealEsrganError(REALESRGAN_ERROR_CODES.WORKER_TIMEOUT,
@@ -225,7 +223,6 @@ export function createRealEsrganPipelineClass(
         )
         : null;
       this.runner = binding?.runner ?? null;
-      this.modelAssets = binding?.modelAssets ?? null;
       this.onRunnerDead = binding?.onRunnerDead ?? null;
       const maxFrameDim = this.runner?.maxFrameDim;
       if (maxFrameDim !== undefined
@@ -237,8 +234,7 @@ export function createRealEsrganPipelineClass(
         this.runner.onFramePath = path => {
           log.info('[RealESRGAN] runner composition path:', path);
         };
-        const kind = this.runner.kind ?? 'worker';
-        log.info(`[RealESRGAN] pipeline runner=${kind} depth=${this.inferenceDepth()} `
+        log.info(`[RealESRGAN] pipeline runner=${this.runner.kind ?? 'unknown'} depth=${this.inferenceDepth()} `
           + `infer=${this.inferenceWidth}x${this.inferenceHeight}`);
       }
     }
@@ -362,9 +358,7 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private async runWorkerInference(
-      modelUrl: string,
-      modelUrlFp16: string | null,
+    private async runPlanarFrame(
       inputRgb: Float32Array,
       width: number,
       height: number,
@@ -376,31 +370,11 @@ export function createRealEsrganPipelineClass(
         throw new Error('RealESRGAN runner binding is unavailable.');
       }
       return this.runnerGuard.guard(() => runner.runFrame(
-        modelUrl, modelUrlFp16, width, height, inputRgb,
-        targetWidth, targetHeight,
-      ));
-    }
-
-    private async runWorkerRgbaFrame(
-      modelUrl: string,
-      modelUrlFp16: string | null,
-      rgba: Uint8Array,
-      width: number,
-      height: number,
-      targetWidth: number,
-      targetHeight: number,
-    ): Promise<RealEsrganFrameResult> {
-      const runner = this.runner;
-      if (!runner || typeof runner.runFrameRgbaInput !== 'function') {
-        throw new Error('RealESRGAN worker RGBA runner binding is unavailable.');
-      }
-      return this.runnerGuard.guard(() => runner.runFrameRgbaInput!(
-        modelUrl, modelUrlFp16, width, height, rgba, targetWidth, targetHeight,
+        width, height, inputRgb, targetWidth, targetHeight,
       ));
     }
 
     private async runNativeRgbaFrame(
-      modelUrl: string,
       rgba: Uint8Array,
       width: number,
       height: number,
@@ -413,7 +387,7 @@ export function createRealEsrganPipelineClass(
       }
       return this.nativeCache.run(rgba, width, height, targetWidth, targetHeight,
         () => this.runnerGuard.guard(() => runner.runFrameRgba!(
-          modelUrl, width, height, rgba, targetWidth, targetHeight,
+          width, height, rgba, targetWidth, targetHeight,
         )),
       );
     }
@@ -486,16 +460,12 @@ export function createRealEsrganPipelineClass(
         return;
       }
       const pixels = this.inferenceWidth * this.inferenceHeight;
-      const workerRgba = this.runner?.kind === 'worker'
-        && typeof this.runner.runFrameRgbaInput === 'function';
       const inputPlan = planInferenceInput({
         hasRunner: this.runner !== null,
-        hasModelUrl: this.modelAssets !== null,
         rgbaCapable: typeof this.runner?.runFrameRgba === 'function',
-        workerRgba,
         primed: this.firstResultLanded,
       });
-      const useFastRgba = inputPlan === 'tight-rgba' || inputPlan === 'worker-rgba';
+      const useFastRgba = inputPlan === 'tight-rgba';
       let readbackBytes: ArrayBuffer | null = null;
       let inputRgbBuffer: ArrayBuffer | null = null;
       let tightRgbaBuffer: ArrayBuffer | null = null;
@@ -553,7 +523,7 @@ export function createRealEsrganPipelineClass(
         outcome.stage = 'still';
         const hashBytes = inferRgba ?? (inferPlanar ? new Uint8Array(inferPlanar.buffer) : null);
         if (!hashBytes) throw new Error('RealESRGAN drain has no hashable inference input.');
-        if (inputPlan !== 'tight-rgba' && shouldHoldPresentedResult({
+        if (!useFastRgba && shouldHoldPresentedResult({
           stillTracker: this.stillTracker,
           hashBytes,
           geometryKey: stillframeGeometryKey(inferW, inferH, crop),
@@ -583,12 +553,10 @@ export function createRealEsrganPipelineClass(
         outcome.stage = 'infer';
         const runnerPath = selectRunnerPath({
           runner: this.runner,
-          modelUrl: this.modelAssets?.dynamicUrl ?? null,
           rgba: inferRgba,
           planar: inferPlanar,
-          workerRgba,
         });
-        if (runnerPath.kind === 'runner-rgba' || runnerPath.kind === 'worker-rgba' || runnerPath.kind === 'runner-planar') {
+        if (runnerPath.kind !== 'none') {
           await this.drainRunnerFrame(outcome, runnerPath, frame, inferW, inferH, targetW, targetH, crop, cropActive);
         }
       } catch (error) {
@@ -675,7 +643,7 @@ export function createRealEsrganPipelineClass(
 
     private async drainRunnerFrame(
       outcome: DrainOutcome,
-      runnerPath: Extract<ReturnType<typeof selectRunnerPath>, { kind: 'runner-rgba' | 'worker-rgba' | 'runner-planar' }>,
+      runnerPath: Extract<ReturnType<typeof selectRunnerPath>, { kind: 'runner-rgba' | 'runner-planar' }>,
       frame: number,
       inferW: number,
       inferH: number,
@@ -685,20 +653,9 @@ export function createRealEsrganPipelineClass(
       cropActive: boolean,
     ): Promise<void> {
       outcome.inferUsedRunner = true;
-      const modelAssets = this.modelAssets;
-      if (!modelAssets) {
-        throw new Error('RealESRGAN runner binding has no model assets.');
-      }
-      const frameModelUrl = modelAssets.dynamicUrl;
-      const frameModelUrlFp16: string | null = null;
-      let result: RealEsrganFrameResult;
-      if (runnerPath.kind === 'runner-rgba') {
-        result = await this.runNativeRgbaFrame(frameModelUrl, runnerPath.rgba, inferW, inferH, targetW, targetH);
-      } else if (runnerPath.kind === 'worker-rgba') {
-        result = await this.runWorkerRgbaFrame(frameModelUrl, frameModelUrlFp16, runnerPath.rgba, inferW, inferH, targetW, targetH);
-      } else {
-        result = await this.runWorkerInference(frameModelUrl, frameModelUrlFp16, runnerPath.planar, inferW, inferH, targetW, targetH);
-      }
+      const result = runnerPath.kind === 'runner-rgba'
+        ? await this.runNativeRgbaFrame(runnerPath.rgba, inferW, inferH, targetW, targetH)
+        : await this.runPlanarFrame(runnerPath.planar, inferW, inferH, targetW, targetH);
       const targeted = targetW > 0 && targetH > 0;
       const expW = targeted ? targetW : inferW * 4;
       const expH = targeted ? targetH : inferH * 4;

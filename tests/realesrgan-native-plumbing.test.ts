@@ -101,7 +101,7 @@ describe('native client RGBA fast path', () => {
     respondHeight = 513;
     respondBody = checkRgba(respondWidth, respondHeight);
     const client = await createClient();
-    const result = await client.runFrameRgba('model', 320, 180, checkRgba(320, 180), respondWidth, respondHeight);
+    const result = await client.runFrameRgba(320, 180, checkRgba(320, 180), respondWidth, respondHeight);
     expect(result.width).toBe(respondWidth);
     expect(result.height).toBe(respondHeight);
     expect(Buffer.from(result.data).equals(respondBody)).toBe(true);
@@ -112,7 +112,7 @@ describe('native client RGBA fast path', () => {
       resolveEndpoint: async () => ({ ok: true, port, token: 'test-token' }),
       fetchImpl: async () => new Response(new Uint8Array(64), { headers: { 'X-Frame-Storage': 'fp16' } }),
     });
-    await client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+    await client!.runFrameRgba(1, 1, new Uint8Array(4));
     expect(client!.precision).toBe('fp16');
   });
 
@@ -128,7 +128,7 @@ describe('native client RGBA fast path', () => {
         return new Response(base ? new Uint8Array(16).fill(17) : new Uint8Array(64), { headers });
       },
     });
-    const run = () => client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+    const run = () => client!.runFrameRgba(1, 1, new Uint8Array(4));
     const first = await run();
     const next = await run();
     expect(bases).toEqual([null, '42']);
@@ -147,7 +147,7 @@ describe('native client RGBA fast path', () => {
           return new Response(new Uint8Array(64), { headers: { 'X-Frame-Id': '8' } });
         },
       });
-      const run = () => client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+      const run = () => client!.runFrameRgba(1, 1, new Uint8Array(4));
       const original = await run();
       await expect(run()).rejects.toThrow('invalid frame patch');
       expect(original.data).toEqual(new Uint8Array(64));
@@ -161,7 +161,7 @@ describe('native client RGBA fast path', () => {
     respondHeight = height * 4;
     const client = await createClient();
     const rgba = checkRgba(width, height);
-    const result = await client.runFrameRgba('model', width, height, rgba);
+    const result = await client.runFrameRgba(width, height, rgba);
     expect(result.width).toBe(width * 4);
     expect(result.height).toBe(height * 4);
     expect(result.data.length).toBe(width * 4 * (height * 4) * 4);
@@ -181,7 +181,7 @@ describe('native client RGBA fast path', () => {
     const client = await createClient({ engine: 'srvgg' });
     const paths: string[] = [];
     client.onFramePath = path => { paths.push(path); };
-    const result = await client.runFrameRgba('model', width, height, checkRgba(width, height));
+    const result = await client.runFrameRgba(width, height, checkRgba(width, height));
     expect(result.width).toBe(width * 4);
     expect(lastRequest).not.toBeNull();
     expect(lastRequest!.url).toContain('engine=srvgg');
@@ -195,9 +195,9 @@ describe('native client RGBA fast path', () => {
     respondHeight = height * 4;
     const client = await createClient();
     const rgba = checkRgba(width, height);
-    await client.runFrameRgba('model', width, height, rgba);
+    await client.runFrameRgba(width, height, rgba);
     const viaRgba = lastRequest!.body;
-    await client.runFrame('model', null, width, height, planarFromRgba(rgba, width, height));
+    await client.runFrame(width, height, planarFromRgba(rgba, width, height));
     const viaPlanar = lastRequest!.body;
     expect(viaPlanar).toEqual(viaRgba);
     expect(viaPlanar).toEqual(rgba);
@@ -205,7 +205,7 @@ describe('native client RGBA fast path', () => {
 
   it('rejects a wrongly sized RGBA buffer without touching the network', async () => {
     const client = await createClient();
-    await expect(client.runFrameRgba('model', 4, 4, new Uint8Array(10))).rejects.toThrow(/holds|expected/);
+    await expect(client.runFrameRgba(4, 4, new Uint8Array(10))).rejects.toThrow(/holds|expected/);
     expect(lastRequest).toBeNull();
   });
 
@@ -214,7 +214,7 @@ describe('native client RGBA fast path', () => {
     respondHeight = 8;
     respondBody = new Uint8Array(10);
     const client = await createClient();
-    await expect(client.runFrameRgba('model', 2, 2, new Uint8Array(2 * 2 * 4))).rejects.toThrow(/expected/);
+    await expect(client.runFrameRgba(2, 2, new Uint8Array(2 * 2 * 4))).rejects.toThrow(/expected/);
   });
 
   it('surfaces a stale token and re-queries the endpoint', async () => {
@@ -227,7 +227,7 @@ describe('native client RGBA fast path', () => {
     });
     if (!client) throw new Error('client creation failed');
     respondStatus = 403;
-    await expect(client.runFrameRgba('model', 2, 2, new Uint8Array(2 * 2 * 4))).rejects.toThrow(/token/);
+    await expect(client.runFrameRgba(2, 2, new Uint8Array(2 * 2 * 4))).rejects.toThrow(/token/);
     expect(queries).toBeGreaterThanOrEqual(1);
   });
 });
@@ -240,7 +240,7 @@ describe('native host inference_failed stage', () => {
       respondBody = new TextEncoder().encode(`upscale failed (${stage}): simulated host failure`);
       let caught: unknown;
       try {
-        await client.runFrameRgba('model', 2, 2, new Uint8Array(2 * 2 * 4));
+        await client.runFrameRgba(2, 2, new Uint8Array(2 * 2 * 4));
       } catch (error) {
         caught = error;
       }
@@ -257,7 +257,7 @@ describe('native host inference_failed stage', () => {
     const client = await createClient();
     let caught: unknown;
     try {
-      await client.runFrameRgba('model', 2, 2, new Uint8Array(2 * 2 * 4));
+      await client.runFrameRgba(2, 2, new Uint8Array(2 * 2 * 4));
     } catch (error) {
       caught = error;
     }

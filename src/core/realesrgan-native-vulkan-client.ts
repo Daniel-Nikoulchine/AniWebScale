@@ -254,8 +254,6 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   }
 
   async runFrame(
-    _modelUrl: string,
-    _modelUrlFp16: string | null,
     width: number,
     height: number,
     data: Float32Array,
@@ -271,7 +269,6 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   }
 
   async runFrameRgba(
-    _modelUrl: string,
     width: number,
     height: number,
     data: Uint8Array,

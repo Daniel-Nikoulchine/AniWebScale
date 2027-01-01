@@ -61,26 +61,12 @@ export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
   }
 
   public async runFrame(
-    _modelUrl: string,
-    _modelUrlFp16: string | null,
     width: number,
     height: number,
     data: Float32Array,
   ): Promise<RealEsrganFrameResult> {
     const result = await this.engine.runPlanar(data, width, height);
     this.onFramePath?.('wgpu-sr-planar');
-    return { data: result.data, width: result.width, height: result.height };
-  }
-
-  public async runFrameRgbaInput(
-    _modelUrl: string,
-    _modelUrlFp16: string | null,
-    width: number,
-    height: number,
-    data: Uint8Array,
-  ): Promise<RealEsrganFrameResult> {
-    const result = await this.engine.runRgba(data, width, height);
-    this.onFramePath?.('wgpu-sr-rgba');
     return { data: result.data, width: result.width, height: result.height };
   }
 }

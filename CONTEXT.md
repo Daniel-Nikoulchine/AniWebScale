@@ -153,9 +153,7 @@ workgroups to fit the narrow vertical edge strips. Regions below
 12,000 pixels use four slices and 8×4 workgroups in both precisions.
 
 The texture path uses the same normalized byte table as the planar
-video input. Direct RGBA buffer calls preserve their original FP32
-multiplication by the rounded reciprocal of 255. The two normalization
-methods can round differently.
+video input.
 
 **Staging readback** — both texture and CPU paths start mapping immediately.
 If a map is still pending after 1 ms, the pipeline asks the queue for
@@ -297,13 +295,9 @@ rejections, never via message text. Transient is what is in
 `REALESRGAN_TRANSIENT_ERROR_CODES` (`worker-timeout`,
 `native-frame-failed`, `native-frame-timeout`).
 
-**Model Selection** — the asset module (`src/core/realesrgan-model-assets.ts`),
-which owns the class model URL resolution (the dynamic model URL per
-class from the registry in `realesrgan-models.ts`). A
-**Runner Binding** couples runner + model selection — the pipeline passes
-the resolved URL per frame and the runner interface itself stays
-model-agnostic (the native host has its model baked in, the WGSL engine
-runs its exported weights).
+**Runner Binding** — couples the selected runner with its death callback
+for one pipeline class. Frames carry no model reference: the native host
+has its model baked in and the WGSL engine runs its exported weights.
 
 **Frame Decision** — the pure per-frame decision core
 (`src/shared/realesrgan-frame-decision.ts`): letterbox sequence (verify →

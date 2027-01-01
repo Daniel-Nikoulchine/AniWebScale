@@ -1,6 +1,5 @@
 import type { ReadbackFormat } from '../shared/realesrgan-readback';
 import type { PipelineGpuDevice } from './pipeline-types';
-import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner';
 import { fullscreenQuadWGSL } from './renderer-presentation';
 
@@ -55,6 +54,5 @@ export function runnerSupportsTargetDownscale(runner: RealEsrganInferenceRunner 
 
 export interface RealEsrganRunnerBinding {
   runner: RealEsrganInferenceRunner;
-  modelAssets: RealEsrganModelAssets;
   onRunnerDead?: (runner: RealEsrganInferenceRunner) => unknown;
 }

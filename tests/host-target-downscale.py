@@ -57,31 +57,28 @@ def http_upscale(port, token, frame, w, h, tw=0, th=0):
     return out, out_w, out_h
 
 
+def box_sum_rows(pixels, dst_size):
+    src_size = pixels.shape[0]
+    starts = np.arange(dst_size, dtype=np.int64) * src_size
+    ends = starts + src_size
+    first = starts // dst_size
+    span = int((-(-ends // dst_size) - first).max())
+    total = np.zeros((dst_size, *pixels.shape[1:]), dtype=np.int64)
+    for offset in range(span):
+        row = first + offset
+        overlap = np.minimum(ends, (row + 1) * dst_size) - np.maximum(starts, row * dst_size)
+        weight = np.maximum(overlap, 0).reshape(-1, *[1] * (pixels.ndim - 1))
+        total += pixels[np.minimum(row, src_size - 1)] * weight
+    return total
+
+
 def box_average_reference(rgba, src_w, src_h, dst_w, dst_h):
-    src = np.frombuffer(rgba, dtype=np.uint8).reshape(src_h, src_w, 4).astype(np.float64)
-    out = np.empty((dst_h, dst_w, 4), dtype=np.uint8)
-    for y in range(dst_h):
-        y0f = y * src_h / dst_h
-        y1f = (y + 1) * src_h / dst_h
-        y0, y1 = int(np.floor(y0f)), int(np.ceil(y1f))
-        for x in range(dst_w):
-            x0f = x * src_w / dst_w
-            x1f = (x + 1) * src_w / dst_w
-            x0, x1 = int(np.floor(x0f)), int(np.ceil(x1f))
-            acc = np.zeros(3)
-            wsum = 0.0
-            for sy in range(y0, y1):
-                wy = min(y1f, sy + 1) - max(y0f, sy)
-                if wy <= 0:
-                    continue
-                for sx in range(x0, x1):
-                    wx = min(x1f, sx + 1) - max(x0f, sx)
-                    if wx <= 0:
-                        continue
-                    acc += src[sy, sx, :3] * (wx * wy)
-                    wsum += wx * wy
-            out[y, x, :3] = np.floor(acc / wsum + 0.5)
-            out[y, x, 3] = 255
+    src = np.frombuffer(rgba, dtype=np.uint8).reshape(src_h, src_w, 4)[..., :3]
+    rows = box_sum_rows(src, dst_h)
+    total = box_sum_rows(rows.swapaxes(0, 1), dst_w).swapaxes(0, 1)
+    area = src_w * src_h
+    out = np.full((dst_h, dst_w, 4), 255, dtype=np.uint8)
+    out[..., :3] = (2 * total + area) // (2 * area)
     return out.tobytes()
 
 

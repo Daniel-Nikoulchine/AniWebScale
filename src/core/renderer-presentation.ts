@@ -60,6 +60,16 @@ fn sampleCurrentCatmullRom(uv: vec2f, dimensions: vec2f) -> vec4f {
 fn sampleCurrentAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) -> vec4f {
   let countX = select(1u, u32(clamp(ceil(footprint.x * 2.0), 2.0, 4.0)), footprint.x > 1.05);
   let countY = select(1u, u32(clamp(ceil(footprint.y * 2.0), 2.0, 4.0)), footprint.y > 1.05);
+  if (countX == 3u && countY == 3u) {
+    return sampleAreaGrid(uv, dimensions, footprint, 3u, 3u);
+  }
+  if (countX == 4u && countY == 4u) {
+    return sampleAreaGrid(uv, dimensions, footprint, 4u, 4u);
+  }
+  return sampleAreaGrid(uv, dimensions, footprint, countX, countY);
+}
+
+fn sampleAreaGrid(uv: vec2f, dimensions: vec2f, footprint: vec2f, countX: u32, countY: u32) -> vec4f {
   var accumulated = vec4f(0.0);
   for (var y: u32 = 0u; y < countY; y += 1u) {
     let offsetY = ((f32(y) + 0.5) / f32(countY) - 0.5) * footprint.y;

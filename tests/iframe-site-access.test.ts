@@ -379,6 +379,7 @@ function installAppearanceHarness(
     exitFullscreen,
     documentElement: { tagName: 'HTML' },
     querySelectorAll: vi.fn(() => iframes()),
+    getElementsByTagName: vi.fn(() => iframes()),
   });
   vi.stubGlobal('window', { top: undefined });
   vi.stubGlobal('location', { href: 'https://aniworld.to/to/episode', origin: 'https://aniworld.to' });

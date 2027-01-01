@@ -15,9 +15,12 @@ function installHarness() {
 
   vi.stubGlobal('chrome', { storage: { local: { get: storageGet } } });
   vi.stubGlobal('MutationObserver', FakeMutationObserver);
+  vi.stubGlobal('HTMLVideoElement', class {});
+  vi.stubGlobal('NodeFilter', { SHOW_ELEMENT: 1 });
   vi.stubGlobal('document', {
     documentElement: {},
     querySelectorAll: vi.fn(() => []),
+    createTreeWalker: vi.fn(() => ({ nextNode: () => null })),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   });
@@ -98,9 +101,9 @@ describe('video manager initialization', () => {
     class FakeElement {}
     class FakeVideoElement extends FakeElement {
       hasAttribute = vi.fn(() => false);
+      querySelectorAll = vi.fn(() => []);
     }
     vi.stubGlobal('Element', FakeElement);
-    vi.stubGlobal('HTMLVideoElement', FakeVideoElement);
     const mutationCallbacks: Array<(mutations: Array<{ removedNodes: unknown[]; addedNodes: unknown[] }>) => void> = [];
     class FakeMutationObserver {
       constructor(callback: (mutations: Array<{ removedNodes: unknown[]; addedNodes: unknown[] }>) => void) {
@@ -112,6 +115,7 @@ describe('video manager initialization', () => {
 
     const harness = installHarness();
     vi.stubGlobal('MutationObserver', FakeMutationObserver);
+    vi.stubGlobal('HTMLVideoElement', FakeVideoElement);
     const manager = await import('../src/core/video-manager');
     const enhancerMap = manager;
 

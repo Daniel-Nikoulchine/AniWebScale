@@ -1,5 +1,5 @@
 import { log } from '../utils/logger';
-import { walkTree } from './dom-tree-walker';
+import { visitVideosDeep } from './dom-tree-walker';
 import { clampNativePointerCoords } from '../native/protocol';
 import { resolveNativePointerGesture } from '../shared/native-gesture-resolution';
 import type { NativePointerPayload } from '../shared/runtime-messages';
@@ -70,9 +70,7 @@ export class NativeIsolationSession {
 
   findVideosDeep(root: Document | ShadowRoot = document): HTMLVideoElement[] {
     const videos: HTMLVideoElement[] = [];
-    walkTree(root, element => {
-      if (element instanceof HTMLVideoElement) videos.push(element);
-    });
+    visitVideosDeep(root, { onVideo: video => videos.push(video) });
     return videos;
   }
 

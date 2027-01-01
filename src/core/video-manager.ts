@@ -3,7 +3,7 @@ import { getSettings } from '../utils/settings';
 import { VideoEnhancer } from './video-enhancer';
 import { fullscreenContext } from './fullscreen-context';
 import { ANIME4K_APPLIED_ATTR } from '../constants';
-import { walkElementTree, walkTree } from './dom-tree-walker';
+import { visitVideosDeep } from './dom-tree-walker';
 import { debug, log } from '../utils/logger';
 
 const mediaEventsToWatch = ['loadedmetadata', 'play', 'playing', 'canplay'] as const;
@@ -27,7 +27,7 @@ class VideoDiscovery {
 
   private readonly scanForLatePlayer = (): void => {
     if (!this.initialized) return;
-    this.scanRoot(document, 'late-player-scan');
+    this.scanTree(document, 'late-player-scan');
     this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, 1500);
   };
 
@@ -60,24 +60,26 @@ class VideoDiscovery {
   }
 
   private cleanupElementTree(element: Element, allowStash: boolean): void {
-    walkElementTree(element, current => {
-      if (isVideoElement(current)) retireVideoEnhancer(current, allowStash);
-      if (current.shadowRoot) this.removeRootObservation(current.shadowRoot);
+    visitVideosDeep(element, {
+      onVideo: video => retireVideoEnhancer(video, allowStash),
+      onShadowRoot: root => this.removeRootObservation(root),
     });
   }
 
-  private scanRoot(root: Document | ShadowRoot, source: string): void {
-    walkTree(root, element => {
-      if (isVideoElement(element)) this.processVideoElement(element, source);
-      if (element.shadowRoot) this.observeRoot(element.shadowRoot, `${source}:shadow-root`);
+  private scanTree(root: ParentNode, source: string): void {
+    visitVideosDeep(root, {
+      onVideo: video => this.processVideoElement(video, source),
+      onShadowRoot: shadowRoot => this.observeRoot(shadowRoot, `${source}:shadow-root`),
     });
   }
 
-  private scanAddedElement(element: Element): void {
-    walkElementTree(element, current => {
-      if (isVideoElement(current)) this.processVideoElement(current, 'mutation:subtree');
-      if (current.shadowRoot) this.observeRoot(current.shadowRoot, 'mutation:shadow-root');
-    });
+  private scanAddedNodes(mutations: MutationRecord[]): void {
+    const added = new Set<Node>();
+    for (const mutation of mutations) mutation.addedNodes.forEach(node => added.add(node));
+    for (const node of added) {
+      const scannedWithParent = node.parentNode !== null && added.has(node.parentNode);
+      if (node instanceof Element && !scannedWithParent) this.scanTree(node, 'mutation');
+    }
   }
 
   private observeRoot(root: Document | ShadowRoot, source: string): MutationObserver {
@@ -94,15 +96,11 @@ class VideoDiscovery {
           if (node instanceof Element && !node.isConnected) this.cleanupElementTree(node, true);
         });
       }
-      for (const mutation of mutations) {
-        mutation.addedNodes.forEach(node => {
-          if (node instanceof Element) this.scanAddedElement(node);
-        });
-      }
+      this.scanAddedNodes(mutations);
     });
     observer.observe(root, { childList: true, subtree: true });
     this.observedRoots.set(root, observer);
-    this.scanRoot(root, source);
+    this.scanTree(root, source);
     return observer;
   }
 

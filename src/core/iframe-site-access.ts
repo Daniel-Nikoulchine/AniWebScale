@@ -52,7 +52,13 @@ export function looksLikeEmbeddedPlayer(element: HTMLIFrameElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden';
 }
 
+function wasRecentlyReported(origin: string): boolean {
+  const reportedAt = reportedOrigins.get(origin);
+  return reportedAt !== undefined && Date.now() - reportedAt < REPORT_DEDUPE_MS;
+}
+
 function requestPlayerFrameAccess(origin: string): void {
+  if (wasRecentlyReported(origin)) return;
   void getSettings()
     .then(settings => {
       if (settings.extensionEnabled === false) return null;
@@ -60,8 +66,7 @@ function requestPlayerFrameAccess(origin: string): void {
       for (const [reported, at] of reportedOrigins) {
         if (now - at >= REPORT_DEDUPE_MS) reportedOrigins.delete(reported);
       }
-      const lastReported = reportedOrigins.get(origin);
-      if (lastReported !== undefined && now - lastReported < REPORT_DEDUPE_MS) return null;
+      if (wasRecentlyReported(origin)) return null;
       reportedOrigins.set(origin, now);
       return chrome.runtime.sendMessage(siteAccessIframeRequestMessage(origin));
     })
@@ -121,11 +126,13 @@ function installEmbeddedPlayerObserver(): void {
     });
   }
 
+  const iframes = document.getElementsByTagName('iframe');
+
   const containsIframe = (node: Node): boolean => {
-    if (node.nodeType !== 1) return false;
-    const element = node as Element;
-    if (typeof element.tagName === 'string' && element.tagName === 'IFRAME') return true;
-    return typeof element.querySelector === 'function' && element.querySelector('iframe') !== null;
+    for (const iframe of iframes) {
+      if (node.contains(iframe)) return true;
+    }
+    return false;
   };
 
   const isRelevantMutation = (record: MutationRecord): boolean => {
@@ -142,7 +149,7 @@ function installEmbeddedPlayerObserver(): void {
   };
 
   const scheduleScan = (records?: MutationRecord[]): void => {
-    if (records && !records.some(isRelevantMutation)) return;
+    if (records && (iframes.length === 0 || !records.some(isRelevantMutation))) return;
     rescansLeft = LATE_LAYOUT_RESCAN_LIMIT;
     if (scheduledScan !== undefined) return;
     scheduledScan = setTimeout(() => {

@@ -122,11 +122,15 @@ export class OverlayManager {
   }
 
   private schedulePositionUpdate(): void {
-    if (this.destroyed || this.positionUpdateFrame !== null) return;
+    if (this.destroyed || this.positionUpdateFrame !== null || !this.hasContent) return;
     this.positionUpdateFrame = window.requestAnimationFrame(() => {
       this.positionUpdateFrame = null;
       this.updatePosition();
     });
+  }
+
+  private get hasContent(): boolean {
+    return this.canvas !== undefined || !this.statsPanel.hidden;
   }
 
   private cancelPositionUpdate(): void {
@@ -147,9 +151,17 @@ export class OverlayManager {
     }
   }
 
+  private hideHost(): void {
+    if (this.host.style.display !== 'none') this.host.style.display = 'none';
+  }
+
   private updatePosition(): void {
+    if (!this.hasContent) {
+      this.hideHost();
+      return;
+    }
     if (this.destroyed || !this.video.isConnected) {
-      if (this.host.style.display !== 'none') this.host.style.display = 'none';
+      this.hideHost();
       if (!this.destroyed && this.reconnectTimer === null && typeof window !== 'undefined'
         && typeof window.setTimeout === 'function') {
         this.reconnectTimer = window.setTimeout(() => {
@@ -285,6 +297,7 @@ export class OverlayManager {
     if (!stats) {
       this.statsPanel.hidden = true;
       this.statsPanel.textContent = '';
+      if (!this.hasContent) this.hideHost();
       return;
     }
     if (stats.realesrgan) {
@@ -310,7 +323,9 @@ export class OverlayManager {
       const head = `${stats.fps.toFixed(1)} FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped`;
       this.statsPanel.textContent = head;
     }
+    const revealed = this.statsPanel.hidden;
     this.statsPanel.hidden = false;
+    if (revealed) this.updatePosition();
     this.statsPanel.classList.toggle('overloaded', stats.warning);
   }
 

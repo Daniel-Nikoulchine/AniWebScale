@@ -117,6 +117,7 @@ describe('overlay lifecycle', () => {
     });
     vi.stubGlobal('window', { requestAnimationFrame, cancelAnimationFrame: vi.fn() });
     overlay.updatePosition = vi.fn();
+    overlay.canvas = {};
 
     overlay.schedulePositionUpdate();
     overlay.schedulePositionUpdate();

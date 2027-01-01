@@ -40,7 +40,7 @@ describe('OverlayManager construction and positioning', () => {
     video.dataset.anime4kVideoId = 'overlay-1';
     player.appendChild(video);
 
-    trackOverlay(video);
+    trackOverlay(video).showCanvas();
 
     const host = document.querySelector('[data-anime4k-overlay-host="overlay-1"]') as HTMLElement;
     expect(host).not.toBeNull();
@@ -58,9 +58,32 @@ describe('OverlayManager construction and positioning', () => {
     const video = makeVideo({ width: 100, height: 100 });
     document.body.appendChild(video);
 
-    trackOverlay(video);
+    trackOverlay(video).showCanvas();
 
     const host = document.querySelector('[data-anime4k-overlay-host]') as HTMLElement;
+    expect(host.style.display).toBe('none');
+  });
+
+  it('measures the layout only while it has something to show', () => {
+    const video = makeVideo({ width: 640, height: 360 });
+    document.body.appendChild(video);
+    const measure = vi.spyOn(video, 'getBoundingClientRect');
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+    const manager = trackOverlay(video);
+    const host = document.querySelector('[data-anime4k-overlay-host]') as HTMLElement;
+
+    window.dispatchEvent(new Event('scroll'));
+    expect(requestFrame).not.toHaveBeenCalled();
+    expect(measure).not.toHaveBeenCalled();
+    expect(host.style.display).toBe('none');
+
+    manager.setStats({ fps: 24, renderMs: 2, droppedFrames: 0, warning: false });
+    expect(host.style.display).toBe('block');
+    expect(host.style.width).toBe('640px');
+    window.dispatchEvent(new Event('scroll'));
+    expect(requestFrame).toHaveBeenCalledOnce();
+
+    manager.setStats(null);
     expect(host.style.display).toBe('none');
   });
 
@@ -68,6 +91,7 @@ describe('OverlayManager construction and positioning', () => {
     const video = makeVideo({ width: 640, height: 360 });
     document.body.appendChild(video);
     const manager = trackOverlay(video);
+    manager.showCanvas();
     const host = document.querySelector('[data-anime4k-overlay-host]') as HTMLElement;
     expect(host.style.display).toBe('block');
 
@@ -173,17 +197,16 @@ describe('OverlayManager canvas lifecycle', () => {
   });
 });
 
-function bareOverlayWithPanel(): { overlay: OverlayManager; panel: HTMLDivElement } {
-  const overlay = Object.create(OverlayManager.prototype) as OverlayManager;
-  const panel = document.createElement('div');
-  panel.hidden = true;
-  (overlay as unknown as { statsPanel: HTMLDivElement }).statsPanel = panel;
-  return { overlay, panel };
+function overlayWithPanel(): { overlay: OverlayManager; panel: HTMLDivElement } {
+  const video = makeVideo({ width: 640, height: 360 });
+  document.body.appendChild(video);
+  const overlay = trackOverlay(video);
+  return { overlay, panel: (overlay as unknown as { statsPanel: HTMLDivElement }).statsPanel };
 }
 
 describe('OverlayManager stats', () => {
   it('shows plain stats and the overloaded class, then clears on null', () => {
-    const { overlay, panel } = bareOverlayWithPanel();
+    const { overlay, panel } = overlayWithPanel();
 
     overlay.setStats({ fps: 60, renderMs: 4.5, droppedFrames: 3, warning: false });
     expect(panel.hidden).toBe(false);
@@ -199,7 +222,7 @@ describe('OverlayManager stats', () => {
   });
 
   it('shows enhanced frame counts and runner details for RealESRGAN stats', () => {
-    const { overlay, panel } = bareOverlayWithPanel();
+    const { overlay, panel } = overlayWithPanel();
 
     overlay.setStats({
       fps: 60,
@@ -225,7 +248,7 @@ describe('OverlayManager stats', () => {
   });
 
   it('falls back to the plain head and FP32 when enhanced counts are absent', () => {
-    const { overlay, panel } = bareOverlayWithPanel();
+    const { overlay, panel } = overlayWithPanel();
 
     overlay.setStats({
       fps: 60,

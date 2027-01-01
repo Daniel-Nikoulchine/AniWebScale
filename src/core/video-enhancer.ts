@@ -759,14 +759,13 @@ export class VideoEnhancer {
     this.currentSettings = settings;
     const processingEnabled = isProcessingEnabled(settings.mode);
     this.applyAutoFullscreenMarker(settings);
-    const preferredFullscreenVideo = fullscreenContext.preferredVideo() === this.video;
     const explicitContext = fullscreenContext.hasContext(this.video);
     const playerFullscreenSignal = fullscreenContext.hasPlayerSignal(this.video);
     if (!explicitContext && !playerFullscreenSignal) this.nativeObserver.retryBlocked = false;
     const shouldRun = processingEnabled
-      && preferredFullscreenVideo
       && (explicitContext || playerFullscreenSignal)
-      && !this.nativeObserver.retryBlocked;
+      && !this.nativeObserver.retryBlocked
+      && fullscreenContext.preferredVideo() === this.video;
 
     if (shouldRun) {
       if (this.transitions.isActive) this.fullscreenLayout.enter();

@@ -405,6 +405,18 @@ post-submit work (RealESRGAN readback) register their
 completion tracking only there; the ordering is an interface contract, not a
 timing accident.
 
+**Presentation filtering** — the renderer checks the final texture against
+the current canvas texture on every draw. At exactly twice the canvas size
+on both axes, the area filter has weights [1, 7, 7, 1] / 16 per axis.
+Two linear samples at ±0.625 source pixels from the output pixel center
+reproduce these weights, giving four bilinear samples in total. Other
+downscale ratios retain the adaptive grid. The shader specializes the
+3×3 and 4×4 loops with constant bounds and uses the same sampling
+function with dynamic bounds for mixed grids. Catmull-Rom combines the two
+positive inner weights on each axis into one linear sample and keeps both
+negative outer taps separate, giving nine bilinear samples. Hardware
+interpolation can introduce small rounding differences.
+
 **Native Session** — the Windows-side renderer session, managed by the
 background (`NativeSession` machine) via the native messaging host.
 

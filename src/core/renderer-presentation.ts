@@ -25,36 +25,48 @@ export const adaptivePresentationWGSL = `
 @group(0) @binding(0) var sourceSampler: sampler;
 @group(0) @binding(1) var currentTexture: texture_2d<f32>;
 
-fn catmullRomWeight(value: f32) -> f32 {
-  let x = abs(value);
-  if (x < 1.0) {
-    return 1.5 * x * x * x - 2.5 * x * x + 1.0;
-  }
-  if (x < 2.0) {
-    return -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0;
-  }
-  return 0.0;
+@fragment
+fn halfSizeMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let center = position.xy * 2.0;
+  let scale = 1.0 / vec2f(textureDimensions(currentTexture));
+  let low = (center - vec2f(0.625)) * scale;
+  let high = (center + vec2f(0.625)) * scale;
+  return 0.25 * (
+    textureSampleLevel(currentTexture, sourceSampler, low, 0.0)
+    + textureSampleLevel(currentTexture, sourceSampler, vec2f(high.x, low.y), 0.0)
+    + textureSampleLevel(currentTexture, sourceSampler, vec2f(low.x, high.y), 0.0)
+    + textureSampleLevel(currentTexture, sourceSampler, high, 0.0)
+  );
 }
 
 fn sampleCurrentCatmullRom(uv: vec2f, dimensions: vec2f) -> vec4f {
-  let texelPosition = uv * dimensions - vec2f(0.5);
-  let base = floor(texelPosition);
-  let fraction = texelPosition - base;
-  var accumulated = vec4f(0.0);
-  var weightSum = 0.0;
-
-  for (var y: i32 = -1; y <= 2; y += 1) {
-    for (var x: i32 = -1; x <= 2; x += 1) {
-      let offset = vec2f(f32(x), f32(y));
-      let weight = catmullRomWeight(offset.x - fraction.x)
-        * catmullRomWeight(offset.y - fraction.y);
-      let sampleUv = (base + offset + vec2f(0.5)) / dimensions;
-      accumulated += textureSampleLevel(currentTexture, sourceSampler, sampleUv, 0.0) * weight;
-      weightSum += weight;
-    }
-  }
-
-  return accumulated / max(weightSum, 0.00001);
+  let texel = uv * dimensions - vec2f(0.5);
+  let base = floor(texel);
+  let t = texel - base;
+  let inverse = vec2f(1.0) - t;
+  let left = -0.5 * t * inverse * inverse;
+  let right = -0.5 * inverse * t * t;
+  let middle = vec2f(1.0) - left - right;
+  let innerRight = t * (vec2f(0.5) + t * (vec2f(2.0) - 1.5 * t));
+  let low = (base - vec2f(0.5)) / dimensions;
+  let mid = (base + vec2f(0.5) + innerRight / middle) / dimensions;
+  let high = (base + vec2f(2.5)) / dimensions;
+  return
+    left.y * (
+      left.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(low.x, low.y), 0.0)
+      + middle.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(mid.x, low.y), 0.0)
+      + right.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(high.x, low.y), 0.0)
+    ) +
+    middle.y * (
+      left.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(low.x, mid.y), 0.0)
+      + middle.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(mid.x, mid.y), 0.0)
+      + right.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(high.x, mid.y), 0.0)
+    ) +
+    right.y * (
+      left.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(low.x, high.y), 0.0)
+      + middle.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(mid.x, high.y), 0.0)
+      + right.x * textureSampleLevel(currentTexture, sourceSampler, vec2f(high.x, high.y), 0.0)
+    );
 }
 
 fn sampleCurrentAdaptiveArea(uv: vec2f, dimensions: vec2f, footprint: vec2f) -> vec4f {

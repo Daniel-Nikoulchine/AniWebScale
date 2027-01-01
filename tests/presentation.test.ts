@@ -16,6 +16,7 @@ interface Recorder {
   renderPasses: { colorAttachments: GPURenderPassColorAttachment[]; draws: number[] }[];
   copies: { destination: GPUTexelCopyTextureInfo }[];
   written: unknown[][];
+  fragmentEntries: string[];
   submitted: number;
   textures: GPUTexture[];
 }
@@ -26,6 +27,7 @@ function fakeDevice(): { device: GPUDevice; recorder: Recorder } {
     renderPasses: [],
     copies: [],
     written: [],
+    fragmentEntries: [],
     submitted: 0,
     textures: [],
   };
@@ -33,7 +35,9 @@ function fakeDevice(): { device: GPUDevice; recorder: Recorder } {
     createBindGroupLayout: vi.fn(() => ({} as GPUBindGroupLayout)),
     createPipelineLayout: vi.fn(() => ({} as GPUPipelineLayout)),
     createShaderModule: vi.fn(() => ({} as GPUShaderModule)),
-    createRenderPipelineAsync: vi.fn(async () => ({} as GPURenderPipeline)),
+    createRenderPipelineAsync: vi.fn(async (descriptor: GPURenderPipelineDescriptor) => ({
+      label: descriptor.fragment?.entryPoint,
+    } as GPURenderPipeline)),
     createSampler: vi.fn(() => ({} as GPUSampler)),
     createBuffer: vi.fn(() => ({ destroy: vi.fn() } as unknown as GPUBuffer)),
     createBindGroup: vi.fn((descriptor: GPUBindGroupDescriptor) => {
@@ -64,7 +68,7 @@ function encoder(recorder: Recorder): GPUCommandEncoder {
       };
       recorder.renderPasses.push(pass);
       return {
-        setPipeline: vi.fn(),
+        setPipeline: (pipeline: GPURenderPipeline) => recorder.fragmentEntries.push(pipeline.label),
         setBindGroup: vi.fn(),
         draw: (count: number) => pass.draws.push(count),
         end: vi.fn(),
@@ -124,4 +128,12 @@ describe('presentation module', () => {
     expect(canvasTexture.createView).toHaveBeenCalled();
   });
 
+  it('uses the half-size filter only when both axes shrink exactly by two', async () => {
+    const { presentation, recorder } = await createPresentation();
+    for (const [width, height] of [[2559, 1440], [2560, 1440], [2560, 1441]]) {
+      presentation.attachPresentationTexture(gpuTexture(width, height));
+      presentation.encodePresentation(encoder(recorder));
+    }
+    expect(recorder.fragmentEntries).toEqual(['fragmentMain', 'halfSizeMain', 'fragmentMain']);
+  });
 });

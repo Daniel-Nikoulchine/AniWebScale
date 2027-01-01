@@ -8,6 +8,7 @@ interface RendererPresenterDeps {
 
 export class RendererPresenter {
   public pipeline: GPURenderPipeline | null = null;
+  private halfSizePipeline: GPURenderPipeline | null = null;
   public bindGroupLayout: GPUBindGroupLayout | null = null;
   public bindGroup: GPUBindGroup | null = null;
   public sampler: GPUSampler | null = null;
@@ -23,19 +24,19 @@ export class RendererPresenter {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
       ],
     });
-    this.pipeline = await device.createRenderPipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] }),
-      vertex: {
-        module: device.createShaderModule({ code: fullscreenQuadWGSL }),
-        entryPoint: 'vertexMain',
-      },
-      fragment: {
-        module: device.createShaderModule({ code: adaptivePresentationWGSL }),
-        entryPoint: 'fragmentMain',
-        targets: [{ format: this.deps.format() }],
-      },
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.bindGroupLayout] });
+    const vertex = device.createShaderModule({ code: fullscreenQuadWGSL });
+    const fragment = device.createShaderModule({ code: adaptivePresentationWGSL });
+    const createPipeline = (entryPoint: string) => device.createRenderPipelineAsync({
+      layout,
+      vertex: { module: vertex, entryPoint: 'vertexMain' },
+      fragment: { module: fragment, entryPoint, targets: [{ format: this.deps.format() }] },
       primitive: { topology: 'triangle-list' },
     });
+    [this.pipeline, this.halfSizePipeline] = await Promise.all([
+      createPipeline('fragmentMain'),
+      createPipeline('halfSizeMain'),
+    ]);
     this.sampler = device.createSampler({
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
@@ -66,21 +67,26 @@ export class RendererPresenter {
 
   public encode(encoder: GPUCommandEncoder): void {
     if (!this.pipeline || !this.bindGroup) return;
+    const target = this.deps.context().getCurrentTexture();
+    const halfSize = this.finalTexture?.width === target.width * 2
+      && this.finalTexture.height === target.height * 2;
     const renderPass = encoder.beginRenderPass({
       colorAttachments: [{
-        view: this.deps.context().getCurrentTexture().createView(),
+        view: target.createView(),
         clearValue: { r: 0, g: 0, b: 0, a: 1 },
         loadOp: 'clear',
         storeOp: 'store',
       }],
     });
-    renderPass.setPipeline(this.pipeline);
+    renderPass.setPipeline(halfSize && this.halfSizePipeline ? this.halfSizePipeline : this.pipeline);
     renderPass.setBindGroup(0, this.bindGroup);
     renderPass.draw(6);
     renderPass.end();
   }
 
   public destroy(): void {
+    this.pipeline = null;
+    this.halfSizePipeline = null;
     this.bindGroup = null;
   }
 }

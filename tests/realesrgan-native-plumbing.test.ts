@@ -107,6 +107,15 @@ describe('native client RGBA fast path', () => {
     expect(Buffer.from(result.data).equals(respondBody)).toBe(true);
   });
 
+  it('reports the storage precision returned by the host', async () => {
+    const client = await RealEsrganNativeVulkanClient.create({
+      resolveEndpoint: async () => ({ ok: true, port, token: 'test-token' }),
+      fetchImpl: async () => new Response(new Uint8Array(64), { headers: { 'X-Frame-Storage': 'fp16' } }),
+    });
+    await client!.runFrameRgba('model', 1, 1, new Uint8Array(4));
+    expect(client!.precision).toBe('fp16');
+  });
+
   it('applies a patch to its exact base without changing an earlier result', async () => {
     const bases: Array<string | null> = [];
     const client = await RealEsrganNativeVulkanClient.create({

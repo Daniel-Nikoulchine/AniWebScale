@@ -60,11 +60,16 @@ public:
         return data;
     }
 
-    void expect_frame(const std::string& frame) const {
+    std::string receive_header() const {
         std::string header;
         while (header.size() < 4096 && (header.size() < 4 || header.substr(header.size() - 4) != "\r\n\r\n")) {
             header += receive(1);
         }
+        return header;
+    }
+
+    void expect_frame(const std::string& frame) const {
+        const auto header = receive_header();
         require(header.find("HTTP/1.1 200 OK\r\n") == 0, "unexpected HTTP status");
         require(header.find("Content-Length: 4\r\n") != std::string::npos, "unexpected frame size");
         require(receive(4) == frame, "frame bytes changed");
@@ -87,6 +92,58 @@ class EchoHandler final : public aniwebscale::UpscaleHandler {
 std::string request(const aniwebscale::HttpTransport& transport, const std::string& body) {
     return "POST /upscale?token=" + transport.token()
         + "&w=1&h=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n" + body;
+}
+
+void test_frame_history() {
+    aniwebscale::FrameHistory history;
+    aniwebscale::FrameUpdate a{2, 1, 2, 3, 4};
+    aniwebscale::FrameUpdate b{3, 7, 0, 2, 2};
+    aniwebscale::FrameUpdate c{4, 8, 1, 1, 1};
+    history.record(a, 0);
+    history.record(b, 1);
+    require(b.base == 1 && b.x == 1 && b.y == 0 && b.width == 8 && b.height == 6,
+            "patch omitted an intervening change");
+    history.record(c, 2);
+    require(c.base == 2 && c.x == 7 && c.y == 0 && c.width == 2 && c.height == 2,
+            "patch includes unrelated history");
+    aniwebscale::FrameUpdate gap{6, 1, 1, 2, 2};
+    history.record(gap, 3);
+    require(!gap.base, "missing revision requires full frame");
+    aniwebscale::FrameUpdate expired{10, 1, 1, 2, 2};
+    history.record(expired, 1);
+    require(!expired.base, "expired revision requires full frame");
+}
+
+void test_page_origins() {
+    EchoHandler handler;
+    aniwebscale::HttpTransport transport(handler);
+    std::string error;
+    require(transport.start(error), "transport start failed");
+    const std::string origin = "https://player.example:8443";
+    const std::string allow = "Access-Control-Allow-Origin: " + origin + "\r\n";
+    auto preflight = [&](const std::string& site) {
+        Socket socket(transport.port());
+        socket.send("OPTIONS /upscale HTTP/1.1\r\nOrigin: " + site +
+                    "\r\nAccess-Control-Request-Headers: X-AniWebScale-Token\r\n\r\n");
+        return socket.receive_header();
+    };
+    require(preflight(origin).find("Access-Control-Allow-Origin:") == std::string::npos, "unknown origin allowed");
+    transport.allow_page_origin(origin);
+    transport.allow_page_origin("http://127.0.0.1:4173");
+    require(preflight(origin).find(allow) != std::string::npos, "registered origin lost");
+    require(preflight("https://player.example").find("Access-Control-Allow-Origin:") == std::string::npos,
+            "different port allowed");
+    Socket denied(transport.port());
+    const std::string post = "POST /upscale?w=1&h=1 HTTP/1.1\r\nOrigin: " + origin + "\r\nContent-Length: 4\r\n";
+    denied.send(post + "\r\nABCD");
+    require(denied.receive_header().starts_with("HTTP/1.1 403"), "origin replaced token check");
+    Socket accepted(transport.port());
+    accepted.send(post + "X-AniWebScale-Token: " + transport.token() + "\r\n\r\nABCD");
+    require(accepted.receive_header().find(allow) != std::string::npos, "frame response missing origin");
+    require(accepted.receive(4) == "ABCD", "frame bytes changed");
+    transport.stop();
+    require(transport.start(error), "transport restart failed");
+    require(preflight(origin).find("Access-Control-Allow-Origin:") == std::string::npos, "origin survived restart");
 }
 
 void test_connections() {
@@ -138,6 +195,8 @@ void test_connections() {
 
 int main() {
     try {
+        test_frame_history();
+        test_page_origins();
         test_connections();
         std::puts("PASS: concurrent requests, idle keep-alive, connection churn, stop and restart");
         return 0;

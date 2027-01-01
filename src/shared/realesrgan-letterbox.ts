@@ -13,6 +13,7 @@ const LETTERBOX_FLOAT_THRESHOLD = 4 / 255;
 export const LETTERBOX_REDETECT_INTERVAL = 30;
 const LETTERBOX_SHRINK_CONFIRMATIONS = 2;
 const LETTERBOX_MIN_SAVED_FRAC = 0.01;
+const LETTERBOX_MIN_RESHRINK_FRAC = 0.04;
 const LETTERBOX_MIN_CONTENT_DIM = 64;
 
 export function fullContentRect(width: number, height: number): ContentRect {
@@ -32,6 +33,17 @@ export function rectCovers(outer: ContentRect, inner: ContentRect): boolean {
     && outer.y <= inner.y
     && outer.x + outer.width >= inner.x + inner.width
     && outer.y + outer.height >= inner.y + inner.height;
+}
+
+function unionRect(a: ContentRect, b: ContentRect): ContentRect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
 }
 
 export function savedFraction(rect: ContentRect, width: number, height: number): number {
@@ -55,6 +67,67 @@ function clampRect(rect: ContentRect, width: number, height: number): ContentRec
   };
 }
 
+type BlackSpan = (start: number, end: number, stride: number) => boolean;
+
+function packedSpanIsBlack(words: Uint32Array, bias: number, start: number, end: number, stride: number): boolean {
+  let p = start;
+  if (stride === 1) {
+    const limit = end - 7;
+    for (; p < limit; p += 8) {
+      const combined = words[p]! | words[p + 1]! | words[p + 2]! | words[p + 3]!
+        | words[p + 4]! | words[p + 5]! | words[p + 6]! | words[p + 7]!;
+      if (combined & 0x00ffffff) break;
+    }
+  }
+  for (; p < end; p += stride) {
+    const rgb = words[p]!;
+    if ((rgb | (rgb + bias)) & 0x808080) return false;
+  }
+  return true;
+}
+
+function rgbaScanner(data: Uint8Array, threshold: number): BlackSpan {
+  const words = threshold >= 0 && threshold < 127
+    ? packedRgbaView(data, Math.floor(data.byteLength / 4))
+    : null;
+  if (words) {
+    const bias = (127 - Math.floor(threshold)) * 0x010101;
+    return (start, end, stride) => packedSpanIsBlack(words, bias, start, end, stride);
+  }
+  return (start, end, stride) => {
+    for (let p = start; p < end; p += stride) {
+      const o = p * 4;
+      if (data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold) return false;
+    }
+    return true;
+  };
+}
+
+function planarScanner(data: Float32Array, pixels: number, threshold: number): BlackSpan {
+  return (start, end, stride) => {
+    for (let p = start; p < end; p += stride) {
+      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) return false;
+    }
+    return true;
+  };
+}
+
+function detectRect(width: number, height: number, black: BlackSpan): ContentRect {
+  const rowIsBlack = (y: number) => black(y * width, (y + 1) * width, 1);
+  let top = 0;
+  while (top < height && rowIsBlack(top)) top += 1;
+  if (top >= height) return fullContentRect(width, height);
+  let bottom = height - 1;
+  while (bottom > top && rowIsBlack(bottom)) bottom -= 1;
+  const colIsBlack = (x: number) => black(top * width + x, (bottom + 1) * width, width);
+  let left = 0;
+  while (left < width && colIsBlack(left)) left += 1;
+  if (left >= width) return fullContentRect(width, height);
+  let right = width - 1;
+  while (right > left && colIsBlack(right)) right -= 1;
+  return clampRect({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, width, height);
+}
+
 export function detectContentRectRgba(
   data: Uint8Array,
   width: number,
@@ -64,43 +137,7 @@ export function detectContentRectRgba(
   if (data.length < width * height * 4) {
     throw new Error(`detectContentRectRgba: need ${width * height * 4} bytes, got ${data.length}.`);
   }
-  const words = threshold >= 0 && threshold < 127
-    ? packedRgbaView(data, Math.floor(data.byteLength / 4))
-    : null;
-  const rowIsBlack = (y: number): boolean => {
-    if (words) {
-      const base = y * width;
-      const addMask = (127 - threshold) * 0x010101;
-      for (let p = base; p < base + width; p += 1) {
-        if ((((words[p]! & 0x00ffffff) & 0x7f7f7f) + addMask) & 0x808080) return false;
-      }
-      return true;
-    }
-    const base = y * width * 4;
-    for (let x = 0; x < width; x += 1) {
-      const o = base + x * 4;
-      if (data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold) return false;
-    }
-    return true;
-  };
-  let top = 0;
-  while (top < height && rowIsBlack(top)) top += 1;
-  if (top >= height) return fullContentRect(width, height);
-  let bottom = height - 1;
-  while (bottom > top && rowIsBlack(bottom)) bottom -= 1;
-  const colIsBlack = (x: number): boolean => {
-    for (let y = top; y <= bottom; y += 1) {
-      const o = (y * width + x) * 4;
-      if (data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold) return false;
-    }
-    return true;
-  };
-  let left = 0;
-  while (left < width && colIsBlack(left)) left += 1;
-  if (left >= width) return fullContentRect(width, height);
-  let right = width - 1;
-  while (right > left && colIsBlack(right)) right -= 1;
-  return clampRect({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, width, height);
+  return detectRect(width, height, rgbaScanner(data, threshold));
 }
 
 export function detectContentRectPlanar(
@@ -113,36 +150,7 @@ export function detectContentRectPlanar(
   if (data.length < 3 * pixels) {
     throw new Error(`detectContentRectPlanar: need ${3 * pixels} floats, got ${data.length}.`);
   }
-  const rowIsBlack = (y: number): boolean => {
-    const base = y * width;
-    for (let x = 0; x < width; x += 1) {
-      const p = base + x;
-      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
-        return false;
-      }
-    }
-    return true;
-  };
-  let top = 0;
-  while (top < height && rowIsBlack(top)) top += 1;
-  if (top >= height) return fullContentRect(width, height);
-  let bottom = height - 1;
-  while (bottom > top && rowIsBlack(bottom)) bottom -= 1;
-  const colIsBlack = (x: number): boolean => {
-    for (let y = top; y <= bottom; y += 1) {
-      const p = y * width + x;
-      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
-        return false;
-      }
-    }
-    return true;
-  };
-  let left = 0;
-  while (left < width && colIsBlack(left)) left += 1;
-  if (left >= width) return fullContentRect(width, height);
-  let right = width - 1;
-  while (right > left && colIsBlack(right)) right -= 1;
-  return clampRect({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, width, height);
+  return detectRect(width, height, planarScanner(data, pixels, threshold));
 }
 
 export function cropRgbaRect(
@@ -221,6 +229,16 @@ export function snapCropToTargetGrid(
   return clampRect({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, fullWidth, fullHeight);
 }
 
+function verifyBars(width: number, height: number, crop: ContentRect, black: BlackSpan): boolean {
+  const bottom = crop.y + crop.height;
+  if (!black(0, crop.y * width, 1) || !black(bottom * width, height * width, 1)) return false;
+  for (let y = crop.y; y < bottom; y += 1) {
+    const base = y * width;
+    if (!black(base, base + crop.x, 1) || !black(base + crop.x + crop.width, base + width, 1)) return false;
+  }
+  return true;
+}
+
 export function verifyCropHoldsRgba(
   data: Uint8Array,
   width: number,
@@ -228,54 +246,7 @@ export function verifyCropHoldsRgba(
   crop: ContentRect,
   threshold = LETTERBOX_BYTE_THRESHOLD,
 ): boolean {
-  const words = threshold >= 0 && threshold < 127
-    ? packedRgbaView(data, Math.floor(data.byteLength / 4))
-    : null;
-  if (words) {
-    const addMask = (127 - threshold) * 0x010101;
-    const scanRow = (y: number, x0: number, x1: number): boolean => {
-      const base = y * width;
-      for (let p = base + x0; p < base + x1; p += 1) {
-        if ((((words[p]! & 0x00ffffff) & 0x7f7f7f) + addMask) & 0x808080) return false;
-      }
-      return true;
-    };
-    for (let y = 0; y < crop.y; y += 1) {
-      if (!scanRow(y, 0, width)) return false;
-    }
-    for (let y = crop.y + crop.height; y < height; y += 1) {
-      if (!scanRow(y, 0, width)) return false;
-    }
-    for (let y = crop.y; y < crop.y + crop.height; y += 1) {
-      if (!scanRow(y, 0, crop.x)) return false;
-      if (!scanRow(y, crop.x + crop.width, width)) return false;
-    }
-    return true;
-  }
-  const pixelOver = (o: number): boolean =>
-    data[o]! > threshold || data[o + 1]! > threshold || data[o + 2]! > threshold;
-  for (let y = 0; y < crop.y; y += 1) {
-    const base = y * width * 4;
-    for (let x = 0; x < width; x += 1) {
-      if (pixelOver(base + x * 4)) return false;
-    }
-  }
-  for (let y = crop.y + crop.height; y < height; y += 1) {
-    const base = y * width * 4;
-    for (let x = 0; x < width; x += 1) {
-      if (pixelOver(base + x * 4)) return false;
-    }
-  }
-  for (let y = crop.y; y < crop.y + crop.height; y += 1) {
-    const base = y * width * 4;
-    for (let x = 0; x < crop.x; x += 1) {
-      if (pixelOver(base + x * 4)) return false;
-    }
-    for (let x = crop.x + crop.width; x < width; x += 1) {
-      if (pixelOver(base + x * 4)) return false;
-    }
-  }
-  return true;
+  return verifyBars(width, height, crop, rgbaScanner(data, threshold));
 }
 
 export function verifyCropHoldsPlanar(
@@ -285,27 +256,7 @@ export function verifyCropHoldsPlanar(
   crop: ContentRect,
   threshold = LETTERBOX_FLOAT_THRESHOLD,
 ): boolean {
-  const pixels = width * height;
-  const scanRow = (y: number, x0: number, x1: number): boolean => {
-    const base = y * width;
-    for (let p = base + x0; p < base + x1; p += 1) {
-      if (data[p]! > threshold || data[p + pixels]! > threshold || data[p + 2 * pixels]! > threshold) {
-        return false;
-      }
-    }
-    return true;
-  };
-  for (let y = 0; y < crop.y; y += 1) {
-    if (!scanRow(y, 0, width)) return false;
-  }
-  for (let y = crop.y + crop.height; y < height; y += 1) {
-    if (!scanRow(y, 0, width)) return false;
-  }
-  for (let y = crop.y; y < crop.y + crop.height; y += 1) {
-    if (!scanRow(y, 0, crop.x)) return false;
-    if (!scanRow(y, crop.x + crop.width, width)) return false;
-  }
-  return true;
+  return verifyBars(width, height, crop, planarScanner(data, width * height, threshold));
 }
 
 export class LetterboxTracker {
@@ -342,31 +293,33 @@ export class LetterboxTracker {
       this.pendingConfirmations = 0;
       return clean;
     }
-    if (this.pending && rectEquals(this.pending, clean)) {
-      this.pendingConfirmations += 1;
-    } else {
+    const candidate = this.pending ? unionRect(this.pending, clean) : clean;
+    if (!this.worthCropping(candidate, active, fullWidth, fullHeight)) {
       this.pending = clean;
       this.pendingConfirmations = 1;
+      return active;
     }
-    if (this.pendingConfirmations >= LETTERBOX_SHRINK_CONFIRMATIONS
-      && this.worthCropping(clean, fullWidth, fullHeight)) {
-      this.active = clean;
-      this.pending = null;
-      this.pendingConfirmations = 0;
-      return clean;
-    }
-    return active;
-  }
-
-  private worthCropping(rect: ContentRect, fullWidth: number, fullHeight: number): boolean {
-    if (rect.width < LETTERBOX_MIN_CONTENT_DIM || rect.height < LETTERBOX_MIN_CONTENT_DIM) return false;
-    return savedFraction(rect, fullWidth, fullHeight) >= LETTERBOX_MIN_SAVED_FRAC;
-  }
-
-  reset(): void {
-    this.framesSinceDetect = LETTERBOX_REDETECT_INTERVAL;
-    this.active = null;
+    this.pending = candidate;
+    this.pendingConfirmations += 1;
+    if (this.pendingConfirmations < LETTERBOX_SHRINK_CONFIRMATIONS) return active;
+    this.active = candidate;
     this.pending = null;
     this.pendingConfirmations = 0;
+    return candidate;
+  }
+
+  expand(detected: ContentRect, fullWidth: number, fullHeight: number): ContentRect {
+    const grown = unionRect(this.current(fullWidth, fullHeight), clampRect(detected, fullWidth, fullHeight));
+    this.active = savedFraction(grown, fullWidth, fullHeight) >= LETTERBOX_MIN_SAVED_FRAC ? grown : null;
+    this.pending = null;
+    this.pendingConfirmations = 0;
+    this.framesSinceDetect = 0;
+    return this.current(fullWidth, fullHeight);
+  }
+
+  private worthCropping(rect: ContentRect, active: ContentRect, fullWidth: number, fullHeight: number): boolean {
+    if (rect.width < LETTERBOX_MIN_CONTENT_DIM || rect.height < LETTERBOX_MIN_CONTENT_DIM) return false;
+    const saved = savedFraction(rect, fullWidth, fullHeight) - savedFraction(active, fullWidth, fullHeight);
+    return saved >= (isFullFrame(active, fullWidth, fullHeight) ? LETTERBOX_MIN_SAVED_FRAC : LETTERBOX_MIN_RESHRINK_FRAC);
   }
 }

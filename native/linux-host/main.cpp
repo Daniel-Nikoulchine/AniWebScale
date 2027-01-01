@@ -732,7 +732,8 @@ int main(int argc, char** argv) {
             return true;
         };
         if (type == "hello") {
-            if (reject_unknown({"type", "protocolVersion", "requestId"})) continue;
+            if (reject_unknown({"type", "protocolVersion", "requestId", "pageOrigin"})) continue;
+            http_transport.allow_page_origin(get_string(req, "pageOrigin"));
             Object resp;
             resp["type"] = Value("ready");
             resp["protocolVersion"] = Value(kProtocolVersion);

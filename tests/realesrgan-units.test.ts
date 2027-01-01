@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
-import { adaptiveRealEsrganTiling, defaultSingleTileMaxHeight, planRealEsrganTiles } from '../src/shared/realesrgan-tile-geometry.js';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb, copyMappedRange } from '../src/shared/realesrgan-readback';
 import { RealEsrganFrameScheduler } from '../src/shared/realesrgan-pacing';
 import { RealEsrganFrameJobRunner } from '../src/core/realesrgan-frame-job';
 import { buildComposeBuffers, RealEsrganGpuComposer } from '../src/core/realesrgan-compose';
-import { DEFAULT_REALESRGAN_TILING, createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
+import { createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
 
 describe('RealEsrganBufferPool', () => {
   it('reuses a released buffer of the same size', () => {
@@ -59,74 +58,6 @@ describe('RealEsrganBufferPool', () => {
     expect(first).toBe(a);
     expect(second).not.toBe(a);
     expect(second.byteLength).toBe(1024);
-  });
-});
-
-describe('adaptiveRealEsrganTiling', () => {
-  it('picks 512 for small frames and 384 for >=1080p', () => {
-    expect(adaptiveRealEsrganTiling(640, 480).maxTileSize).toBe(512);
-    expect(adaptiveRealEsrganTiling(1920, 1080).maxTileSize).toBe(384);
-    expect(adaptiveRealEsrganTiling(3840, 2160).maxTileSize).toBe(384);
-  });
-
-  it('always uses 24px overlap for both geometries', () => {
-    expect(adaptiveRealEsrganTiling(640, 480).overlap).toBe(24);
-    expect(adaptiveRealEsrganTiling(1920, 1080).overlap).toBe(24);
-  });
-
-  it('keeps the pipeline default on the safe 512 gate (main-thread fallback)', () => {
-    expect(DEFAULT_REALESRGAN_TILING.maxTileSize).toBe(adaptiveRealEsrganTiling(640, 480).maxTileSize);
-    expect(DEFAULT_REALESRGAN_TILING.overlap).toBe(adaptiveRealEsrganTiling(640, 480).overlap);
-    expect(DEFAULT_REALESRGAN_TILING.singleTileMaxHeight).toBe(512);
-  });
-
-  it('caps singleTileMaxHeight at maxTileSize', () => {
-    const tiling = adaptiveRealEsrganTiling(1920, 1080);
-    expect(tiling.singleTileMaxHeight).toBe(384);
-    expect(tiling.singleTileMaxHeight).toBeLessThanOrEqual(tiling.maxTileSize);
-  });
-
-  it('Hebel 1.2: bounded 576 gate for small frames, tile-size gate beyond', () => {
-    expect(adaptiveRealEsrganTiling(960, 540).singleTileMaxHeight).toBe(576);
-    expect(defaultSingleTileMaxHeight(960, 540, 512)).toBe(576);
-    expect(adaptiveRealEsrganTiling(1920, 540).singleTileMaxHeight).toBe(512);
-    expect(defaultSingleTileMaxHeight(1920, 540, 512)).toBe(512);
-    expect(defaultSingleTileMaxHeight(1920, 1080, 384)).toBe(384);
-    const plan = planRealEsrganTiles(960, 540, adaptiveRealEsrganTiling(960, 540));
-    expect(plan.tiles).toEqual([{ x: 0, y: 0, width: 960, height: 540 }]);
-  });
-
-  it('respects explicit overrides', () => {
-    const t = adaptiveRealEsrganTiling(800, 600, { maxTileSize: 256, overlap: 16, singleTileMaxHeight: 200 });
-    expect(t.maxTileSize).toBe(256);
-    expect(t.overlap).toBe(16);
-    expect(t.singleTileMaxHeight).toBe(200);
-  });
-});
-
-describe('planRealEsrganTiles', () => {
-  it('returns single tile for short sources', () => {
-    const plan = planRealEsrganTiles(640, 480, { maxTileSize: 512, overlap: 24, singleTileMaxHeight: 576 });
-    expect(plan.tiles).toHaveLength(1);
-    expect(plan.tiles[0]).toEqual({ x: 0, y: 0, width: 640, height: 480 });
-  });
-
-  it('tiles tall sources with overlap', () => {
-    const plan = planRealEsrganTiles(640, 900, { maxTileSize: 512, overlap: 24, singleTileMaxHeight: 576 });
-    expect(plan.tiles.length).toBeGreaterThan(1);
-    for (const tile of plan.tiles) {
-      expect(tile.width).toBeLessThanOrEqual(512);
-      expect(tile.height).toBeLessThanOrEqual(512);
-    }
-    const maxY = Math.max(...plan.tiles.map(t => t.y));
-    const maxYTile = plan.tiles.find(t => t.y === maxY)!;
-    expect(maxYTile.y + maxYTile.height).toBe(900);
-  });
-
-  it('validates inputs', () => {
-    expect(() => planRealEsrganTiles(0, 480, { maxTileSize: 512, overlap: 24, singleTileMaxHeight: 576 })).toThrow();
-    expect(() => planRealEsrganTiles(640, 480, { maxTileSize: 0, overlap: 24, singleTileMaxHeight: 576 })).toThrow();
-    expect(() => planRealEsrganTiles(640, 480, { maxTileSize: 512, overlap: 512, singleTileMaxHeight: 576 })).toThrow();
   });
 });
 

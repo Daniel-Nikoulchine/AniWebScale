@@ -44,6 +44,7 @@ export class RealEsrganHttpInfoBroker {
   private generation = 0;
   private info: RealEsrganHttpEndpointInfo | null = null;
   private infoAt = 0;
+  private registeredOrigin: string | undefined;
   private readonly now: () => number;
   private readonly handshakeTimeoutMs: number;
   private readonly options: HttpInfoBrokerOptions;
@@ -54,15 +55,17 @@ export class RealEsrganHttpInfoBroker {
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   }
 
-  get(): Promise<RealEsrganHttpEndpoint> {
-    if (this.info && this.now() - this.infoAt < INFO_TTL_MS) {
-      return Promise.resolve(this.info);
+  async get(pageOrigin?: string): Promise<RealEsrganHttpEndpoint> {
+    while (this.inFlight) {
+      const result = await this.inFlight;
+      if (!result.ok) return result;
     }
-    if (!this.inFlight) {
-      this.inFlight = this.ensureEndpoint().finally(() => {
-        this.inFlight = null;
-      });
+    if (this.info && this.registeredOrigin === pageOrigin && this.now() - this.infoAt < INFO_TTL_MS) {
+      return this.info;
     }
+    this.inFlight = this.ensureEndpoint(pageOrigin).finally(() => {
+      this.inFlight = null;
+    });
     return this.inFlight;
   }
 
@@ -77,10 +80,10 @@ export class RealEsrganHttpInfoBroker {
     }
   }
 
-  private ensureEndpoint(): Promise<RealEsrganHttpEndpoint> {
+  private ensureEndpoint(pageOrigin?: string): Promise<RealEsrganHttpEndpoint> {
     if (this.port) {
       const port = this.port;
-      return this.handshake(port).then(outcome => {
+      return this.handshake(port, pageOrigin).then(outcome => {
         if (!outcome.ok && this.port === port) this.invalidate();
         return outcome;
       });
@@ -100,7 +103,7 @@ export class RealEsrganHttpInfoBroker {
         }
       });
       const generation = this.generation;
-      void this.handshake(port).then(outcome => {
+      void this.handshake(port, pageOrigin).then(outcome => {
         if (outcome.ok && generation === this.generation) {
           this.port = port;
         } else {
@@ -111,7 +114,7 @@ export class RealEsrganHttpInfoBroker {
     });
   }
 
-  private handshake(port: PortLike): Promise<RealEsrganHttpEndpoint> {
+  private handshake(port: PortLike, pageOrigin?: string): Promise<RealEsrganHttpEndpoint> {
     return new Promise<RealEsrganHttpEndpoint>(resolve => {
       const timer = setTimeout(() => {
         cleanup();
@@ -121,6 +124,11 @@ export class RealEsrganHttpInfoBroker {
 
       const onMessage = (message: unknown) => {
         const reply = message as Record<string, unknown> | null;
+        if (reply?.type === 'error' && hello.pageOrigin) {
+          delete hello.pageOrigin;
+          sendHello();
+          return;
+        }
         if (!reply || reply.type !== 'ready') return;
         cleanup();
         const httpPort = reply.httpPort;
@@ -129,6 +137,7 @@ export class RealEsrganHttpInfoBroker {
             && typeof httpToken === 'string' && httpToken.length > 0) {
           this.info = { ok: true, port: httpPort, token: httpToken };
           this.infoAt = this.now();
+          this.registeredOrigin = pageOrigin;
           resolve(this.info);
         } else {
           resolve({ ok: false, message: 'native host has no http transport (older host build)' });
@@ -144,30 +153,35 @@ export class RealEsrganHttpInfoBroker {
         port.onDisconnect.removeListener(onDisconnect);
       };
 
+      const hello = {
+        type: 'hello',
+        protocolVersion: NATIVE_PROTOCOL_VERSION,
+        requestId: `http-info-${this.now()}`,
+        ...(pageOrigin ? { pageOrigin } : {}),
+      };
+      const sendHello = () => {
+        try {
+          port.postMessage(hello);
+        } catch (error) {
+          cleanup();
+          resolve({ ok: false, message: errorMessage(error) });
+        }
+      };
       port.onMessage.addListener(onMessage);
       port.onDisconnect.addListener(onDisconnect);
-      try {
-        port.postMessage({
-          type: 'hello',
-          protocolVersion: NATIVE_PROTOCOL_VERSION,
-          requestId: `http-info-${this.now()}`,
-        });
-      } catch (error) {
-        cleanup();
-        resolve({ ok: false, message: errorMessage(error) });
-      }
+      sendHello();
     });
   }
 }
 
-export function createRealEsrganHttpInfoHandler(): () => Promise<RealEsrganHttpEndpoint> {
+export function createRealEsrganHttpInfoHandler(): (pageOrigin: string) => Promise<RealEsrganHttpEndpoint> {
   const broker = new RealEsrganHttpInfoBroker({
     connectNative: () => chrome.runtime.connectNative(NATIVE_HOST_NAME),
   });
-  return async () => {
+  return async pageOrigin => {
     if (!await hasNativeMessagingPermission()) {
       return { ok: false, message: 'Native messaging permission has not been granted.' };
     }
-    return broker.get();
+    return broker.get(pageOrigin);
   };
 }

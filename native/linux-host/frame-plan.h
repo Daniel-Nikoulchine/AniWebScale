@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -10,6 +11,33 @@ namespace aniwebscale {
 struct FrameUpdate {
     uint64_t id = 0;
     int x = 0, y = 0, width = 0, height = 0;
+    uint64_t base = 0;
+    double queue_ms = 0;
+    double gpu_ms = 0;
+    bool fp16_storage = false;
+};
+
+class FrameHistory {
+public:
+    void record(FrameUpdate& update, uint64_t base) {
+        if (!update.id) return;
+        history_[update.id % history_.size()] = update;
+        if (!base || base >= update.id || update.id - base > history_.size()) return;
+        for (auto id = update.id - 1; id > base; --id) {
+            const auto& prior = history_[id % history_.size()];
+            if (prior.id != id || !prior.width || !prior.height) return;
+            const int right = std::max(update.x + update.width, prior.x + prior.width);
+            const int bottom = std::max(update.y + update.height, prior.y + prior.height);
+            update.x = std::min(update.x, prior.x);
+            update.y = std::min(update.y, prior.y);
+            update.width = right - update.x;
+            update.height = bottom - update.y;
+        }
+        update.base = base;
+    }
+
+private:
+    std::array<FrameUpdate, 8> history_{};
 };
 
 inline size_t alignedFrameBytes(size_t bytes) {

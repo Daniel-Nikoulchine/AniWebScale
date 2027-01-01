@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,6 +36,28 @@ struct ConnBuf {
             std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
+    ssize_t receive(void* dest, size_t capacity) {
+        for (;;) {
+            if (stop->load(std::memory_order_relaxed)) return 0;
+            const uint64_t now = steady_ms();
+            if (now >= deadline_ms) return 0;
+            const uint64_t remain = deadline_ms - now;
+            pollfd pfd{};
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            const int pr = ::poll(&pfd, 1, remain > 100 ? 100 : (int)remain);
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                return 0;
+            }
+            if (pr == 0) continue;
+            if (!(pfd.revents & POLLIN)) return 0;
+            const ssize_t r = ::recv(fd, dest, capacity, 0);
+            if (r < 0 && errno == EINTR) continue;
+            return r;
+        }
+    }
+
     bool fill() {
         if (pos > 0 && len > pos) {
             memmove(buf.data(), buf.data() + pos, len - pos);
@@ -45,26 +68,10 @@ struct ConnBuf {
             len = 0;
         }
         if (len == buf.size()) return false;
-        for (;;) {
-            if (stop->load(std::memory_order_relaxed)) return false;
-            const uint64_t now = steady_ms();
-            if (now >= deadline_ms) return false;
-            const uint64_t remain = deadline_ms - now;
-            pollfd pfd{};
-            pfd.fd = fd;
-            pfd.events = POLLIN;
-            const int pr = ::poll(&pfd, 1, remain > 100 ? 100 : (int)remain);
-            if (pr < 0) {
-                if (errno == EINTR) continue;
-                return false;
-            }
-            if (pr == 0) continue;
-            if (!(pfd.revents & POLLIN)) return false;
-            const ssize_t r = ::recv(fd, buf.data() + len, buf.size() - len, 0);
-            if (r <= 0) return false;
-            len += static_cast<size_t>(r);
-            return true;
-        }
+        const auto count = receive(buf.data() + len, buf.size() - len);
+        if (count <= 0) return false;
+        len += static_cast<size_t>(count);
+        return true;
     }
 
     bool read_line(std::string& line) {
@@ -84,13 +91,14 @@ struct ConnBuf {
     }
 
     bool read_exact(std::vector<unsigned char>& out, size_t n) {
-        out.reserve((out.size() + n + 15u) & ~(size_t)15u);
-        while (n > 0) {
-            if (pos == len && !fill()) return false;
-            size_t take = n < len - pos ? n : len - pos;
-            out.insert(out.end(), buf.data() + pos, buf.data() + pos + take);
-            pos += take;
-            n -= take;
+        out.resize(alignedFrameBytes(n));
+        size_t used = std::min(n, len - pos);
+        std::memcpy(out.data(), buf.data() + pos, used);
+        pos += used;
+        while (used < n) {
+            const auto count = receive(out.data() + used, n - used);
+            if (count <= 0) return false;
+            used += static_cast<size_t>(count);
         }
         return true;
     }
@@ -170,7 +178,7 @@ void write_response(int fd, int status, const std::string& text,
             if (reason.size() >= 96) break;
         }
     }
-    char head[640];
+    char head[768];
     int n = snprintf(head, sizeof(head),
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
@@ -178,7 +186,8 @@ void write_response(int fd, int status, const std::string& text,
         "Access-Control-Allow-Headers: Content-Type, X-AniWebScale-Token, X-Frame-Width, X-Frame-Height, X-Frame-Base\r\n"
         "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
         "Access-Control-Allow-Private-Network: true\r\n"
-        "Access-Control-Expose-Headers: X-Frame-Width, X-Frame-Height, X-Frame-Id, X-Frame-Patch\r\n"
+        "Access-Control-Expose-Headers: X-Frame-Width, X-Frame-Height, X-Frame-Id, X-Frame-Patch, X-Frame-Storage, Server-Timing\r\n"
+        "Vary: Origin\r\n"
         "Access-Control-Max-Age: 86400\r\n"
         "X-Frame-Width: %d\r\n"
         "X-Frame-Height: %d\r\n"
@@ -194,10 +203,17 @@ void write_response(int fd, int status, const std::string& text,
         return;
     }
     std::string head_text(head, static_cast<size_t>(n));
+    if (status == 200) {
+        head_text.insert(head_text.size() - 2, update.fp16_storage
+            ? "X-Frame-Storage: fp16\r\n" : "X-Frame-Storage: fp32\r\n");
+        std::string timing = "Server-Timing: queue;dur=" + std::to_string(update.queue_ms);
+        if (update.gpu_ms > 0) timing += ", gpu;dur=" + std::to_string(update.gpu_ms);
+        head_text.insert(head_text.size() - 2, timing + "\r\n");
+    }
     if (update.id) {
         std::string headers = "X-Frame-Id: " + std::to_string(update.id) + "\r\n";
         if (update.width > 0) {
-            headers += "X-Frame-Patch: " + std::to_string(update.id - 1) + "," +
+            headers += "X-Frame-Patch: " + std::to_string(update.base) + "," +
                 std::to_string(update.x) + "," + std::to_string(update.y) + "," +
                 std::to_string(update.width) + "," + std::to_string(update.height) + "\r\n";
         }
@@ -213,9 +229,23 @@ void write_response(int fd, int status, const std::string& text,
     else if (has_text) send_all(fd, text.data(), text.size());
 }
 
-void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token,
-                 UpscaleHandler& handler) {
-    ConnBuf conn(fd, &stop);
+void HttpTransport::allow_page_origin(const std::string& origin) {
+    const size_t start = origin.starts_with("https://") ? 8 : origin.starts_with("http://") ? 7 : 0;
+    if (!start || origin.size() <= start || origin.size() > 512 ||
+        origin.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-_:[]", start) != std::string::npos) return;
+    std::lock_guard lock(origins_mutex_);
+    page_origins_.insert(origin);
+}
+
+bool HttpTransport::allows_origin(const std::string& origin) {
+    if (is_extension_origin(origin)) return true;
+    std::lock_guard lock(origins_mutex_);
+    return page_origins_.contains(origin);
+}
+
+void HttpTransport::handle_conn(int fd) {
+    ConnBuf conn(fd, &stop_);
+    std::vector<unsigned char> body, out;
     for (;;) {
         conn.deadline_ms = ConnBuf::steady_ms() + REQUEST_BUDGET_MS;
         std::string request_line;
@@ -267,7 +297,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             if (key == "content-length") content_length = atoll(value.c_str());
             else if (key == "x-aniwebscale-token") header_token = value;
             else if (key == "x-frame-base") frame_base = value;
-            else if (key == "origin" && is_extension_origin(value)) allow_origin = value;
+            else if (key == "origin" && allows_origin(value)) allow_origin = value;
             else if (key == "x-frame-width" && width == 0) width = atoi(value.c_str());
             else if (key == "x-frame-height" && height == 0) height = atoi(value.c_str());
             else if (key == "connection") {
@@ -288,7 +318,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             return;
         }
         const std::string presented_token = header_token.empty() ? query_token : header_token;
-        if (!constant_time_equals(presented_token, token)) {
+        if (!constant_time_equals(presented_token, token_)) {
             write_response(fd, 403, "forbidden", nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
@@ -303,15 +333,16 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             return;
         }
 
-        std::vector<unsigned char> body;
         if (!conn.read_exact(body, static_cast<size_t>(content_length))) return;
 
-        std::vector<unsigned char> out;
         int out_w = 0, out_h = 0;
         std::string err;
         std::string err_stage;
         FrameUpdate update;
-        const int rc = handler.handle_frame(body.data(), width, height, qtw, qth, out, out_w, out_h, err, err_stage, qengine, update);
+        const auto end = frame_base.data() + frame_base.size();
+        const auto parsed = std::from_chars(frame_base.data(), end, update.base);
+        if (parsed.ec != std::errc{} || parsed.ptr != end) update.base = 0;
+        const int rc = handler_.handle_frame(body.data(), width, height, qtw, qth, out, out_w, out_h, err, err_stage, qengine, update);
         if (rc != 0) {
             const std::string detail = err_stage.empty()
                 ? "upscale failed: " + err
@@ -319,7 +350,7 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
             write_response(fd, 500, detail, nullptr, 0, 0, 0, false, allow_origin);
             return;
         }
-        if (update.id > 1 && frame_base == std::to_string(update.id - 1) &&
+        if (update.id > 1 && update.base && frame_base == std::to_string(update.base) &&
             update.width > 0 && update.height > 0 && update.x >= 0 && update.y >= 0 &&
             update.width <= out_w - update.x && update.height <= out_h - update.y &&
             (update.width < out_w || update.height < out_h) && out.size() == size_t(out_w) * out_h * 4) {
@@ -335,6 +366,9 @@ void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token
         write_response(fd, 200, "", out.data(), static_cast<long long>(out.size()),
                        out_w, out_h, keep_alive, allow_origin, update);
         if (!keep_alive) return;
+        constexpr size_t retention_limit = 16 * 1024 * 1024;
+        if (body.capacity() > retention_limit) std::vector<unsigned char>().swap(body);
+        if (out.capacity() > retention_limit) std::vector<unsigned char>().swap(out);
     }
 }
 
@@ -419,7 +453,7 @@ void HttpTransport::accept_loop() {
         try {
             worker->thread = std::thread([this, worker, conn] {
                 try {
-                    handle_conn(conn, stop_, token_, handler_);
+                    handle_conn(conn);
                 } catch (const std::exception& error) {
                     fprintf(stderr, "[http] connection failed: %s\n", error.what());
                 }
@@ -439,6 +473,10 @@ void HttpTransport::accept_loop() {
 }
 
 void HttpTransport::stop() {
+    {
+        std::lock_guard lock(origins_mutex_);
+        page_origins_.clear();
+    }
     stop_ = true;
     if (listen_fd_ >= 0) {
         ::shutdown(listen_fd_, SHUT_RDWR);

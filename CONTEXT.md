@@ -255,19 +255,21 @@ remain dynamic for cropped frames. Each replacement keeps the original
 pipeline if creation fails.
 
 For the same Navi 22 graph with shaderFloat16 support, the host extracts
-blob `56` after the first PReLU and pads it once. Each of the 16 hidden
-convolutions combines the inverse Winograd transform, bias and PReLU in
-one dispatch. Each invocation stores its four channels in its own shared
-memory slot before applying the slope. This preserves the fp16 rounding
-of the original convolution output. Only the interior of the padded
-feature map changes, so the one-pixel zero border survives every layer.
-The two Winograd buffers are reused through the final 48-channel layer,
-which keeps ncnn's output transform. Inputs below 24 pixels on either
-axis use the regular extractor so ncnn can select its small-tile path.
+blob `56` after the first PReLU and pads it into two feature buffers.
+Each of the 17 remaining convolutions runs the Winograd 2×2 input
+transform, multiplication, inverse transform, bias and PReLU in one fp16
+dispatch and alternates between the buffers. Only the interior changes,
+so the one-pixel zero border survives every layer. This avoids the large
+transformed buffers of the separate Winograd 4×4 passes, whose memory
+traffic limited the GPU. Changing only the 4×4 multiplication to fp16
+arithmetic was not faster. Initialization reads ncnn's 2×2 weights back
+once and reorders them by convolution block. The output differs from the
+4×4 path by fp16 rounding. Inputs below 24 pixels on either axis use the
+regular extractor so ncnn can select its small-tile path.
 
 The host compares the entire input with the last successful one. A
 Winograd 4×4 tile may couple all four outputs along each axis through
-rounding. The conservative dependency radius is one pixel for the first
+rounding, which also covers the 2×2 tiles. The conservative dependency radius is one pixel for the first
 convolution plus four for each of the remaining 17. The input window
 includes the affected output and another radius of context, aligns
 to the tile grid and allows for the fractional box filter. The postprocessor
@@ -275,12 +277,19 @@ uses full-frame coordinates and updates a persistent GPU output. A geometry
 change, a failed update or a window covering at least 75% of the input
 requires a complete pass.
 
+The native client allows three concurrent requests. The staging pool uses
+the same limit so a busy runner skips the frame before GPU readback.
+A late readback cannot overtake a newer input already sent to inference.
+
 The client snapshots each upload as a Blob. It reads responses of 1 MiB
 or more through a Blob before accessing their bytes. This reduced the
 time to receive full frames in Chromium. A host response can advertise
 a revision with `X-Frame-Id`. Only a client holding the corresponding output
 from the same endpoint sends `X-Frame-Base`. The host sends a rectangle
-only when that base matches the preceding revision. The client checks the
+only when it can cover every change since that base. It retains eight
+damage rectangles under the inference lock and sends their bounding
+rectangle. Missing history or a full-frame union requires a full image.
+The client checks the
 base, bounds and exact byte count before applying it to a fresh copy. Older
 hosts and clients continue to exchange full images.
 
@@ -301,7 +310,7 @@ runs its exported weights).
 
 **Frame Decision** — the pure per-frame decision core
 (`src/shared/realesrgan-frame-decision.ts`): letterbox sequence (verify →
-reset → poll → observe → snap — the order carries the correctness),
+expand → poll → observe → snap — the order carries the correctness),
 target geometry (`planCropGeometry`), and stillframe hold gate. The trackers
 stay with the pipeline owner; the drain consumes decisions and
 does only GPU work.
@@ -344,11 +353,6 @@ never cosmetically paint over a newer result, but an older yet newest completed 
 is still shown), as well as delegation to the scheduler. Slot bookkeeping and
 adapter backpressure stay with their owners (pipeline staging, client).
 
-**Tiling** — the tile planning (`src/shared/realesrgan-tile-geometry.ts`):
-the geometry tool owns the planning API (`adaptiveRealEsrganTiling`,
-`planRealEsrganTiles`, `planUniformTiles`) and the feather window, one
-formula for all compose engines.
-
 **Auto-Cap** — the load control (`src/shared/realesrgan-auto-cap.ts`):
 sustained overload steps the live inference height down the ladder
 (and back up when there is headroom), without changing saved
@@ -356,7 +360,10 @@ settings.
 
 **Letterbox** — the content detection (`src/shared/realesrgan-letterbox.ts`):
 hysteretically adopted content rectangle, verified per frame against the bars;
-only the content goes into inference.
+only the content goes into inference. A shrink adopts the union of two
+detections, so compression noise along the bar edge does not prevent it.
+Content inside a bar expands the rectangle immediately and only as far as
+needed. Shrinking an active crop again must save another 4% of the frame.
 
 **Stillframe** — the fallback paths use sampled input hashes and a
 geometry key (`src/shared/realesrgan-stillframe.ts`) to hold a repeated

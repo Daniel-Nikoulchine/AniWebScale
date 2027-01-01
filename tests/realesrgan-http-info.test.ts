@@ -17,18 +17,20 @@ interface FakePort {
   };
 }
 
-function fakePort(answerHellos: boolean): FakePort {
+function fakePort(answerHellos: boolean, legacy = false): FakePort {
   const messageListeners = new Set<(message: unknown) => void>();
   const port: FakePort = {
     posts: [],
     disconnected: false,
     answerHellos,
     postMessage(message: unknown) {
-      port.posts.push(message);
+      port.posts.push(structuredClone(message));
       if (port.answerHellos) {
         queueMicrotask(() => {
           for (const listener of [...messageListeners]) {
-            listener({ type: 'ready', httpPort: 17321, httpToken: 'token-abc' });
+            listener(legacy && message && typeof message === 'object' && 'pageOrigin' in message
+              ? { type: 'error' }
+              : { type: 'ready', httpPort: 17321, httpToken: 'token-abc' });
           }
         });
       }
@@ -49,6 +51,29 @@ function fakePort(answerHellos: boolean): FakePort {
 }
 
 describe('RealEsrganHttpInfoBroker hung-host recovery', () => {
+  it('registers concurrent page origins separately on the same host', async () => {
+    const port = fakePort(true);
+    const broker = new RealEsrganHttpInfoBroker({ connectNative: () => port });
+    const results = await Promise.all([
+      broker.get('https://first.example'),
+      broker.get('https://second.example'),
+      broker.get('https://second.example'),
+    ]);
+    expect(results.every(result => result.ok)).toBe(true);
+    expect(port.posts).toMatchObject([
+      { type: 'hello', pageOrigin: 'https://first.example' },
+      { type: 'hello', pageOrigin: 'https://second.example' },
+    ]);
+  });
+
+  it('retries a rejected hello without the optional origin for legacy hosts', async () => {
+    const port = fakePort(true, true);
+    const broker = new RealEsrganHttpInfoBroker({ connectNative: () => port });
+    expect(await broker.get('https://player.example')).toMatchObject({ ok: true });
+    expect(port.posts).toHaveLength(2);
+    expect(port.posts[1]).not.toHaveProperty('pageOrigin');
+  });
+
   it('drops the cached port after a failed re-handshake and reconnects', async () => {
     let now = 1_000_000;
     let connects = 0;

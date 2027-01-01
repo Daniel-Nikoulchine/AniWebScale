@@ -34,6 +34,11 @@ interface FrameContentDecision {
 export function decideFrameContent(state: FrameContentState): FrameContentDecision {
   const fullW = state.width;
   const fullH = state.height;
+  const detect = (): ContentRect => state.tightRgba
+    ? detectContentRectRgba(state.tightRgba, fullW, fullH)
+    : state.planar
+      ? detectContentRectPlanar(state.planar, fullW, fullH)
+      : fullContentRect(fullW, fullH);
   let crop = state.cropTracker.current(fullW, fullH);
   if (!isFullFrame(crop, fullW, fullH)) {
     const holds = state.tightRgba
@@ -41,18 +46,10 @@ export function decideFrameContent(state: FrameContentState): FrameContentDecisi
       : state.planar
         ? verifyCropHoldsPlanar(state.planar, fullW, fullH, crop)
         : false;
-    if (!holds) {
-      state.cropTracker.reset();
-      crop = state.cropTracker.current(fullW, fullH);
-    }
+    if (!holds) crop = state.cropTracker.expand(detect(), fullW, fullH);
   }
   if (state.cropTracker.poll()) {
-    const detected = state.tightRgba
-      ? detectContentRectRgba(state.tightRgba, fullW, fullH)
-      : state.planar
-        ? detectContentRectPlanar(state.planar, fullW, fullH)
-        : fullContentRect(fullW, fullH);
-    crop = state.cropTracker.observe(detected, fullW, fullH);
+    crop = state.cropTracker.observe(detect(), fullW, fullH);
   }
   if (!isFullFrame(crop, fullW, fullH)
     && state.transportTargetWidth > 0 && state.transportTargetHeight > 0) {

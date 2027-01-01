@@ -45,7 +45,6 @@ import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './
 import { log } from '../utils/logger';
 
 import {
-  DEFAULT_REALESRGAN_TILING,
   FATAL_INFERENCE_FAILURES,
   MAP_ASYNC_TIMEOUT_MS,
   POOL_MAX_TOTAL_BYTES,
@@ -59,9 +58,7 @@ import { errorMessage } from '../shared/error-message';
 import type { RealEsrganPipelineOutput } from './realesrgan-pipeline-output';
 import { createRealEsrganPipelineSetup } from './realesrgan-pipeline-setup';
 
-export { DEFAULT_REALESRGAN_TILING };
 export type { RealEsrganRunnerBinding };
-
 
 const READBACK_PROGRESS_CHECK_MS = 1;
 
@@ -128,10 +125,8 @@ export function createRealEsrganPipelineClass(
     private readonly transportTargetHeight: number;
     private readonly downscaleTexture: GPUTexture | null = null;
     private readonly downscalePipeline: GPURenderPipeline | null = null;
-    private readonly downscaleBindGroup: GPUBindGroup | null = null;
-    private readonly downscaleBindGroupLayout: GPUBindGroupLayout;
     private readonly primePipeline: GPURenderPipeline;
-    private readonly primeBindGroup: GPUBindGroup;
+    private readonly inputBindGroup: GPUBindGroup;
     private readonly output: RealEsrganPipelineOutput;
     private pendingPrime: Promise<boolean> | null = null;
     private readonly downscaleView: GPUTextureView | undefined;
@@ -191,12 +186,6 @@ export function createRealEsrganPipelineClass(
       this.inputTexture = inputTexture;
       this.onDeviceContextLost = onDeviceContextLost ?? null;
       this.onFatalInferenceFailure = onFatalInferenceFailure ?? null;
-      this.downscaleBindGroupLayout = device.createBindGroupLayout({
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        ],
-      });
       const setup = createRealEsrganPipelineSetup({
         supportsTextureInference: !!binding?.runner.runTexture,
         maxTextureInferencePixels: binding?.runner.maxTexturePixels,
@@ -205,8 +194,9 @@ export function createRealEsrganPipelineClass(
         params,
         targetDimensions,
         supportsTargetDownscale: runnerSupportsTargetDownscale(binding?.runner),
-        downscaleBindGroupLayout: this.downscaleBindGroupLayout,
-        stagingBufferCount: this.stagingBufferCount,
+        stagingBufferCount: binding?.runner.kind === 'native'
+          ? Math.min(this.stagingBufferCount, binding.runner.maxInFlight ?? 1)
+          : this.stagingBufferCount,
         pool: this.pool,
         onPresentedDropped: () => this.frameJobs.notePresentedDropped(),
       });
@@ -221,7 +211,6 @@ export function createRealEsrganPipelineClass(
       this.transportTargetHeight = setup.transportTargetHeight;
       this.downscaleTexture = setup.downscaleTexture;
       this.downscalePipeline = setup.downscalePipeline;
-      this.downscaleBindGroup = setup.downscaleBindGroup;
       this.readbackBytesPerRow = setup.readbackBytesPerRow;
       this.readbackByteLength = setup.readbackByteLength;
       this.stagingSlots = setup.stagingSlots;
@@ -229,7 +218,7 @@ export function createRealEsrganPipelineClass(
       this.primeView = this.outputTexture.createView();
       this.downscaleView = this.downscaleTexture?.createView();
       this.primePipeline = setup.primePipeline;
-      this.primeBindGroup = setup.primeBindGroup;
+      this.inputBindGroup = setup.inputBindGroup;
       this.output = setup.output;
       this.textureFrame = setup.textureInference
         ? new RealEsrganTextureFrame(device, setup.downscaleTexture ?? inputTexture, binding?.runner.supportsDenseQueue)
@@ -284,7 +273,7 @@ export function createRealEsrganPipelineClass(
     private encodeReadbackCopy(encoder: GPUCommandEncoder, claim: RealEsrganStagingClaim, frame: number): void {
       const stagingBuffer = claim.buffer;
       let readbackSource = this.inputTexture;
-      if (this.downscaleTexture && this.downscaleView && this.downscalePipeline && this.downscaleBindGroup) {
+      if (this.downscaleTexture && this.downscaleView && this.downscalePipeline) {
         const renderPass = encoder.beginRenderPass({
           colorAttachments: [{
             view: this.downscaleView,
@@ -293,7 +282,7 @@ export function createRealEsrganPipelineClass(
           }],
         });
         renderPass.setPipeline(this.downscalePipeline);
-        renderPass.setBindGroup(0, this.downscaleBindGroup);
+        renderPass.setBindGroup(0, this.inputBindGroup);
         renderPass.draw(6);
         renderPass.end();
         readbackSource = this.downscaleTexture;
@@ -349,7 +338,7 @@ export function createRealEsrganPipelineClass(
             }],
           });
           renderPass.setPipeline(this.primePipeline);
-          renderPass.setBindGroup(0, this.primeBindGroup);
+          renderPass.setBindGroup(0, this.inputBindGroup);
           renderPass.draw(6);
           renderPass.end();
           encoded = true;
@@ -526,6 +515,10 @@ export function createRealEsrganPipelineClass(
         inputRgbBuffer = acquired.inputRgbBuffer;
         tightRgbaBuffer = acquired.tightRgbaBuffer;
         if (!acquired.mapped) return;
+        if (this.runner?.kind === 'native' && !this.frameJobs.beginInference(frame)) {
+          staleSkipped = true;
+          return;
+        }
         const { mapped, tightDirect } = acquired;
         tCopy = performance.now() - t1;
         t1 = performance.now();

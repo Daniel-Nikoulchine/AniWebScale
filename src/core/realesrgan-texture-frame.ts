@@ -231,8 +231,7 @@ export class RealEsrganTextureFrame {
     const content = decodeRect(words, 4, width, height);
     let crop = this.tracker.current(width, height);
     if (content && !rectCovers(crop, content)) {
-      this.tracker.reset();
-      crop = this.tracker.current(width, height);
+      crop = this.tracker.expand(content, width, height);
     }
     if (this.tracker.poll()) {
       crop = this.tracker.observe(content ?? fullContentRect(width, height), width, height);

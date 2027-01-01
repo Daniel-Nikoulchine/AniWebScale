@@ -95,7 +95,11 @@ describe('RealESRGAN texture updates', () => {
     expect(texture.plan(new Uint32Array([193, 109, 5, 7, 193, 99, 193, 99]))).toBeNull();
     expect(texture.plan(new Uint32Array([193, 109, 5, 11, 193, 99, 193, 99]))?.changed)
       .toEqual({ x: 0, y: 10, width: 5, height: 1 });
+    const grown = { x: 0, y: 10, width: 193, height: 99 };
     expect(texture.plan(new Uint32Array([1, 1, 193, 109, 193, 99, 193, 109])))
+      .toEqual({ crop: grown, changed: grown });
+    texture.markPresented(grown);
+    expect(texture.plan(new Uint32Array([193, 109, 193, 109, 193, 109, 193, 109])))
       .toEqual({ crop: full, changed: full });
     texture.destroy();
   });

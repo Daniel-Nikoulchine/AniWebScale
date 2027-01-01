@@ -37,6 +37,16 @@ describe('RealEsrganFrameJobRunner pacing delegation', () => {
     expect(scheduler.newestInFlightFrame()).toBe(9);
   });
 
+  it('drops late readbacks before inference and accepts a fresh sequence after reset', () => {
+    const runner = new RealEsrganFrameJobRunner(new RealEsrganFrameScheduler());
+    expect(runner.beginInference(7)).toBe(true);
+    expect(runner.beginInference(6)).toBe(false);
+    expect(runner.beginInference(8)).toBe(true);
+    expect(runner.staleSkippedFrames).toBe(1);
+    runner.reset();
+    expect(runner.beginInference(1)).toBe(true);
+  });
+
   it('shouldStaleSkip is true only beyond the threshold', () => {
     const scheduler = new RealEsrganFrameScheduler();
     const runner = new RealEsrganFrameJobRunner<string, string>(scheduler);

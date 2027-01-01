@@ -194,11 +194,12 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
   private base: NativeFrameBase | null = null;
   private endpointPromise: Promise<HttpEndpointInfo | null> | null = null;
   public readonly kind = 'native' as const;
+  public precision?: 'fp16' | 'fp32';
   public onFramePath: ((path: string) => void) | null = null;
   private loggedPath = false;
   private frameCount = 0;
   private inFlight = 0;
-  public readonly maxInFlight = 8;
+  public readonly maxInFlight = 3;
   private readonly waiters: Array<() => void> = [];
   public readonly maxFrameDim = REALESRGAN_NATIVE_MAX_FRAME_DIM;
 
@@ -390,6 +391,8 @@ export class RealEsrganNativeVulkanClient implements RealEsrganInferenceRunner {
           const tRehome = performance.now();
           runStage = 'validate';
           const frame = decodeFrame(buffer, outW, outH, response.headers.get('X-Frame-Patch'), previous?.id, base);
+          const storage = response.headers.get('X-Frame-Storage');
+          if (storage === 'fp16' || storage === 'fp32') this.precision = storage;
           const id = response.headers.get('X-Frame-Id');
           if (id && /^[1-9]\d{0,19}$/.test(id) && this.endpoint === endpoint) {
             this.base = { endpoint, id, frame: new WeakRef(frame) };

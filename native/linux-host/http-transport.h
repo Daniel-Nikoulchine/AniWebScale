@@ -8,6 +8,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <unordered_set>
 
 #include "frame-plan.h"
 
@@ -35,9 +36,6 @@ void write_response(int fd, int status, const std::string& text,
                     int out_w, int out_h, bool keep_alive,
                     const std::string& allow_origin = "", const FrameUpdate& update = {});
 
-void handle_conn(int fd, const std::atomic<bool>& stop, const std::string& token,
-                 UpscaleHandler& handler);
-
 class HttpTransport {
 public:
     explicit HttpTransport(UpscaleHandler& handler) : handler_(handler) {}
@@ -50,6 +48,7 @@ public:
     int port() const { return port_; }
     const std::string& token() const { return token_; }
 
+    void allow_page_origin(const std::string& origin);
     void stop();
 
 private:
@@ -62,6 +61,11 @@ private:
     };
 
     void accept_loop();
+    void handle_conn(int fd);
+    bool allows_origin(const std::string& origin);
+
+    std::mutex origins_mutex_;
+    std::unordered_set<std::string> page_origins_;
 
     UpscaleHandler& handler_;
     int listen_fd_ = -1;

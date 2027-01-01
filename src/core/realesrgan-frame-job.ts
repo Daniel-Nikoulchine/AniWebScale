@@ -9,6 +9,7 @@ interface RealEsrganFrameJob<TCapture, TResult> {
 
 export class RealEsrganFrameJobRunner<TCapture, TResult> {
   private presentedFrame = -1;
+  private latestInference = -1;
   private presentedDroppedCount = 0;
   private staleSkippedCount = 0;
 
@@ -52,6 +53,15 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
     return true;
   }
 
+  public beginInference(frame: number): boolean {
+    if (frame <= Math.max(this.latestInference, this.presentedFrame)) {
+      this.noteStaleSkipped();
+      return false;
+    }
+    this.latestInference = frame;
+    return true;
+  }
+
   public claimPresentation(frame: number): boolean {
     if (frame <= this.presentedFrame) return false;
     this.presentedFrame = frame;
@@ -88,6 +98,7 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
 
   public reset(): void {
     this.presentedFrame = -1;
+    this.latestInference = -1;
     this.presentedDroppedCount = 0;
     this.staleSkippedCount = 0;
     this.scheduler.reset();

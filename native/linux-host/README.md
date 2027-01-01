@@ -11,6 +11,14 @@ multi-megabyte frame travels through the Native Messaging pipe. The host is a
 process-lifetime singleton: it exits after an idle timeout and the browser
 re-spawns it on the next frame.
 
+Chromium sends content-script requests with the player page's origin.
+The background service reads that origin from the browser's message sender
+and registers it through the optional `pageOrigin` field in the native
+`hello` message. The host allows that exact origin on preflight and frame
+responses until the transport stops. Each frame still requires the transport
+token. Rebuild both the extension and the Linux host when upgrading from a
+version without page origin registration.
+
 ## Build
 
 Dependencies: CMake ≥ 3.25, a C++20 compiler, Vulkan (loader + headers),
@@ -25,6 +33,17 @@ bash native/scripts/install-linux-host.sh       # writes the native-messaging ma
 
 `mimalloc` is linked automatically when present (`pacman -S mimalloc`);
 otherwise the host builds without it.
+
+## Timing
+
+The HTTP response reports the time spent waiting for the host inference
+mutex as `queue` in the `Server-Timing` header. Configure CMake with
+`-DANIWEBSCALE_GPU_TIMING=ON` to enable ncnn Vulkan timestamp queries.
+For a single untiled dispatch sequence, `gpu` measures the interval from
+the start of the command buffer through the output shader, before download.
+The metric is absent when GPU timing is unavailable. Both durations use
+milliseconds. `X-Frame-Storage` reports the host's configured storage
+precision. Shader arithmetic may use higher precision.
 
 ## Run
 
@@ -96,6 +115,9 @@ Winograd matrix multiplication kernel on the 17 layers with 64 input
 channels. The startup log reports the number of optimized layers.
 This requires the bundled graph and the pinned ncnn pack4 layout.
 The host retains the original kernels when these checks fail.
+On Navi 22 a fused fp16 Winograd 2×2 shader replaces these passes for
+frames of at least 24 pixels per side. The log then reports
+`fused AnimeVideo hidden convolutions ready`.
 
 ## Verification
 

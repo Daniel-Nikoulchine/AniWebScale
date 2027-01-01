@@ -193,7 +193,7 @@ export async function handleBackgroundMessage(
       if (!await isExtensionEnabled()) {
         return { ok: false, message: 'AniWebScale is disabled.' };
       }
-      return realEsrganHttpInfo();
+      return realEsrganHttpInfo(senderOrigin);
     }
   }
 }

@@ -16,7 +16,6 @@ interface RealEsrganPipelineSetupArgs {
   params: { [key: string]: unknown } | undefined;
   targetDimensions: { width: number; height: number } | undefined;
   supportsTargetDownscale: boolean;
-  downscaleBindGroupLayout: GPUBindGroupLayout;
   stagingBufferCount: number;
   supportsTextureInference: boolean;
   maxTextureInferencePixels?: number | undefined;
@@ -36,14 +35,13 @@ interface RealEsrganPipelineSetup {
   readonly transportTargetHeight: number;
   readonly downscaleTexture: GPUTexture | null;
   readonly downscalePipeline: GPURenderPipeline | null;
-  readonly downscaleBindGroup: GPUBindGroup | null;
   readonly readbackBytesPerRow: number;
   readonly readbackByteLength: number;
   readonly textureInference: boolean;
   readonly stagingSlots: RealEsrganStagingSlots;
   readonly outputTexture: GPUTexture;
   readonly primePipeline: GPURenderPipeline;
-  readonly primeBindGroup: GPUBindGroup;
+  readonly inputBindGroup: GPUBindGroup;
   readonly output: RealEsrganPipelineOutput;
 }
 
@@ -53,7 +51,6 @@ export function createRealEsrganPipelineSetup({
   params,
   targetDimensions,
   supportsTargetDownscale,
-  downscaleBindGroupLayout,
   stagingBufferCount,
   supportsTextureInference,
   maxTextureInferencePixels,
@@ -110,9 +107,31 @@ export function createRealEsrganPipelineSetup({
     transportTargetHeight = 0;
   }
 
+  const inputLayout = device.createBindGroupLayout({
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+    ],
+  });
+  const module = device.createShaderModule({ code: downscaleWGSL });
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [inputLayout] });
+  const createPipeline = (label: string, format: GPUTextureFormat) => device.createRenderPipeline({
+    label,
+    layout,
+    vertex: { module, entryPoint: 'vertexMain' },
+    fragment: { module, entryPoint: 'fragmentMain', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+  });
+  const inputBindGroup = device.createBindGroup({
+    layout: inputLayout,
+    entries: [
+      { binding: 0, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) },
+      { binding: 1, resource: inputTexture.createView() },
+    ],
+  });
+  const primePipeline = createPipeline('RealESRGAN output prime', 'rgba8unorm');
   let downscaleTexture: GPUTexture | null = null;
   let downscalePipeline: GPURenderPipeline | null = null;
-  let downscaleBindGroup: GPUBindGroup | null = null;
   if (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight) {
     downscaleTexture = device.createTexture({
       label: 'RealESRGAN inference downscale',
@@ -120,27 +139,9 @@ export function createRealEsrganPipelineSetup({
       format: readbackFormat,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
     });
-    downscalePipeline = device.createRenderPipeline({
-      label: 'RealESRGAN downscale',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [downscaleBindGroupLayout] }),
-      vertex: {
-        module: device.createShaderModule({ code: downscaleWGSL }),
-        entryPoint: 'vertexMain',
-      },
-      fragment: {
-        module: device.createShaderModule({ code: downscaleWGSL }),
-        entryPoint: 'fragmentMain',
-        targets: [{ format: readbackFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
-    downscaleBindGroup = device.createBindGroup({
-      layout: downscaleBindGroupLayout,
-      entries: [
-        { binding: 0, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) },
-        { binding: 1, resource: inputTexture.createView() },
-      ],
-    });
+    downscalePipeline = readbackFormat === 'rgba8unorm'
+      ? primePipeline
+      : createPipeline('RealESRGAN downscale', readbackFormat);
   }
 
   const plan = planReadback(inferenceWidth, inferenceHeight, readbackFormat);
@@ -158,27 +159,6 @@ export function createRealEsrganPipelineSetup({
     size: [outputWidth, outputHeight, 1],
     format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
-  });
-  const primePipeline = device.createRenderPipeline({
-    label: 'RealESRGAN output prime',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [downscaleBindGroupLayout] }),
-    vertex: {
-      module: device.createShaderModule({ code: downscaleWGSL }),
-      entryPoint: 'vertexMain',
-    },
-    fragment: {
-      module: device.createShaderModule({ code: downscaleWGSL }),
-      entryPoint: 'fragmentMain',
-      targets: [{ format: 'rgba8unorm' }],
-    },
-    primitive: { topology: 'triangle-list' },
-  });
-  const primeBindGroup = device.createBindGroup({
-    layout: downscaleBindGroupLayout,
-    entries: [
-      { binding: 0, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) },
-      { binding: 1, resource: inputTexture.createView() },
-    ],
   });
   const output = new RealEsrganPipelineOutput(
     device, outputTexture, outputWidth, outputHeight,
@@ -198,14 +178,13 @@ export function createRealEsrganPipelineSetup({
     transportTargetHeight,
     downscaleTexture,
     downscalePipeline,
-    downscaleBindGroup,
     readbackBytesPerRow,
     readbackByteLength,
     textureInference,
     stagingSlots,
     outputTexture,
     primePipeline,
-    primeBindGroup,
+    inputBindGroup,
     output,
   };
 }

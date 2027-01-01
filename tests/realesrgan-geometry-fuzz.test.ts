@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adaptiveRealEsrganTiling,
-  planRealEsrganTiles,
-} from '../src/shared/realesrgan-tile-geometry.js';
-import {
   detectContentRectRgba,
   fullContentRect,
   verifyCropHoldsRgba,
@@ -21,65 +17,6 @@ function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-describe('tile plan coverage fuzz', () => {
-  it('covers every pixel with in-bounds uniform tiles', () => {
-    const rand = mulberry32(0xC0FFEE);
-    for (let iter = 0; iter < 60; iter += 1) {
-      const width = 1 + Math.floor(rand() * 160);
-      const height = 1 + Math.floor(rand() * 160);
-      const geometry = adaptiveRealEsrganTiling(width, height, {});
-      const plan = planRealEsrganTiles(width, height, geometry);
-      let failure: string | null = null;
-      const fail = (message: string) => {
-        if (failure === null) failure = `${width}x${height}: ${message}`;
-      };
-      if (plan.tiles.length === 0) fail('no tiles');
-      const first = plan.tiles[0];
-      const covered = new Uint8Array(width * height);
-      if (first) {
-        for (const tile of plan.tiles) {
-          if (tile.width !== first.width) fail(`tile width ${tile.width} differs from first ${first.width}`);
-          if (tile.height !== first.height) fail(`tile height ${tile.height} differs from first ${first.height}`);
-          if (tile.width <= 0) fail(`tile width ${tile.width} is not positive`);
-          if (tile.height <= 0) fail(`tile height ${tile.height} is not positive`);
-          if (tile.x < 0) fail(`tile x ${tile.x} is negative`);
-          if (tile.y < 0) fail(`tile y ${tile.y} is negative`);
-          if (tile.x + tile.width > width) fail(`tile right edge ${tile.x + tile.width} exceeds width ${width}`);
-          if (tile.y + tile.height > height) fail(`tile bottom edge ${tile.y + tile.height} exceeds height ${height}`);
-          for (let y = tile.y; y < tile.y + tile.height; y += 1) {
-            for (let x = tile.x; x < tile.x + tile.width; x += 1) {
-              covered[y * width + x] = 1;
-            }
-          }
-        }
-        for (let i = 0; i < covered.length; i += 1) {
-          if (covered[i] !== 1) {
-            fail(`pixel ${i} is uncovered`);
-            break;
-          }
-        }
-      }
-      expect(failure).toBeNull();
-    }
-  });
-
-  it('keeps large frames tiled and bounded', () => {
-    const rand = mulberry32(0xB16B00B5);
-    for (let iter = 0; iter < 50; iter += 1) {
-      const width = 601 + Math.floor(rand() * 3495);
-      const height = 601 + Math.floor(rand() * 3495);
-      const geometry = adaptiveRealEsrganTiling(width, height, {});
-      const plan = planRealEsrganTiles(width, height, geometry);
-      for (const tile of plan.tiles) {
-        expect(tile.width).toBeLessThanOrEqual(geometry.maxTileSize);
-        expect(tile.height).toBeLessThanOrEqual(geometry.maxTileSize);
-        expect(tile.x + tile.width).toBeLessThanOrEqual(width);
-        expect(tile.y + tile.height).toBeLessThanOrEqual(height);
-      }
-    }
-  });
-});
 
 describe('letterbox detect/verify fuzz', () => {
   it('detects exact bars and verifies on the same frame', () => {

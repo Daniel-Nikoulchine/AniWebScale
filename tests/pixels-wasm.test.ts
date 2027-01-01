@@ -4,10 +4,6 @@ vi.hoisted(() => {
   (globalThis as { self?: unknown }).self = { postMessage: () => {} };
 });
 import {
-  planUniformTiles,
-  defaultSingleTileMaxHeight,
-} from '../src/shared/realesrgan-tile-geometry';
-import {
   composeTileResults,
   extractTilePlanar,
   type InferredTile,
@@ -294,6 +290,10 @@ function expectCloseF32(actual: Float32Array, expected: Float32Array): void {
   expect(maxDiff).toBeLessThan(1e-6);
 }
 
+function overlappingTiles(width: number) {
+  return [0, 88].map(y => ({ x: 0, y, width, height: 512 }));
+}
+
 describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
   it('converts planar RGB to exact RGBA bytes on the single-tile path', () => {
     const rgb = new Float32Array([0, 0.25, 0.5, 1, 1, 0.5, 0.25, 0, 0.5, 1, 0, 0.25]);
@@ -309,9 +309,7 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
   it('is byte-identical on integer-exact fixtures', () => {
     const W = 4;
     const H = 600;
-    const gate = defaultSingleTileMaxHeight(W, H, 512);
-    const tiles = planUniformTiles(W, H, 512, 24, gate);
-    expect(tiles).toHaveLength(2);
+    const tiles = overlappingTiles(W);
     const frame = new Float32Array(3 * W * H).fill(0.5);
     const tileOutW = tiles[0]!.width * 4;
     const tileOutH = tiles[0]!.height * 4;
@@ -324,9 +322,7 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
   it('matches the scalar reference at high PSNR on procedural frames', () => {
     const W = 64;
     const H = 600;
-    const gate = defaultSingleTileMaxHeight(W, H, 512);
-    const tiles = planUniformTiles(W, H, 512, 24, gate);
-    expect(tiles.length).toBeGreaterThan(1);
+    const tiles = overlappingTiles(W);
     const rand = lcg(77);
     const frame = new Float32Array(3 * W * H);
     for (let i = 0; i < frame.length; i += 1) frame[i] = rand();
@@ -342,13 +338,13 @@ describe.skipIf(!pixelsAvailable)('pixels.wasm compose', () => {
 
   it('reuses scratch across frames (growth path: small then large)', () => {
     const small = new Float32Array(3 * 4 * 600).fill(0.25);
-    const tilesS = planUniformTiles(4, 600, 512, 24, defaultSingleTileMaxHeight(4, 600, 512));
+    const tilesS = overlappingTiles(4);
     const fakeS = fakeModelOutput(small, 4, 600, tilesS);
     const outS = composeViaWasm(fakeS, tileDescs(tilesS), tilesS[0]!.width * 4, tilesS[0]!.height * 4, 16, 2400, 48);
     expect(outS.length).toBe(16 * 2400 * 4);
     expect(outS.every((value, index) => value === (index % 4 === 3 ? 255 : 128))).toBe(true);
     const big = new Float32Array(3 * 64 * 600).fill(0.75);
-    const tilesB = planUniformTiles(64, 600, 512, 24, defaultSingleTileMaxHeight(64, 600, 512));
+    const tilesB = overlappingTiles(64);
     const fakeB = fakeModelOutput(big, 64, 600, tilesB);
     const outB = composeViaWasm(fakeB, tileDescs(tilesB), tilesB[0]!.width * 4, tilesB[0]!.height * 4, 256, 2400, 48);
     expect(outB.length).toBe(256 * 2400 * 4);

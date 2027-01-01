@@ -4,18 +4,6 @@ import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner';
 import { fullscreenQuadWGSL } from './renderer-presentation';
 
-interface RealEsrganTilingConfig {
-  maxTileSize: number;
-  overlap: number;
-  singleTileMaxHeight: number;
-}
-
-export const DEFAULT_REALESRGAN_TILING: RealEsrganTilingConfig = {
-  maxTileSize: 512,
-  overlap: 24,
-  singleTileMaxHeight: 512,
-};
-
 export const POOL_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 
 export const FATAL_INFERENCE_FAILURES = 4;

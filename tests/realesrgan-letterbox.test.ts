@@ -43,6 +43,33 @@ function toPlanar(rgba: Uint8Array): Float32Array {
 }
 
 describe('detectContentRectRgba', () => {
+  it('checks every pixel in packed groups and the trailing partial group', () => {
+    const width = 19;
+    const crop = { x: 0, y: 1, width, height: 1 };
+    const data = new Uint8Array(width * 8);
+    data.fill(255, width * 4);
+    for (let x = 0; x < width; x += 1) data[x * 4 + 3] = 255;
+    for (let x = 0; x < width; x += 1) {
+      const index = x * 4 + x % 3;
+      data[index] = 4;
+      expect(verifyCropHoldsRgba(data, width, 2, crop)).toBe(true);
+      data[index] = 5;
+      expect(verifyCropHoldsRgba(data, width, 2, crop)).toBe(false);
+      expect(detectContentRectRgba(data, width, 2)).toEqual(fullContentRect(width, 2));
+      data[index] = 0;
+    }
+  });
+
+  it.each([0, 1, 2])('keeps high-bit content in channel %i regardless of alignment', channel => {
+    for (const offset of [0, 1]) {
+      const data = new Uint8Array(new ArrayBuffer(16 + offset), offset, 16);
+      data.set([0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255]);
+      data[channel] = 128;
+      expect(detectContentRectRgba(data, 2, 2)).toEqual(fullContentRect(2, 2));
+      expect(verifyCropHoldsRgba(data, 2, 2, { x: 0, y: 1, width: 2, height: 1 })).toBe(false);
+    }
+  });
+
   it('finds top/bottom letterbox bars', () => {
     const rect = detectContentRectRgba(letterboxedRgba(6, 8, 200), W, H);
     expect(rect).toEqual({ x: 0, y: 6, width: W, height: H - 14 });
@@ -276,12 +303,31 @@ describe('LetterboxTracker', () => {
     expect(tracker.observe(tiny, TW, TH)).toEqual(full());
   });
 
-  it('reset() restores first-detect behaviour', () => {
+  it('confirms the union when compression noise moves the bar edge', () => {
+    const tracker = new LetterboxTracker();
+    tracker.observe({ x: 0, y: 47, width: 768, height: 332 }, 768, 432);
+    const union = { x: 0, y: 47, width: 768, height: 338 };
+    expect(tracker.observe({ x: 0, y: 53, width: 768, height: 332 }, 768, 432)).toEqual(union);
+    tracker.observe({ x: 0, y: 53, width: 768, height: 326 }, 768, 432);
+    expect(tracker.observe({ x: 0, y: 53, width: 768, height: 326 }, 768, 432)).toEqual(union);
+  });
+
+  it('expands only as far as new content requires and can shrink again', () => {
     const tracker = new LetterboxTracker();
     tracker.observe(shrink(), TW, TH);
     tracker.observe(shrink(), TW, TH);
-    tracker.reset();
+    const grown = { x: 0, y: 10, width: TW, height: TH - 40 };
+    expect(tracker.expand({ x: 40, y: 10, width: 50, height: 40 }, TW, TH)).toEqual(grown);
+    expect(tracker.poll()).toBe(false);
+    tracker.observe(shrink(), TW, TH);
+    expect(tracker.observe(shrink(), TW, TH)).toEqual(shrink());
+  });
+
+  it('returns to the full frame when an expansion leaves no useful saving', () => {
+    const tracker = new LetterboxTracker();
+    tracker.observe(shrink(), TW, TH);
+    tracker.observe(shrink(), TW, TH);
+    expect(tracker.expand({ x: 0, y: 1, width: TW, height: TH - 2 }, TW, TH)).toEqual(full());
     expect(tracker.current(TW, TH)).toEqual(full());
-    expect(tracker.poll()).toBe(true);
   });
 });

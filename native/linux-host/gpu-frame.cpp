@@ -36,6 +36,11 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         ih = region.height;
     }
     ncnn::VkCompute cmd(runtime.device());
+#if NCNN_BENCHMARK
+    const uint32_t first = runtime.net().layers().size() * 2;
+    const bool timed = allow_srvgg && cmd.create_query_pool(first + 2) == 0;
+    if (timed) cmd.record_write_timestamp(first);
+#endif
     ncnn::Option topt = opt;
     const size_t act_elemsize = runtime.use_fp16() ? (size_t)2 : (size_t)4;
     ncnn::Pipeline* postproc = runtime.use_fp16() ? runtime.postproc() : runtime.postproc_f32();
@@ -147,6 +152,9 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         postproc = &anime->pipeline();
     }
     cmd.record_pipeline(postproc, binds, consts, disp);
+#if NCNN_BENCHMARK
+    if (timed) cmd.record_write_timestamp(first + 1);
+#endif
     ncnn::Mat dst;
     frame_out.resize(alignedFrameBytes((size_t)pw * ph * 4));
     dst = ncnn::Mat(pw, ph, frame_out.data(), (size_t)4, 1);
@@ -171,6 +179,13 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         outcome.update = {anime->commit(original, width, height), region.left, region.top,
                           region.right - region.left, region.bottom - region.top};
     }
+#if NCNN_BENCHMARK
+    if (timed) {
+        std::vector<uint64_t> ticks(first + 2);
+        if (cmd.get_query_pool_results(first, 2, ticks) == 0 && ticks[first + 1] > ticks[first])
+            outcome.update.gpu_ms = (ticks[first + 1] - ticks[first]) * runtime.device()->info.timestamp_period() / 1e6;
+    }
+#endif
     return true;
 }
 #else

@@ -47,7 +47,10 @@ public:
         in_flight_.fetch_add(1, std::memory_order_relaxed);
         note_activity();
         InFlightGuard in_flight_guard{*this};
+        const auto queued = std::chrono::steady_clock::now();
         std::lock_guard<std::mutex> lock(upscale_mutex_);
+        const auto waited = std::chrono::steady_clock::now() - queued;
+        const auto base = update ? update->base : 0;
         if (err_stage != nullptr && err_stage->empty()) *err_stage = "upload";
         bool ok = false;
         try {
@@ -56,6 +59,11 @@ public:
         } catch (const std::bad_alloc&) {
             err_msg = "out of memory for frame staging";
             ok = false;
+        }
+        if (ok && update) {
+            history_.record(*update, base);
+            update->fp16_storage = runtime_.use_fp16();
+            update->queue_ms = std::chrono::duration<double, std::milli>(waited).count();
         }
         if (ok) frames_served_.fetch_add(1, std::memory_order_relaxed);
         return ok;
@@ -178,6 +186,7 @@ private:
 #endif
     }
 
+    FrameHistory history_;
     GpuRuntime runtime_;
     std::vector<unsigned char> fp32_scaled_;
     TiledComposer tiled_composer_;

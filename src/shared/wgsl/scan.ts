@@ -83,22 +83,22 @@ function identifierIgnoringTrivia(source: string): string | null {
   return cursor === source.length ? identifier : null;
 }
 
+function skipCommentOrQuote(source: string, cursor: number): number {
+  if (source.startsWith('//', cursor)) return skipLineComment(source, cursor);
+  if (source.startsWith('/*', cursor)) return skipBlockComment(source, cursor);
+  if (source[cursor] === '"' || source[cursor] === "'") return skipQuotedText(source, cursor);
+  return cursor;
+}
+
 function sampledTexture2DIdentifiers(source: string): Set<string> {
   const identifiers = new Set<string>();
   const textureType = 'texture_2d';
   let cursor = 0;
 
   while (cursor < source.length) {
-    if (source.startsWith('//', cursor)) {
-      cursor = skipLineComment(source, cursor);
-      continue;
-    }
-    if (source.startsWith('/*', cursor)) {
-      cursor = skipBlockComment(source, cursor);
-      continue;
-    }
-    if (source[cursor] === '"' || source[cursor] === "'") {
-      cursor = skipQuotedText(source, cursor);
+    const next = skipCommentOrQuote(source, cursor);
+    if (next !== cursor) {
+      cursor = next;
       continue;
     }
     if (!isIdentifierStartCharacter(source[cursor])) {
@@ -136,16 +136,9 @@ function parseCall(source: string, openParenthesis: number): ParsedCall | null {
   let cursor = argumentStart;
 
   while (cursor < source.length) {
-    if (source.startsWith('//', cursor)) {
-      cursor = skipLineComment(source, cursor);
-      continue;
-    }
-    if (source.startsWith('/*', cursor)) {
-      cursor = skipBlockComment(source, cursor);
-      continue;
-    }
-    if (source[cursor] === '"' || source[cursor] === "'") {
-      cursor = skipQuotedText(source, cursor);
+    const next = skipCommentOrQuote(source, cursor);
+    if (next !== cursor) {
+      cursor = next;
       continue;
     }
 
@@ -184,16 +177,9 @@ export function clampTextureLoadCoordinates(source: string): string {
   let replacements = 0;
 
   while (cursor < source.length) {
-    if (source.startsWith('//', cursor)) {
-      cursor = skipLineComment(source, cursor);
-      continue;
-    }
-    if (source.startsWith('/*', cursor)) {
-      cursor = skipBlockComment(source, cursor);
-      continue;
-    }
-    if (source[cursor] === '"' || source[cursor] === "'") {
-      cursor = skipQuotedText(source, cursor);
+    const next = skipCommentOrQuote(source, cursor);
+    if (next !== cursor) {
+      cursor = next;
       continue;
     }
     if (!source.startsWith(identifier, cursor)
@@ -242,12 +228,9 @@ function hoistComputeTextureDimensions(source: string): string {
   let depth = 1;
   let cursor = bodyStart;
   while (cursor < source.length && depth > 0) {
-    if (source.startsWith('//', cursor)) {
-      cursor = skipLineComment(source, cursor);
-      continue;
-    }
-    if (source.startsWith('/*', cursor)) {
-      cursor = skipBlockComment(source, cursor);
+    const next = skipCommentOrQuote(source, cursor);
+    if (next !== cursor) {
+      cursor = next;
       continue;
     }
     if (source[cursor] === '{') depth += 1;

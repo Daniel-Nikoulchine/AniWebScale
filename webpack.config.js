@@ -116,7 +116,7 @@ module.exports = (env, argv) => {
       rules: [
         {
           test: /\.ts$/,
-          use: 'ts-loader',
+          use: '@aniwebscale/ts-loader',
           exclude: /node_modules/,
         },
         {

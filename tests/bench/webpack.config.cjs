@@ -13,7 +13,7 @@ module.exports = {
     rules: [{
       test: /\.ts$/,
       use: {
-        loader: 'ts-loader',
+        loader: '@aniwebscale/ts-loader',
         options: { transpileOnly: true },
       },
       exclude: /node_modules/,

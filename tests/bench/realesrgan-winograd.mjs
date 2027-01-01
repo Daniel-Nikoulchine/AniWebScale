@@ -22,7 +22,7 @@ try {
       entry: resolve('src/core/realesrgan-wgpu-engine.ts'),
       output: { path, filename: 'full.js', library: 'sr' },
       resolve: { extensions: ['.ts', '.js'] },
-      module: { rules: [{ test: /\.ts$/, use: { loader: 'ts-loader', options: { transpileOnly: true } } }] },
+      module: { rules: [{ test: /\.ts$/, use: { loader: '@aniwebscale/ts-loader', options: { transpileOnly: true } } }] },
     }, (e, s) => e || s.hasErrors() ? fail(e ?? s.toString()) : ok())
   );
   const browser = await chromium.launch({

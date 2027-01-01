@@ -65,7 +65,7 @@ async function build() {
     mode: 'production', entry,
     output: { path, filename: '[name].js', library: 'sr' },
     resolve: { extensions: ['.ts', '.js'] },
-    module: { rules: [{ test: /\.ts$/, use: { loader: 'ts-loader', options: { transpileOnly: true } } }] },
+    module: { rules: [{ test: /\.ts$/, use: { loader: '@aniwebscale/ts-loader', options: { transpileOnly: true } } }] },
   }, (error, stats) => {
     if (error || stats.hasErrors()) reject(error ?? new Error(stats.toString()));
     else accept();

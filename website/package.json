@@ -16,6 +16,6 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "serve": "14.2.8",
-    "wrangler": "4.172.1"
+    "wrangler": "4.177.0"
   }
 }

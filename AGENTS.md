@@ -22,8 +22,9 @@ extension keys into the website catalog.
 - Generated-file parity: `npm run check:presets`
 - TypeScript dual setup: the `tsc` CLI is native TypeScript 7 via the
   `@typescript/native` alias package, while `require('typescript')`
-  (ts-loader, typescript-eslint, generator scripts) resolves the
-  `@typescript/typescript6` alias with the classic API. The editor SDK is
+  (typescript-eslint and scripts) resolves the
+  `@typescript/typescript6` alias with the classic API. The scripts/ts-loader workspace pairs
+  ts-loader 10 with TypeScript 7. The editor SDK is
   pinned to the alias in `.vscode/settings.json` until the native package
   ships a usable language server.
 

@@ -1,5 +1,6 @@
 #include "anime4k/protocol.hpp"
 
+#include "anime4k/enhancement_modes.hpp"
 #include "anime4k/win32_util.hpp"
 
 #include <algorithm>
@@ -176,12 +177,6 @@ ValidationResult validate_common(const json::Object& object, bool session_requir
   return {true, {}, {}};
 }
 
-bool is_mode(std::string_view value) {
-  static constexpr std::array<std::string_view, 7> modes{
-      "OFF", "A", "B", "C", "AA", "BB", "CA"};
-  return std::find(modes.begin(), modes.end(), value) != modes.end();
-}
-
 bool is_quality(std::string_view value) {
   return value == "M" || value == "VL" || value == "UL";
 }
@@ -189,7 +184,7 @@ bool is_quality(std::string_view value) {
 ValidationResult validate_configuration(const json::Object& object) {
   const auto mode = get_string(object, "mode");
   const auto quality = get_string(object, "quality");
-  if (!mode.has_value() || !is_mode(*mode)) {
+  if (!mode.has_value() || !is_enhancement_mode(*mode)) {
     return invalid("invalid_configuration", "mode is not a supported enhancement mode");
   }
   if (!quality.has_value() || !is_quality(*quality)) {
@@ -405,7 +400,7 @@ ValidationResult validate_renderer_event(const json::Value& value) {
     if (!keys.valid) return keys;
     if (!has_valid_identifier(*object, "requestId") ||
         !get_bool(*object, "windowsCapture").has_value() || !get_bool(*object, "d3d11").has_value() ||
-        !array_matches(json::find(*object, "modes"), is_mode) ||
+        !array_matches(json::find(*object, "modes"), is_enhancement_mode) ||
         !array_matches(json::find(*object, "qualities"), is_quality)) {
       return invalid("invalid_renderer_event", "invalid capabilities payload");
     }

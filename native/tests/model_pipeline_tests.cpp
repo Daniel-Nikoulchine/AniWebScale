@@ -129,8 +129,8 @@ int main() {
   expect(SUCCEEDED(device->CreateShaderResourceView(source_texture.Get(), nullptr, &source_view)), "source SRV is created");
 
   anime4k::renderer::Anime4KPipeline pipeline(device.Get(), context.Get());
-  constexpr std::array<const char*, 6> modes{
-      "A", "B", "C", "AA", "BB", "CA"};
+  constexpr std::array<const char*, 9> modes{
+      "AA_FAST", "BB_FAST", "CA_FAST", "A", "B", "C", "AA", "BB", "CA"};
   constexpr std::array<const char*, 3> qualities{"M", "VL", "UL"};
   for (const char* mode : modes) {
     for (const char* quality : qualities) {

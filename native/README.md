@@ -118,7 +118,7 @@ All browser requests contain `type`, `protocolVersion: 4`, and `requestId`.
 Session commands additionally contain `sessionId`. Supported requests are
 `hello`, `capabilities`, `start`, `updateConfiguration`, `status`, and `stop`. Start
 accepts only a 32-character lowercase hexadecimal
-`windowNonce`, a mode (`OFF`, `A`, `B`, `C`, `AA`, `BB`, or `CA`), a quality (`M`, `VL`, `UL`),
+`windowNonce`, a mode (`OFF`, `A`, `B`, `C`, `AA`, `BB`, `CA`, `AA_FAST`, `BB_FAST`, or `CA_FAST`), a quality (`M`, `VL`, `UL`),
 and optional paired target/capture dimensions.
 `updateConfiguration` carries the same two processing fields. It intentionally
 accepts no HWND, path, command line, URL, or executable field.

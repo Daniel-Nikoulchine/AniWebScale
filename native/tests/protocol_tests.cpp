@@ -113,7 +113,7 @@ void test_renderer_events() {
   expect(anime4k::protocol::validate_renderer_event(exit_fullscreen).valid,
       "protocol-v4 exitFullscreen command validates");
   auto capabilities = parse_or_fail(
-      R"({"type":"capabilities","protocolVersion":4,"requestId":"cap-1","windowsCapture":true,"d3d11":true,"modes":["OFF","A","B","C","AA","BB","CA"],"qualities":["M","VL","UL"]})");
+      R"({"type":"capabilities","protocolVersion":4,"requestId":"cap-1","windowsCapture":true,"d3d11":true,"modes":["OFF","A","B","C","AA","BB","CA","AA_FAST","BB_FAST","CA_FAST"],"qualities":["M","VL","UL"]})");
   expect(anime4k::protocol::validate_renderer_event(capabilities).valid,
       "complete protocol-v4 capabilities validate");
   auto invalid_capability_mode = parse_or_fail(

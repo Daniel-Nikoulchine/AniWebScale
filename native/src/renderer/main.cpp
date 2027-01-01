@@ -1,5 +1,6 @@
 #include "capture_renderer.hpp"
 
+#include "anime4k/enhancement_modes.hpp"
 #include "anime4k/json.hpp"
 #include "anime4k/protocol.hpp"
 #include "anime4k/win32_util.hpp"
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -221,14 +223,15 @@ class RendererApplication {
       return;
     }
     if (type == "capabilities") {
+      anime4k::json::Array modes;
+      for (const auto mode : anime4k::protocol::kEnhancementModes) modes.emplace_back(std::string(mode));
       send(anime4k::json::Object{
           {"type", "capabilities"},
           {"protocolVersion", static_cast<int>(anime4k::protocol::kProtocolVersion)},
           {"requestId", request_id},
           {"windowsCapture", winrt::Windows::Graphics::Capture::GraphicsCaptureSession::IsSupported()},
           {"d3d11", true},
-          {"modes", anime4k::json::Array{
-              "OFF", "A", "B", "C", "AA", "BB", "CA"}},
+          {"modes", std::move(modes)},
           {"qualities", anime4k::json::Array{"M", "VL", "UL"}},
       });
       return;

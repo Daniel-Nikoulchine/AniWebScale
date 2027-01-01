@@ -3,6 +3,7 @@
 #include "anime4k/json.hpp"
 #include "anime4k/capture_health.hpp"
 #include "anime4k/capture_resize.hpp"
+#include "anime4k/frame_arrival_gate.hpp"
 
 #include <Windows.h>
 #include <d3d11.h>
@@ -107,6 +108,11 @@ class CaptureRenderer {
       const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& sender,
       const winrt::Windows::Foundation::IInspectable&,
       std::uint64_t capture_generation);
+  void resume_deferred_frames(std::uint64_t capture_generation);
+  void consume_newest_frame(
+      const winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool& sender,
+      std::uint64_t capture_generation,
+      std::unique_lock<std::mutex>& frame_lock);
   void on_capture_closed(std::uint64_t capture_generation);
 
   static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
@@ -136,6 +142,7 @@ class CaptureRenderer {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> capture_probe_texture_;
   std::unique_ptr<Anime4KPipeline> anime4k_pipeline_;
   std::mutex frame_callback_mutex_;
+  capture::FrameArrivalGate frame_arrival_gate_;
   std::mutex d3d_mutex_;
 
   winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice winrt_device_{nullptr};

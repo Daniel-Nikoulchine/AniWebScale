@@ -504,6 +504,7 @@ void CaptureRenderer::release_capture() {
   frame_pool_ = nullptr;
   capture_item_ = nullptr;
   capture_resize_state_.reset();
+  frame_arrival_gate_.reset();
   std::scoped_lock lock(d3d_mutex_);
   latest_view_.Reset();
   latest_texture_.Reset();
@@ -685,15 +686,38 @@ void CaptureRenderer::on_frame_arrived(
   if (!active() || !capture::is_current_generation(
           capture_generation, capture_generation_.load(std::memory_order_acquire))
       || capture_resize_state_.has_pending()) return;
-  std::unique_lock frame_lock(frame_callback_mutex_, std::try_to_lock);
-  if (!frame_lock.owns_lock() || !active() || !capture::is_current_generation(
+  frame_arrival_gate_.arrive(frame_callback_mutex_, [&](std::unique_lock<std::mutex>& frame_lock) {
+    consume_newest_frame(sender, capture_generation, frame_lock);
+  });
+}
+
+void CaptureRenderer::resume_deferred_frames(std::uint64_t capture_generation) {
+  if (!capture::should_handle_capture_window_message(
+          active(), capture_generation,
+          capture_generation_.load(std::memory_order_acquire))
+      || frame_pool_ == nullptr) return;
+  frame_arrival_gate_.resume(frame_callback_mutex_, [&](std::unique_lock<std::mutex>& frame_lock) {
+    consume_newest_frame(frame_pool_, capture_generation, frame_lock);
+  });
+}
+
+void CaptureRenderer::consume_newest_frame(
+    const Direct3D11CaptureFramePool& sender,
+    std::uint64_t capture_generation,
+    std::unique_lock<std::mutex>& frame_lock) {
+  if (!active() || !capture::is_current_generation(
           capture_generation, capture_generation_.load(std::memory_order_acquire))
       || capture_resize_state_.has_pending()) return;
   bool copied = false;
   bool resize_requested = false;
   try {
     {
-      const auto frame = sender.TryGetNextFrame();
+      const auto frame = capture::take_newest_frame(
+          [&sender] { return sender.TryGetNextFrame(); },
+          [this](const auto& superseded) {
+            superseded.Close();
+            dropped_frames_.fetch_add(1, std::memory_order_relaxed);
+          });
       if (frame == nullptr) return;
       const double capture_time_ms = std::chrono::duration<double, std::milli>(
           frame.SystemRelativeTime()).count();
@@ -1067,9 +1091,11 @@ LRESULT CALLBACK CaptureRenderer::window_proc(HWND window, UINT message, WPARAM 
   switch (message) {
     case kFrameReadyMessage:
       self->render_latest_frame(static_cast<std::uint64_t>(wparam));
+      self->resume_deferred_frames(static_cast<std::uint64_t>(wparam));
       return 0;
     case kCaptureResizeMessage:
       self->apply_pending_capture_resize(static_cast<std::uint64_t>(wparam));
+      self->resume_deferred_frames(static_cast<std::uint64_t>(wparam));
       return 0;
     case kCaptureClosedMessage: {
       self->handle_capture_closed(static_cast<std::uint64_t>(wparam));

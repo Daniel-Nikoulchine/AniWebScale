@@ -7,6 +7,9 @@ import { visitVideosDeep } from './dom-tree-walker';
 import { debug, log } from '../utils/logger';
 
 const mediaEventsToWatch = ['loadedmetadata', 'play', 'playing', 'canplay'] as const;
+const FREQUENT_SCAN_MS = 1500;
+const FREQUENT_SCAN_COUNT = 8;
+const SETTLED_SCAN_MS = 6000;
 
 function isVideoElement(element: EventTarget | Element | null): element is HTMLVideoElement {
   return typeof HTMLVideoElement !== 'undefined' && element instanceof HTMLVideoElement;
@@ -18,6 +21,7 @@ class VideoDiscovery {
   private initializationRevision = 0;
   private initializationPromise: Promise<void> | null = null;
   private lateScanTimer: number | undefined;
+  private frequentScansLeft = 0;
 
   private readonly handleMediaEvent = (event: Event): void => {
     if (isVideoElement(event.target)) {
@@ -28,7 +32,9 @@ class VideoDiscovery {
   private readonly scanForLatePlayer = (): void => {
     if (!this.initialized) return;
     this.scanTree(document, 'late-player-scan');
-    this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, 1500);
+    const delay = this.frequentScansLeft > 0 ? FREQUENT_SCAN_MS : SETTLED_SCAN_MS;
+    this.frequentScansLeft = Math.max(0, this.frequentScansLeft - 1);
+    this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, delay);
   };
 
   private readonly handlePageHide = (event: PageTransitionEvent): void => {
@@ -132,6 +138,7 @@ class VideoDiscovery {
       if (revision !== this.initializationRevision || !settings.extensionEnabled || this.initialized) return;
       this.initialized = true;
       this.observeRoot(document, 'initial-scan');
+      this.frequentScansLeft = FREQUENT_SCAN_COUNT;
       this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, 250);
       window.addEventListener('pagehide', this.handlePageHide);
     })().catch(error => {
@@ -170,9 +177,12 @@ export function initializeOnPage(): Promise<void> {
 
 type SettingsReapplyResult = { status: 'SUCCESS' | 'NO_ACTION' | 'ERROR'; message: string };
 
+let lastAppliedSettingsKey: string | null = null;
+
 export async function reapplySettings(): Promise<SettingsReapplyResult> {
   const newSettings: Anime4KWebExtSettings = await getSettings();
   if (!newSettings.extensionEnabled) {
+    lastAppliedSettingsKey = null;
     const managedCount = getAllManagedVideos().length;
     discovery.deinitialize();
     return managedCount > 0
@@ -181,29 +191,37 @@ export async function reapplySettings(): Promise<SettingsReapplyResult> {
   }
 
   if (!discovery.isInitialized()) {
+    lastAppliedSettingsKey = null;
     await discovery.initialize();
     return { status: 'SUCCESS', message: 'Anime4K is enabled.' };
   }
 
+  const settingsKey = JSON.stringify(newSettings);
+  if (settingsKey === lastAppliedSettingsKey) {
+    return { status: 'SUCCESS', message: 'Anime4K settings already applied.' };
+  }
+
+  const enhancers = getAllManagedVideos()
+    .map(video => getEnhancer(video))
+    .filter((enhancer): enhancer is VideoEnhancer => enhancer !== undefined);
+  const results = await Promise.allSettled(enhancers.map(enhancer => enhancer.updateSettings(newSettings)));
   let updatedCount = 0;
   let updateError: Error | null = null;
 
-  for (const video of getAllManagedVideos()) {
-    const enhancer = getEnhancer(video);
-    if (!enhancer) continue;
-
-    try {
-      await enhancer.updateSettings(newSettings);
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
       updatedCount += 1;
-    } catch (error) {
-      log.error('[Anime4K] Failed to apply updated settings.', error);
-      updateError = error instanceof Error ? error : new Error(String(error));
+    } else {
+      log.error('[Anime4K] Failed to apply updated settings.', result.reason);
+      updateError = result.reason instanceof Error ? result.reason : new Error(String(result.reason));
     }
   }
 
   if (updateError) {
+    lastAppliedSettingsKey = null;
     return { status: 'ERROR', message: updateError.message };
   }
+  lastAppliedSettingsKey = settingsKey;
   if (updatedCount > 0) {
     return { status: 'SUCCESS', message: `Updated ${updatedCount} video(s).` };
   }

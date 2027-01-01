@@ -38,10 +38,33 @@ export function minifyWGSL(source) {
     withoutComments += current;
     index += 1;
   }
-  return withoutComments
-    .split(/(\r\n|\n|\r)/)
-    .map(part => (part === '\r\n' || part === '\n' || part === '\r'
-      ? part
-      : part.replace(/^[ \t]+/, '').replace(/[ \t]+$/, '')))
-    .join('');
+  const lines = withoutComments.split(/(\r\n|\n|\r)/);
+  let output = '';
+  let code = '';
+  const flushCode = () => {
+    if (!code) return;
+    const collapsed = code.replace(/\s+/g, ' ').trim();
+    if (collapsed) output += collapsed;
+    code = '';
+  };
+  for (const part of lines) {
+    if (part === '\r\n' || part === '\n' || part === '\r') {
+      code += ' ';
+      continue;
+    }
+    const trimmed = part.trim();
+    if (trimmed.startsWith('// Name:')) {
+      flushCode();
+      if (output && !output.endsWith('\n')) output += '\n';
+      output += `${trimmed}\n`;
+      continue;
+    }
+    code += part;
+  }
+  flushCode();
+  return output
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?([{}()[\];,]) ?/g, '$1')
+    .replace(/\n +/g, '\n')
+    .trim();
 }

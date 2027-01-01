@@ -55,14 +55,15 @@ export class RealEsrganHttpInfoBroker {
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   }
 
-  async get(pageOrigin?: string): Promise<RealEsrganHttpEndpoint> {
+  async get(pageOrigin?: string, refresh = false): Promise<RealEsrganHttpEndpoint> {
     while (this.inFlight) {
       const result = await this.inFlight;
       if (!result.ok) return result;
     }
-    if (this.info && this.registeredOrigin === pageOrigin && this.now() - this.infoAt < INFO_TTL_MS) {
+    if (!refresh && this.info && this.registeredOrigin === pageOrigin && this.now() - this.infoAt < INFO_TTL_MS) {
       return this.info;
     }
+    if (refresh) this.invalidate();
     this.inFlight = this.ensureEndpoint(pageOrigin).finally(() => {
       this.inFlight = null;
     });
@@ -174,14 +175,14 @@ export class RealEsrganHttpInfoBroker {
   }
 }
 
-export function createRealEsrganHttpInfoHandler(): (pageOrigin: string) => Promise<RealEsrganHttpEndpoint> {
+export function createRealEsrganHttpInfoHandler(): (pageOrigin: string, refresh?: boolean) => Promise<RealEsrganHttpEndpoint> {
   const broker = new RealEsrganHttpInfoBroker({
     connectNative: () => chrome.runtime.connectNative(NATIVE_HOST_NAME),
   });
-  return async pageOrigin => {
+  return async (pageOrigin, refresh = false) => {
     if (!await hasNativeMessagingPermission()) {
       return { ok: false, message: 'Native messaging permission has not been granted.' };
     }
-    return broker.get(pageOrigin);
+    return broker.get(pageOrigin, refresh);
   };
 }

@@ -364,6 +364,7 @@ class Overlay{
     const bindEntries=[{binding:0,resource:sampler}];
     this._inputTextures.forEach((texture,i)=>{bindEntries.push({binding:i+1,resource:texture.createView()});});
     this._bindGroup=this._device.createBindGroup({label:this._name+": bind group",layout,entries:bindEntries});
+    this._outputView=this.outputTexture.createView();
     this._pipeline=this._device.createRenderPipeline({label:this._name+": pipeline",layout:this._device.createPipelineLayout({bindGroupLayouts:[layout]}),vertex:{module:vertexModule,entryPoint:"vert_main"},fragment:{module:fragmentModule,entryPoint:"main",targets:[{format:"rgba16float"}]},primitive:{topology:"triangle-list"}});
   }
   updateParam(){throw new Error(this.constructor.name+" has no param");}
@@ -374,7 +375,7 @@ class Overlay{
     }
     this._build();
     coreState().shaderPolicy?.flushCompute(encoder);
-    const pass=encoder.beginRenderPass({colorAttachments:[{view:this.outputTexture.createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"}]});
+    const pass=encoder.beginRenderPass({colorAttachments:[{view:this._outputView,clearValue:{r:0,g:0,b:0,a:1},loadOp:"clear",storeOp:"store"}]});
     pass.setPipeline(this._pipeline);
     pass.setBindGroup(0,this._bindGroup);
     pass.draw(6);

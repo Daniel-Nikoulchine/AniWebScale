@@ -23,6 +23,8 @@ export class OverlayManager {
   private readonly host: HTMLDivElement;
   private readonly shadowRoot: ShadowRoot;
   private readonly statsPanel: HTMLDivElement;
+  private readonly statsLine1: HTMLDivElement;
+  private readonly statsLine2: HTMLDivElement;
   private canvas: HTMLCanvasElement | undefined;
   private canvasVisible = false;
   private opacitySnapshot: TemporaryInlineStyles = new Map();
@@ -70,11 +72,15 @@ export class OverlayManager {
     this.statsPanel = document.createElement('div');
     this.statsPanel.className = 'stats';
     this.statsPanel.hidden = true;
+    this.statsLine1 = document.createElement('div');
+    this.statsLine2 = document.createElement('div');
+    this.statsLine2.style.marginTop = '3px';
+    this.statsLine2.style.opacity = '0.85';
+    this.statsPanel.append(this.statsLine1, this.statsLine2);
     this.shadowRoot.appendChild(this.statsPanel);
 
     this.resizeObserver = new ResizeObserver(this.updateBound);
     this.mutationObserver = new MutationObserver(this.updateBound);
-    this.attachGlobalListeners();
     this.observeVideo();
     this.updatePosition();
   }
@@ -272,6 +278,7 @@ export class OverlayManager {
   }
 
   public showCanvas(): void {
+    this.attachGlobalListeners();
     this.placeHost();
     const canvas = this.getCanvas();
     if (canvas.parentNode !== this.video.parentNode) {
@@ -290,15 +297,23 @@ export class OverlayManager {
     this.canvasStyleValues?.clear();
     this.canvasVisible = false;
     this.setStats(null);
+    this.hideHost();
+    this.detachGlobalListeners();
   }
 
   public setStats(stats: RenderStats | null): void {
     if (!stats) {
+      if (this.statsPanel.hidden && this.statsLine1.textContent === '' && this.statsLine2.textContent === '') return;
       this.statsPanel.hidden = true;
-      this.statsPanel.textContent = '';
-      if (!this.hasContent) this.hideHost();
+      this.statsLine1.textContent = '';
+      this.statsLine2.textContent = '';
+      if (!this.hasContent) {
+        this.hideHost();
+        this.detachGlobalListeners();
+      }
       return;
     }
+    this.attachGlobalListeners();
     if (stats.realesrgan) {
       const r = stats.realesrgan;
       const composePath = r.gpuComposePct >= MAJORITY_PCT ? 'gpu' : 'cpu';
@@ -307,20 +322,13 @@ export class OverlayManager {
       const head = typeof r.enhancedFps === 'number' && typeof r.count === 'number'
         ? `${stats.fps.toFixed(1)} present / ${r.enhancedFps.toFixed(1)} enhance FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped (${r.count} enhanced)`
         : `${stats.fps.toFixed(1)} FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped`;
-      this.statsPanel.replaceChildren();
-      const line1 = document.createElement('div');
-      line1.textContent = head;
-      const line2 = document.createElement('div');
-      line2.textContent =
+      this.statsLine1.textContent = head;
+      this.statsLine2.textContent =
         `readback ${r.readbackMs.toFixed(1)}ms  infer ${r.inferMs.toFixed(1)}ms  ` +
         `compose ${r.composeMs.toFixed(1)}ms (${composePath}, ${worker}, ${precision})`;
-      line2.style.marginTop = '3px';
-      line2.style.opacity = '0.85';
-      this.statsPanel.appendChild(line1);
-      this.statsPanel.appendChild(line2);
     } else {
-      const head = `${stats.fps.toFixed(1)} FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped`;
-      this.statsPanel.textContent = head;
+      this.statsLine1.textContent = `${stats.fps.toFixed(1)} FPS  ${stats.renderMs.toFixed(1)} ms  ${stats.droppedFrames} dropped`;
+      this.statsLine2.textContent = '';
     }
     const revealed = this.statsPanel.hidden;
     this.statsPanel.hidden = false;

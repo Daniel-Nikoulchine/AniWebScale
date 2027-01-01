@@ -65,8 +65,12 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         tile_rgba_cpu = ncnn::Mat(full_w, full_h,
                                   const_cast<unsigned char*>(rgba_src),
                                   (size_t)4, 1);
-        rgba_gpu.create(full_w, full_h, (size_t)4, 1, runtime.blob_allocator());
-        cmd.record_clone(tile_rgba_cpu, rgba_gpu, topt);
+        rgba_gpu.create(full_w, full_h, (size_t)4, 1, runtime.staging_allocator());
+        if (!rgba_gpu.data) { outcome.error = "gpu upload alloc failed"; set_stage("upload"); return false; }
+        memcpy(rgba_gpu.mapped_ptr(), rgba_src, (size_t)full_w * full_h * 4);
+        rgba_gpu.allocator->flush(rgba_gpu.data);
+        rgba_gpu.data->access_flags = VK_ACCESS_HOST_WRITE_BIT;
+        rgba_gpu.data->stage_flags = VK_PIPELINE_STAGE_HOST_BIT;
         in_gpu_pre.create(iw, ih, 3, act_elemsize, 1, runtime.blob_allocator());
         std::vector<ncnn::VkMat> binds(2);
         binds[0] = rgba_gpu;
@@ -83,9 +87,12 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     tile_rgba_cpu = ncnn::Mat(iw, ih,
                               const_cast<unsigned char*>(rgba_src),
                               (size_t)4, 1);
-    rgba_gpu.create(iw, ih, (size_t)4, 1, runtime.blob_allocator());
+    rgba_gpu.create(iw, ih, (size_t)4, 1, runtime.staging_allocator());
     if (!rgba_gpu.data) { outcome.error = "gpu upload alloc failed"; set_stage("upload"); return false; }
-    cmd.record_clone(tile_rgba_cpu, rgba_gpu, topt);
+    memcpy(rgba_gpu.mapped_ptr(), rgba_src, (size_t)iw * ih * 4);
+    rgba_gpu.allocator->flush(rgba_gpu.data);
+    rgba_gpu.data->access_flags = VK_ACCESS_HOST_WRITE_BIT;
+    rgba_gpu.data->stage_flags = VK_PIPELINE_STAGE_HOST_BIT;
     in_gpu_pre.create(iw, ih, 3, act_elemsize, 1, runtime.blob_allocator());
     if (!in_gpu_pre.data) { outcome.error = "gpu input alloc failed"; set_stage("upload"); return false; }
     ncnn::Pipeline* preproc = runtime.preproc();
@@ -135,7 +142,7 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     const int ph = anime ? target_h : (fh > 0 ? fh : out_gpu.h);
     ncnn::VkMat transient;
     ncnn::VkMat& out_rgba_gpu = anime ? anime->output : transient;
-    out_rgba_gpu.create(pw, ph, (size_t)4, 1, runtime.blob_allocator());
+    out_rgba_gpu.create(pw, ph, (size_t)4, 1, runtime.staging_allocator());
     if (!out_rgba_gpu.data) { outcome.error = "gpu output alloc failed"; set_stage("upload"); return false; }
     std::vector<ncnn::VkMat> binds{out_gpu, out_rgba_gpu};
     std::vector<ncnn::vk_constant_type> consts(anime ? 13 : 5);

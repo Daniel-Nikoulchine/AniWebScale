@@ -22,7 +22,7 @@ export interface ParsedConvShader {
 }
 
 function parseConvShader(code: string): ParsedConvShader | null {
-  const bindings = [...code.matchAll(/@binding\((\d+)\)\s+var\s+(\w+):\s*([^;]+);/g)]
+  const bindings = [...code.matchAll(/@binding\((\d+)\)\s*var\s+(\w+):\s*([^;]+);/g)]
     .map(m => ({ binding: Number(m[1]!), name: m[2]!, type: m[3]!.trim() }))
     .sort((a, b) => a.binding - b.binding);
   const sampled = bindings.filter(b => b.type.startsWith('texture_2d'));
@@ -32,8 +32,8 @@ function parseConvShader(code: string): ParsedConvShader | null {
   const sampledIndexByName = new Map(sampled.map((b, i) => [b.name, i]));
   const helpers = new Map<string, HelperInfo>();
   const helperPatterns = [
-    /fn (go_\d+)\(pos: vec2u, x_off: i32, y_off: i32\) -> vec4f \{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*vec2i\(i32\(pos\.x\) \+ x_off, i32\(pos\.y\) \+ y_off\)/g,
-    /fn (g_\d+)\(pos: vec2u\) -> vec4f \{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*pos,/g,
+    /fn (go_\d+)\(pos: vec2u,\s*x_off: i32,\s*y_off: i32\)\s*->\s*vec4f\s*\{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*vec2i\(i32\(pos\.x\)\s*\+\s*x_off,\s*i32\(pos\.y\)\s*\+\s*y_off\)/g,
+    /fn (g_\d+)\(pos: vec2u\)\s*->\s*vec4f\s*\{\s*return (max4\()?\s*(-?)textureLoad\((\w+),\s*pos,/g,
   ];
   for (const pattern of helperPatterns) {
     for (const m of code.matchAll(pattern)) {
@@ -181,12 +181,21 @@ function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions):
   return `${halfMat ? 'enable f16;\n' : ''}${declarations.join('\n')}\n${max4Decl}\n@compute\n@workgroup_size(8, 8)\nfn computeMain(@builtin(global_invocation_id) pixel: vec3u) {\n${body}}\n`;
 }
 
+const fusedShaderCache = new Map<string, string | null>();
+
 export function fuseConvShaders(shaders: string[], options?: FuseConvOptions): string | null {
   if (shaders.length < 2) return null;
   if (options?.expandDepth && shaders.length !== 3) return null;
+  const key = `${shaders.join('\u0000')}|${options?.expandDepth ? 1 : 0}|${options?.halfMat ? 1 : 0}|${options?.architecture ?? ''}`;
+  const cached = fusedShaderCache.get(key);
+  if (cached !== undefined) return cached;
   const parsedList = shaders.map(parseConvShader);
-  if (parsedList.some(p => p === null)) return null;
-  return emitConvShaders(parsedList as ParsedConvShader[], options);
+  const result = parsedList.some(p => p === null)
+    ? null
+    : emitConvShaders(parsedList as ParsedConvShader[], options);
+  if (fusedShaderCache.size >= 64) fusedShaderCache.clear();
+  fusedShaderCache.set(key, result);
+  return result;
 }
 
 export function optimizeConvShader(shader: string, options?: FuseConvOptions): string | null {
@@ -202,14 +211,14 @@ export function expandSingleDepthConvShader(shader: string, options?: FuseConvOp
 }
 
 export function foldShaderIntoOrigin(shader: string, existingOriginVar?: string): string | null {
-  const storage = /@group\(0\)\s+@binding\((\d+)\)\s+var\s+(\w+):\s*texture_storage_2d<rgba16float, write>;/;
+  const storage = /@group\(0\)\s*@binding\((\d+)\)\s*var\s+(\w+):\s*texture_storage_2d<rgba16float, write>;/;
   const output = storage.exec(shader);
   if (!output) return null;
   const store = new RegExp(`textureStore\\(${output[2]},\\s*pixel\\.xy,\\s*(vec4<f32>\\((?:result|r0)\\)|result|r0)\\);`);
   if (!store.test(shader)) return null;
 
   if (existingOriginVar) {
-    const origin = new RegExp(`@group\\(0\\)\\s+@binding\\(\\d+\\)\\s+var\\s+${existingOriginVar}:\\s*texture_2d<f32>;`);
+    const origin = new RegExp(`@group\\(0\\)\\s*@binding\\(\\d+\\)\\s*var\\s+${existingOriginVar}:\\s*texture_2d<f32>;`);
     if (!origin.test(shader)) return null;
     return shader.replace(store, `textureStore(${output[2]}, pixel.xy, $1 + textureLoad(${existingOriginVar}, vec2i(pixel.xy), 0));`);
   }

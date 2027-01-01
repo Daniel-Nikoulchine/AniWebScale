@@ -49,28 +49,29 @@ interface F16Tables {
 
 const f16Tables: F16Tables = { u8: null, qf32: null };
 
-function f16ByteValue(bits: number): number {
-  const value = decodeFloat16Scalar(bits);
-  const clamped = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, value));
-  return Math.round(clamped * 255);
+function ensureF16Tables(): { u8: Uint8Array; qf32: Float32Array } {
+  if (!f16Tables.u8 || !f16Tables.qf32) {
+    const u8 = new Uint8Array(65536);
+    const qf32 = new Float32Array(65536);
+    for (let bits = 0; bits < 65536; bits += 1) {
+      const value = decodeFloat16Scalar(bits);
+      const clamped = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, value));
+      const byte = Math.round(clamped * 255);
+      u8[bits] = byte;
+      qf32[bits] = byte / 255;
+    }
+    f16Tables.u8 = u8;
+    f16Tables.qf32 = qf32;
+  }
+  return { u8: f16Tables.u8, qf32: f16Tables.qf32 };
 }
 
 function ensureF16ByteTable(): Uint8Array {
-  if (!f16Tables.u8) {
-    const u8 = new Uint8Array(65536);
-    for (let bits = 0; bits < 65536; bits += 1) u8[bits] = f16ByteValue(bits);
-    f16Tables.u8 = u8;
-  }
-  return f16Tables.u8;
+  return ensureF16Tables().u8;
 }
 
 function ensureF16Qf32Table(): Float32Array {
-  if (!f16Tables.qf32) {
-    const qf32 = new Float32Array(65536);
-    for (let bits = 0; bits < 65536; bits += 1) qf32[bits] = f16ByteValue(bits) / 255;
-    f16Tables.qf32 = qf32;
-  }
-  return f16Tables.qf32;
+  return ensureF16Tables().qf32;
 }
 
 function uint16ViewOf(padded: Uint8Array): Uint16Array | null {
@@ -202,11 +203,14 @@ export function unpackReadback(
 }
 
 let hostileRangeLogged = false;
+function defaultMappedRangeView(buffer: ArrayBuffer, length: number): Uint8Array {
+  return new Uint8Array(buffer, 0, length);
+}
+
 export function viewMappedRange(
   range: ArrayBuffer,
   expectedLength: number,
-  viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = (buffer, length) =>
-    new Uint8Array(buffer, 0, length),
+  viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = defaultMappedRangeView,
 ): Uint8Array {
   let view: Uint8Array;
   try {
@@ -227,8 +231,7 @@ export function viewMappedRange(
 export function copyMappedRange(
   range: ArrayBuffer,
   out: Uint8Array,
-  viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = (buffer, length) =>
-    new Uint8Array(buffer, 0, length),
+  viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = defaultMappedRangeView,
 ): void {
   out.set(viewMappedRange(range, out.length, viewOf));
 }

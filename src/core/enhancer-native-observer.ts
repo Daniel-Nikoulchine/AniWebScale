@@ -6,6 +6,7 @@ import type { NativeSessionClient } from './native-session-client';
 import { OverloadTracker } from './render-stats';
 import { fullscreenContext } from './fullscreen-context';
 import { FULLSCREEN_RECONCILE_RETRY_MS, type NativeSessionEnded } from './video-enhancer-shared';
+import { EventScope } from '../shared/event-scope';
 
 const PLAYBACK_HEARTBEAT_MS = 1000;
 
@@ -24,18 +25,35 @@ export class EnhancerNativeObserver {
   private readonly overloadTracker = new OverloadTracker();
   private lastDroppedFrames = 0;
   private playbackTimer: number | undefined = undefined;
+  private readonly events = new EventScope();
+  private sendingPlayback = false;
+  private queuedPlaybackForce = false;
+  private readonly requestPlaybackState = (): void => { void this.sendPlaybackState(true); };
 
   constructor(private readonly deps: EnhancerNativeObserverDeps) {}
 
   public start(): void {
     this.reset();
-    void this.sendPlaybackState();
-    this.playbackTimer = window.setInterval(() => void this.sendPlaybackState(), PLAYBACK_HEARTBEAT_MS);
+    const video = this.deps.video();
+    for (const event of ['play', 'pause', 'seeking', 'seeked', 'ended', 'ratechange']) {
+      this.events.on(video, event, this.requestPlaybackState);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.requestPlaybackState);
+    }
+    void this.sendPlaybackState(true);
+    this.playbackTimer = window.setInterval(() => void this.sendPlaybackState(false), PLAYBACK_HEARTBEAT_MS);
   }
 
   public reset(): void {
     if (this.playbackTimer !== undefined) window.clearInterval(this.playbackTimer);
     this.playbackTimer = undefined;
+    this.events.dispose();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.requestPlaybackState);
+    }
+    this.sendingPlayback = false;
+    this.queuedPlaybackForce = false;
     this.overloadTracker.reset();
     this.lastDroppedFrames = 0;
   }
@@ -78,15 +96,30 @@ export class EnhancerNativeObserver {
     this.deps.handleStats({ fps, renderMs, droppedFrames, warning });
   }
 
-  private async sendPlaybackState(): Promise<void> {
+  private async sendPlaybackState(force: boolean): Promise<void> {
     const sessionId = this.deps.transitions.nativeSessionId;
     if (sessionId === null) return;
     const video = this.deps.video();
-    await this.deps.native.sendPlaybackState({
-      sessionId,
-      videoId: this.deps.videoId,
-      playbackActive: !video.paused && !video.ended,
-      mediaTime: Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0,
-    });
+    const playbackActive = !video.paused && !video.ended;
+    if (!force && !playbackActive) return;
+    if (this.sendingPlayback) {
+      this.queuedPlaybackForce ||= force;
+      return;
+    }
+    this.sendingPlayback = true;
+    try {
+      await this.deps.native.sendPlaybackState({
+        sessionId,
+        videoId: this.deps.videoId,
+        playbackActive,
+        mediaTime: Number.isFinite(video.currentTime) ? Math.max(0, video.currentTime) : 0,
+      });
+    } finally {
+      this.sendingPlayback = false;
+      if (this.queuedPlaybackForce) {
+        this.queuedPlaybackForce = false;
+        void this.sendPlaybackState(true);
+      }
+    }
   }
 }

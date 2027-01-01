@@ -7,6 +7,7 @@ import {
   createAnime4KShaderDevice,
   discardPendingAnime4KConvs,
   encodeAnime4KPass,
+  flushAnime4KPasses,
   prepareAnime4KConvs,
 } from '../shared/wgsl-rewrite';
 import { RendererInitializationError, RendererRuntimeError } from './errors';
@@ -294,11 +295,12 @@ export class Renderer {
 
     this.buildingPipelineTextures = pipelineTextures;
     try {
+      const constructors = await Promise.all(scheduled.effects.map(effect =>
+        loadPipelineConstructor(effect.className, this.device)));
       for (let index = 0; index < scheduled.effects.length; index += 1) {
         const effect = scheduled.effects[index]!;
-        await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (this.destroyed) throw new Error('Renderer was destroyed while compiling enhancement shaders.');
-        const Constructor = await loadPipelineConstructor(effect.className, this.device);
+        const Constructor = constructors[index];
         if (!Constructor) {
           throw new RendererInitializationError(`Exact WebGPU kernel ${effect.className} is unavailable.`);
         }
@@ -422,16 +424,12 @@ export class Renderer {
     let encoder: GPUCommandEncoder;
     try {
       encoder = this.device.createCommandEncoder({ label: 'Anime4K frame' });
-      this.pipelines.forEach(pipeline => encodeAnime4KPass(pipeline, encoder));
-    } catch (error) {
-      if (this.isSecurityError(error)) throw error;
-      this.droppedFrames += 1;
-      this.runAfterSubmit();
-      return false;
-    }
-    try {
+      this.pipelines.forEach(pipeline => encodeAnime4KPass(pipeline, encoder, true));
+      flushAnime4KPasses(encoder);
       this.encodePresentation(encoder);
-    } catch {
+    } catch (error) {
+      try { flushAnime4KPasses(encoder!); } catch { void 0; }
+      if (this.isSecurityError(error)) throw error;
       this.droppedFrames += 1;
       this.runAfterSubmit();
       return false;

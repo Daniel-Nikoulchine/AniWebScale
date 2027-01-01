@@ -63,29 +63,10 @@ export class NativeSessionRecovery {
   }
 
   private async findRecoveredSessionTab(session: NativeSessionRecord): Promise<chrome.tabs.Tab | null> {
-    const [tabs, windows] = await Promise.all([chrome.tabs.query({}), chrome.windows.getAll()]);
-    const windowTypes = new Map<number, string | undefined>();
-    for (const window of windows) {
-      if (window.id !== undefined) windowTypes.set(window.id, window.type);
-    }
-    const candidates = tabs
-      .filter((tab): tab is chrome.tabs.Tab & { id: number; windowId: number } => (
-        tab.id !== undefined && tab.windowId !== undefined
-      ))
-      .map(tab => ({
-        tab,
-        recovery: {
-          id: tab.id,
-          windowId: tab.windowId,
-          title: tab.title,
-          url: tab.url,
-          windowType: windowTypes.get(tab.windowId),
-        },
-      }));
-    const recovered = selectRecoveredSessionTab(
-      candidates.map(candidate => candidate.recovery),
-      session.nonce,
-    );
-    return recovered ? candidates.find(candidate => candidate.tab.id === recovered.id)?.tab ?? null : null;
+    const tabs = await chrome.tabs.query({});
+    const candidates = tabs.filter((tab): tab is chrome.tabs.Tab & { id: number; windowId: number } => (
+      tab.id !== undefined && tab.windowId !== undefined
+    ));
+    return selectRecoveredSessionTab(candidates, session.nonce);
   }
 }

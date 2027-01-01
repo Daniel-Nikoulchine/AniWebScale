@@ -75,31 +75,42 @@ async function initOptions(): Promise<void> {
   const testRender = document.getElementById('test-render') as HTMLButtonElement;
   const copyDiagnostics = document.getElementById('copy-diagnostics') as HTMLButtonElement;
   let webgpuStatus: 'available' | 'unavailable' = 'unavailable';
+  let systemStatusPromise: Promise<Awaited<ReturnType<typeof renderSystemStatus>>> | null = null;
   let nativeStatus: CapabilityStatus = 'unavailable';
   let nativeKind: NativeHostKind = 'unavailable';
   const diagnosticsTab = document.getElementById('diagnostics-tab') as HTMLSelectElement;
-  const diagnosticTabs = (await chrome.tabs.query({})).filter(tab => tab.id !== undefined && parseHttpOrigin(tab.url));
-  for (const tab of diagnosticTabs) {
-    const option = document.createElement('option');
-    option.value = String(tab.id);
-    option.textContent = parseHttpOrigin(tab.url);
-    diagnosticsTab.append(option);
-  }
-  if (!diagnosticTabs.length) {
-    const placeholder = new Option(message('diagnosticsNoTabs', 'No accessible video tab'), '');
-    placeholder.dataset.i18n = 'diagnosticsNoTabs';
-    diagnosticsTab.append(placeholder);
-    diagnosticsTab.disabled = true;
-  }
+  let diagnosticTabs: chrome.tabs.Tab[] = [];
+  const populateDiagnosticTabs = async (): Promise<void> => {
+    const tabs = (await chrome.tabs.query({}).catch(() => []) as chrome.tabs.Tab[])
+      .filter(tab => tab.id !== undefined && parseHttpOrigin(tab.url));
+    diagnosticTabs = tabs;
+    diagnosticsTab.textContent = '';
+    for (const tab of tabs) {
+      const option = document.createElement('option');
+      option.value = String(tab.id);
+      option.textContent = parseHttpOrigin(tab.url);
+      diagnosticsTab.append(option);
+    }
+    if (!tabs.length) {
+      const placeholder = new Option(message('diagnosticsNoTabs', 'No accessible video tab'), '');
+      placeholder.dataset.i18n = 'diagnosticsNoTabs';
+      diagnosticsTab.append(placeholder);
+      diagnosticsTab.disabled = true;
+    } else {
+      diagnosticsTab.disabled = false;
+    }
+  };
   const permissionController = createPermissionController(showStatus);
-  const { renderWebsitePermissions, renderNativePermissions } = permissionController;
+  const { renderWebsitePermissions, renderNativePermissions, relocalizePermissions } = permissionController;
 
-  const storedLocal = await chrome.storage.local.get(['theme', 'verboseLogging', 'uiLanguage']);
+  const [storedLocal, settings] = await Promise.all([
+    chrome.storage.local.get(['theme', 'verboseLogging', 'uiLanguage']),
+    getSettings(),
+  ]);
   const initialTheme: ThemeMode = readTheme(storedLocal);
-  themeManager.setTheme(initialTheme);
+  themeManager.applyStoredTheme(initialTheme);
   verboseLogging.checked = readVerboseLogging(storedLocal);
   version.textContent = chrome.runtime.getManifest().version;
-  const settings = await getSettings();
   mode.value = settings.mode;
   quality.value = settings.quality;
   backend.value = settings.backend;
@@ -107,6 +118,7 @@ async function initOptions(): Promise<void> {
   statistics.checked = settings.statsEnabled;
   theme.value = initialTheme;
   uiLanguage.value = getUiLanguage();
+  void populateDiagnosticTabs();
 
   uiLanguage.addEventListener('change', () => {
     void setUiLanguage(uiLanguage.value as UiLanguage).then(() => {
@@ -193,10 +205,7 @@ async function initOptions(): Promise<void> {
     if (backend.value !== 'native') return;
     void requestNativeMessagingPermission().then(granted => {
       if (!granted) return;
-      void renderSystemStatus().then(systemStatus => {
-        nativeStatus = systemStatus.native;
-        nativeKind = systemStatus.nativeKind;
-      });
+      void ensureSystemStatus(true);
     });
   });
 
@@ -204,8 +213,7 @@ async function initOptions(): Promise<void> {
     localizeDocument();
     refreshThemeUi();
     updateModeUi();
-    void renderWebsitePermissions();
-    void renderNativePermissions();
+    relocalizePermissions();
   };
 
   theme.addEventListener('change', () => {
@@ -304,6 +312,7 @@ async function initOptions(): Promise<void> {
   });
 
   copyDiagnostics.addEventListener('click', async () => {
+    await ensureSystemStatus().catch(() => undefined);
     const selectedTab = diagnosticTabs.find(tab => String(tab.id) === diagnosticsTab.value);
     const videos = selectedTab?.id !== undefined ? await collectVideoDiagnostics(selectedTab.id) : [];
     const currentSettings = await getSettings();
@@ -330,15 +339,36 @@ async function initOptions(): Promise<void> {
   });
 
 
-  const capabilities = await Promise.all([
+  function ensureSystemStatus(force = false): Promise<Awaited<ReturnType<typeof renderSystemStatus>>> {
+    if (force) systemStatusPromise = null;
+    if (!systemStatusPromise) {
+      systemStatusPromise = renderSystemStatus().then(systemStatus => {
+        webgpuStatus = systemStatus.webgpu;
+        nativeStatus = systemStatus.native;
+        nativeKind = systemStatus.nativeKind;
+        return systemStatus;
+      });
+    }
+    return systemStatusPromise;
+  }
+  const diagnosticsSection = document.getElementById('diagnostics');
+  if (diagnosticsSection && typeof IntersectionObserver !== 'undefined') {
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void ensureSystemStatus();
+    });
+    observer.observe(diagnosticsSection);
+    document.querySelector('#settings-nav a[href="#diagnostics"]')?.addEventListener('click', () => {
+      void ensureSystemStatus();
+    });
+  } else {
+    void ensureSystemStatus();
+  }
+  await Promise.all([
     renderWebsitePermissions(),
     renderNativePermissions(),
-    renderSystemStatus(),
   ]);
-  const systemStatus = capabilities[2];
-  webgpuStatus = systemStatus.webgpu;
-  nativeStatus = systemStatus.native;
-  nativeKind = systemStatus.nativeKind;
 }
 
 document.addEventListener('DOMContentLoaded', () => {

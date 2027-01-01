@@ -34,11 +34,17 @@ interface FrameContentDecision {
 export function decideFrameContent(state: FrameContentState): FrameContentDecision {
   const fullW = state.width;
   const fullH = state.height;
-  const detect = (): ContentRect => state.tightRgba
-    ? detectContentRectRgba(state.tightRgba, fullW, fullH)
-    : state.planar
-      ? detectContentRectPlanar(state.planar, fullW, fullH)
-      : fullContentRect(fullW, fullH);
+  let detected: ContentRect | null = null;
+  const detect = (): ContentRect => {
+    if (!detected) {
+      detected = state.tightRgba
+        ? detectContentRectRgba(state.tightRgba, fullW, fullH)
+        : state.planar
+          ? detectContentRectPlanar(state.planar, fullW, fullH)
+          : fullContentRect(fullW, fullH);
+    }
+    return detected;
+  };
   let crop = state.cropTracker.current(fullW, fullH);
   if (!isFullFrame(crop, fullW, fullH)) {
     const holds = state.tightRgba

@@ -5,6 +5,7 @@ import { applyTemporaryProperty } from '../src/shared/temporary-restyle';
 function bareOverlay(): any {
   const overlay = Object.create(OverlayManager.prototype) as any;
   overlay.canvas = undefined;
+  overlay.host = { style: { display: 'block' } };
   overlay.canvasVisible = false;
   overlay.opacitySnapshot = new Map();
   overlay.opacityManaged = false;
@@ -45,6 +46,7 @@ describe('overlay lifecycle', () => {
     overlay.hideCanvas();
 
     expect(overlay.video.style.opacity).toBe('0.65');
+    expect(overlay.host.style.display).toBe('none');
   });
 
   it('restores the exact site opacity after hiding a visible canvas', () => {

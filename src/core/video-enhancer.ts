@@ -156,7 +156,6 @@ export class VideoEnhancer {
     this.targetResizeObserver = new ResizeObserver(this.targetChangeHandler);
     this.targetResizeObserver.observe(this.video);
     this.events.on(window, 'resize', this.targetChangeHandler);
-    this.events.on(window, 'scroll', this.reconcileNow, true);
     this.unsubscribeFullscreenContext = fullscreenContext.subscribe(this.reconcileNow);
     this.observeVideoEvents(this.video);
     this.events.on(window, 'anime4k-native-session', this.nativeObserver.handleSessionEvent);
@@ -195,7 +194,6 @@ export class VideoEnhancer {
     this.videoEvents.on(video, 'loadedmetadata', this.reconcileNow);
     this.videoEvents.on(video, 'playing', this.reconcileNow);
     this.videoEvents.on(video, 'resize', this.reconcileNow);
-    this.videoEvents.on(video, 'timeupdate', this.reconcileNow);
   }
 
   private isProtectedPlayback(): boolean {
@@ -247,10 +245,11 @@ export class VideoEnhancer {
     const selectedBackend = this.selectBackend(settings);
     assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
     this.currentSettings = settings;
+    const preload = selectedBackend === 'native' ? null : this.preloadRenderer();
     if (!await this.claimVideo(revision)) return;
     const started = selectedBackend === 'native'
       ? await this.startNative(this.nativeStartReason(settings), settings, revision)
-      : await this.startRenderer(settings, revision);
+      : await this.startRenderer(settings, revision, preload!);
     if (!started) return;
     this.commitActiveSlot();
     this.firstFrameWatchdog.arm();
@@ -261,9 +260,20 @@ export class VideoEnhancer {
     return this.isProtectedPlayback() ? 'eme' : 'webgpu-unavailable';
   }
 
-  private async startRenderer(settings: Anime4KWebExtSettings, revision: number): Promise<boolean> {
+  private preloadRenderer(): { metadata: Promise<void>; renderer: Promise<typeof import('./renderer')> } {
+    const metadata = waitForVideoMetadata(this.video);
+    const renderer = import(/* webpackChunkName: "renderer" */ './renderer');
+    void Promise.allSettled([metadata, renderer]);
+    return { metadata, renderer };
+  }
+
+  private async startRenderer(
+    settings: Anime4KWebExtSettings,
+    revision: number,
+    preload: { metadata: Promise<void>; renderer: Promise<typeof import('./renderer')> },
+  ): Promise<boolean> {
     if (!navigator.gpu) throw new Error('WebGPU is not available in this browser context.');
-    await waitForVideoMetadata(this.video);
+    await preload.metadata;
     if (!this.transitions.isCurrent(revision)) return false;
 
     const video = this.video;
@@ -273,7 +283,7 @@ export class VideoEnhancer {
 
     let renderer: Renderer | null = null;
     try {
-      renderer = await this.createRenderer(revision, effects, targetDimensions, video);
+      renderer = await this.createRenderer(revision, effects, targetDimensions, video, preload.renderer);
       if (!renderer) return false;
       await this.followReplacedVideo(renderer, effects, video, targetDimensions, revision);
     } catch (error) {
@@ -296,8 +306,10 @@ export class VideoEnhancer {
     effects: ReturnType<typeof getEffectsForPreset>,
     targetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
     video: HTMLVideoElement,
+    rendererModule?: Promise<typeof import('./renderer')>,
   ): Promise<Renderer | null> {
-    const { Renderer: WebGPURenderer } = await import('./renderer');
+    const { Renderer: WebGPURenderer } = await (rendererModule
+      ?? import(/* webpackChunkName: "renderer" */ './renderer'));
     if (!this.transitions.isCurrent(revision)) return null;
     let created: Renderer | null = null;
     const isActiveRenderer = () => created !== null && this.transitions.renderer === created;
@@ -539,7 +551,7 @@ export class VideoEnhancer {
         await this.native.stop(session);
         if (!this.transitions.isCurrent(revision)) return;
         if (!await this.claimVideo(revision)) return;
-        if (await this.startRenderer(newSettings, revision)) this.commitActiveSlot();
+        if (await this.startRenderer(newSettings, revision, this.preloadRenderer())) this.commitActiveSlot();
       } catch (error) {
         if (!this.transitions.isCurrent(revision)) return;
         await this.stopAndNotify(error instanceof Error ? error.message : 'The backend could not be changed.');
@@ -721,15 +733,19 @@ export class VideoEnhancer {
   }
 
   private applyAutoFullscreenMarker(settings: Anime4KWebExtSettings | null): void {
-    if (shouldMarkAutoFullscreen(settings) && !this.destroyed) {
-      this.video.setAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR, 'true');
-    } else {
+    const mark = shouldMarkAutoFullscreen(settings) && !this.destroyed;
+    if (mark) {
+      if (this.video.getAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR) !== 'true') {
+        this.video.setAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR, 'true');
+      }
+    } else if (this.video.hasAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR)) {
       this.video.removeAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR);
     }
   }
 
   private scheduleReconcile(delay = FULLSCREEN_RECONCILE_DELAY_MS): void {
     if (this.destroyed) return;
+    fullscreenContext.invalidatePreferred();
     const revision = this.transitions.beginReconcile();
     if (this.reconcileDebounceTimer) window.clearTimeout(this.reconcileDebounceTimer);
     this.reconcileDebounceTimer = window.setTimeout(() => {

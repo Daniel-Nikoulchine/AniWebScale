@@ -168,11 +168,11 @@ export function createEnhancerEnvironment(platform = 'Win32') {
     },
     enterFullscreen: (video: FakeVideo) => {
       fullscreenVideos.add(video.element);
-      video.dispatchEvent(new Event('timeupdate'));
+      document.dispatchEvent(new Event('fullscreenchange'));
     },
     leaveFullscreen: (video: FakeVideo) => {
       fullscreenVideos.delete(video.element);
-      video.dispatchEvent(new Event('timeupdate'));
+      document.dispatchEvent(new Event('fullscreenchange'));
     },
     replaceFullscreenVideo: (previous: FakeVideo, next: FakeVideo) => {
       fullscreenVideos.delete(previous.element);

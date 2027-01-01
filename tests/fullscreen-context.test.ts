@@ -75,6 +75,13 @@ describe('electFullscreenCandidate', () => {
     expect(isVideoInFullscreenContext(video)).toBe(true);
   });
 
+  it('recognizes a top-level video that fills the browser window', () => {
+    installCrossOriginHosterFrame();
+    Object.assign(window, { top: window });
+    const { video } = videoCandidate('web-fullscreen', { left: 0, top: 0, width: 870, height: 490 });
+    expect(fullscreenContext.hasPlayerSignal(video)).toBe(true);
+  });
+
   it('elects an embedded hoster video that fills its own frame viewport', () => {
     installCrossOriginHosterFrame();
     const embeddedPlayer = videoCandidate('video-1', { left: 0, top: 0, width: 870, height: 490 });

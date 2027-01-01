@@ -52,8 +52,9 @@ export class FusedConv2d extends FusedConvPipelineBase {
     inputTextures: GPUTexture[];
     shaders: string[];
     name?: string;
+    fused?: string;
   }) {
-    const fused = fuseConvShaders(options.shaders, {
+    const fused = options.fused ?? fuseConvShaders(options.shaders, {
       halfMat: anime4kDeviceHasShaderF16(options.device),
       architecture: options.device.adapterInfo?.architecture,
     });

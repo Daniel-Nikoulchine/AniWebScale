@@ -34,14 +34,22 @@ function flushCompute(encoder: GPUCommandEncoder): void {
 export function encodeAnime4KPass(
   pipeline: { pass(encoder: GPUCommandEncoder): void },
   encoder: GPUCommandEncoder,
+  keepOpen = false,
 ): void {
-  computeBatches.set(encoder, null);
+  if (!computeBatches.has(encoder)) computeBatches.set(encoder, null);
   try {
     pipeline.pass(encoder);
   } finally {
-    flushCompute(encoder);
-    computeBatches.delete(encoder);
+    if (!keepOpen) {
+      flushCompute(encoder);
+      computeBatches.delete(encoder);
+    }
   }
+}
+
+export function flushAnime4KPasses(encoder: GPUCommandEncoder): void {
+  flushCompute(encoder);
+  computeBatches.delete(encoder);
 }
 
 export function dispatchAnime4KCompute(

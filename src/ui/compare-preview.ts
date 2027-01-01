@@ -44,11 +44,13 @@ export function renderComparePreview(root: HTMLElement): void {
   original.className = 'compare-scene';
   original.src = 'preview/scene-source.webp';
   original.alt = '';
+  original.decoding = 'async';
 
   const enhanced = document.createElement('img');
   enhanced.className = 'compare-scene compare-enhanced';
   enhanced.src = 'preview/scene-upscaled.webp';
   enhanced.alt = '';
+  enhanced.decoding = 'async';
 
   const originalLabel = document.createElement('span');
   originalLabel.className = 'compare-label compare-label-original';
@@ -90,8 +92,14 @@ export function renderComparePreview(root: HTMLElement): void {
   input.value = '50';
   input.setAttribute('aria-label', message('previewCompareLabel', 'Compare original and enhanced frame'));
   input.dataset.i18nAriaLabel = 'previewCompareLabel';
-  input.addEventListener('input', () => {
+  let updateFrame: number | null = null;
+  const applySplit = (): void => {
+    updateFrame = null;
     stage.style.setProperty('--split', `${input.value}%`);
+  };
+  input.addEventListener('input', () => {
+    if (updateFrame !== null) return;
+    updateFrame = window.requestAnimationFrame(applySplit);
   });
 
   stage.append(original, enhanced, originalLabel, enhancedLabel, line, input);

@@ -434,7 +434,7 @@ describe('NativeSession state machine', () => {
       }, sender());
       expect(result).toMatchObject({ ok: true, status: 'started' });
       expect(JSON.stringify(request.mock.calls[0])).toContain('1920');
-      expect(JSON.stringify(request.mock.calls[0])).not.toMatch(/640|1280/);
+      expect(JSON.stringify(request.mock.calls[0])).not.toMatch(/\b(?:640|1280)\b/);
     });
 
     it('posts playback heartbeats through the injected client with a typed request id', async () => {
@@ -459,7 +459,7 @@ describe('NativeSession state machine', () => {
 
       await machine.sendPlaybackState('session-1', true, 12.5);
 
-      expect(connect).toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
       expect(posted).toHaveLength(1);
       expect(posted[0]).toMatchObject({
         type: 'status',

@@ -46,4 +46,5 @@ export interface RealEsrganInferenceRunner {
   readonly maxTexturePixels?: number;
   readonly supportsDenseQueue?: boolean;
   onFramePath?: ((path: string) => void) | null;
+  destroy?(): void;
 }

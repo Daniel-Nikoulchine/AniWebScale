@@ -40,7 +40,7 @@ describe('EnhancerNativeObserver', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sends an immediate playback heartbeat and repeats it until reset', () => {
+  it('sends an immediate playback heartbeat and repeats it until reset', async () => {
     const { observer, sendPlaybackState } = createHarness();
     expect(sendPlaybackState).toHaveBeenCalledExactlyOnceWith({
       sessionId: 's1',
@@ -49,12 +49,22 @@ describe('EnhancerNativeObserver', () => {
       mediaTime: 1.5,
     });
 
+    await Promise.resolve();
     vi.advanceTimersByTime(1000);
+    await Promise.resolve();
     expect(sendPlaybackState).toHaveBeenCalledTimes(2);
 
     observer.reset();
     vi.advanceTimersByTime(3000);
     expect(sendPlaybackState).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the heartbeat running while the renderer covers the page', async () => {
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const { observer, sendPlaybackState } = createHarness();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sendPlaybackState).toHaveBeenCalledTimes(4);
+    observer.reset();
   });
 
   it('records a metrics sample as render stats', () => {

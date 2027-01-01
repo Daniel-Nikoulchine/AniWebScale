@@ -102,6 +102,7 @@ export class NativeSession {
   private readonly pointerQueues = new Map<string, {
     inFlight: boolean;
     pending: { tabId: number; frameId: number; message: unknown } | null;
+    timer: ReturnType<typeof setTimeout> | null;
   }>();
   private deps: SessionDependencies;
   private readonly recovery: NativeSessionRecovery;
@@ -499,18 +500,21 @@ export class NativeSession {
 
   private clearPendingPointer(tabId: number, frameId: number): void {
     const state = this.pointerQueues.get(this.pointerKey(tabId, frameId));
-    if (state) state.pending = null;
+    if (state) {
+      state.pending = null;
+      if (state.timer !== null) {
+        clearTimeout(state.timer);
+        state.timer = null;
+      }
+    }
   }
 
-  private queuePointerMove(tabId: number, frameId: number, message: unknown): void {
-    const key = this.pointerKey(tabId, frameId);
-    let state = this.pointerQueues.get(key);
-    if (!state) {
-      state = { inFlight: false, pending: null };
-      this.pointerQueues.set(key, state);
-    }
-    state.pending = { tabId, frameId, message };
-    if (state.inFlight) return;
+  private flushPointerQueue(state: {
+    inFlight: boolean;
+    pending: { tabId: number; frameId: number; message: unknown } | null;
+    timer: ReturnType<typeof setTimeout> | null;
+  }): void {
+    if (state.inFlight || !state.pending) return;
     state.inFlight = true;
     void (async () => {
       try {
@@ -522,8 +526,35 @@ export class NativeSession {
         }
       } finally {
         state.inFlight = false;
+        if (state.pending && state.timer === null) {
+          state.timer = setTimeout(() => {
+            state.timer = null;
+            this.flushPointerQueue(state);
+          }, 16);
+        }
       }
     })();
+  }
+
+  private queuePointerMove(tabId: number, frameId: number, message: unknown): void {
+    const key = this.pointerKey(tabId, frameId);
+    let state = this.pointerQueues.get(key);
+    if (!state) {
+      state = { inFlight: false, pending: null, timer: null };
+      this.pointerQueues.set(key, state);
+    }
+    const immediate = !state.inFlight && state.timer === null && state.pending === null;
+    state.pending = { tabId, frameId, message };
+    if (immediate) {
+      this.flushPointerQueue(state);
+      return;
+    }
+    if (state.timer === null && !state.inFlight) {
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        this.flushPointerQueue(state);
+      }, 16);
+    }
   }
 
   private async sendSessionEvent(session: NativeSessionRecord, event: NativeEvent): Promise<void> {
@@ -606,21 +637,23 @@ export class NativeSession {
     }
   }
 
-  async sendPlaybackState(
+  sendPlaybackState(
     sessionId: string,
     playbackActive: boolean,
     mediaTime: number,
   ): Promise<void> {
-    const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
+    const current = this.bridge.currentClient;
+    if (!current?.connected) return Promise.resolve();
     const base = nativeRequestBase();
     this.playbackRequestIds.add(base.requestId);
-    client.post({
+    current.post({
       ...base,
       type: 'status',
       sessionId,
       playbackActive,
       mediaTime,
     });
+    return Promise.resolve();
   }
 
   async stopFromControlMessage(

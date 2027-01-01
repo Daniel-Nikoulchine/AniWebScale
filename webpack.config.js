@@ -149,6 +149,27 @@ module.exports = (env, argv) => {
             enforce: true,
             priority: 40,
           },
+          anime4kQualityMCnn: {
+            test: /anime4k-webgpu[\\/]quality-m-cnn\.js$/,
+            name: 'anime4k-quality-m-cnn',
+            chunks: 'async',
+            enforce: true,
+            priority: 41,
+          },
+          anime4kQualityMSoft: {
+            test: /anime4k-webgpu[\\/]quality-m-soft\.js$/,
+            name: 'anime4k-quality-m-soft',
+            chunks: 'async',
+            enforce: true,
+            priority: 41,
+          },
+          anime4kQualityMX2: {
+            test: /anime4k-webgpu[\\/]quality-m-x2\.js$/,
+            name: 'anime4k-quality-m-x2',
+            chunks: 'async',
+            enforce: true,
+            priority: 41,
+          },
           anime4kCnnVl: {
             test: /anime4k-webgpu[\\/]cnn-vl\.js$/,
             name: 'anime4k-cnn-vl',

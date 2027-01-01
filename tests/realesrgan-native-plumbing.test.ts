@@ -136,6 +136,35 @@ describe('native client RGBA fast path', () => {
     expect(next.data).toEqual(new Uint8Array(64).fill(17, 36, 44).fill(17, 52, 60));
   });
 
+  it('composes a long run of unread patches without accumulating frames', async () => {
+    const side = 512;
+    const bytes = side * side * 4;
+    const read = vi.spyOn(Uint8Array.prototype, 'slice');
+    let id = 0;
+    const client = await RealEsrganNativeVulkanClient.create({
+      resolveEndpoint: async () => ({ ok: true, port, token: 'test-token' }),
+      fetchImpl: async (_, init) => {
+        const base = new Headers(init?.headers).get('X-Frame-Base');
+        const headers = new Headers({
+          'X-Frame-Id': String(++id), 'X-Frame-Width': String(side), 'X-Frame-Height': String(side),
+        });
+        if (base) headers.set('X-Frame-Patch', `${base},${id},0,1,1`);
+        return new Response(base ? new Uint8Array(4).fill(id) : new Uint8Array(bytes), { headers });
+      },
+    });
+    let last = await client!.runFrameRgba(1, 1, new Uint8Array(4), side, side);
+    for (let frame = 0; frame < 45; frame += 1) {
+      last = await client!.runFrameRgba(1, 1, new Uint8Array(4), side, side);
+      expect(last.patch).toBeDefined();
+    }
+    expect(read.mock.contexts.filter(source => (source as Uint8Array).length === bytes)).toHaveLength(5);
+    read.mockRestore();
+    const expected = new Uint8Array(bytes);
+    for (let patch = 2; patch <= id; patch += 1) expected.fill(patch, patch * 4, patch * 4 + 4);
+    expect(Buffer.from(last.data).equals(Buffer.from(expected))).toBe(true);
+    expect(last.data).toBe(last.data);
+  });
+
   it.each(['7,1,1,1,1', '8,4,1,1,1', '8,0,0,2,1', '8,1,1,1,-1', '8,1,1,1,1,0'])(
     'rejects invalid frame patch %s', async patch => {
       let first = true;

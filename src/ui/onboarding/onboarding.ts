@@ -43,7 +43,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const storedTheme = await chrome.storage.local.get(['theme']);
   const initialTheme: ThemeMode = readTheme(storedTheme);
-  themeManager.setTheme(initialTheme);
+  themeManager.applyStoredTheme(initialTheme);
   theme.value = initialTheme;
   theme.addEventListener('change', () => {
     themeManager.setTheme(theme.value as ThemeMode);

@@ -222,7 +222,7 @@ export async function handleBackgroundMessage(
       if (!await isExtensionEnabled()) {
         return { ok: false, message: 'AniWebScale is disabled.' };
       }
-      return realEsrganHttpInfo(senderOrigin);
+      return realEsrganHttpInfo(senderOrigin, message.refresh === true);
     }
   }
 }
@@ -288,4 +288,3 @@ chrome.permissions.onRemoved.addListener(() => {
 });
 
 runBackgroundTask(recoverStartupSession(), 'recovering the persisted session on evaluate');
-void syncStartupSiteAccess();

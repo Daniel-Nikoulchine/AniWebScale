@@ -387,6 +387,7 @@ describe('VideoEnhancer lifecycle', () => {
       expect(env.renderers).toHaveLength(1);
 
       video.paused = false;
+      video.dispatchEvent(new Event('play'));
       await vi.advanceTimersByTimeAsync(8000);
       await vi.waitFor(() => expect(env.renderers).toHaveLength(2));
       expect(env.renderers[0]!.destroyed).toBe(true);

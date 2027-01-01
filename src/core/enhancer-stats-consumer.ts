@@ -45,7 +45,9 @@ export class EnhancerStatsConsumer {
   }
 
   applyStatsSettings(settings: Anime4KWebExtSettings, previous: Anime4KWebExtSettings | null = null): void {
-    this.deps.setOverlayStats(settings.statsEnabled ? this.stats : null);
+    if (!previous || previous.statsEnabled !== settings.statsEnabled) {
+      this.deps.setOverlayStats(settings.statsEnabled ? this.stats : null);
+    }
     if (pipelineSettingsChanged(previous, settings)) {
       if (settings.mode === 'REALESRGAN') this.cap?.reset(settings.realesrganCapHeight, performance.now());
       else this.cap = null;

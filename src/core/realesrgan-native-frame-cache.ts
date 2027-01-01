@@ -69,7 +69,7 @@ export class NativeFrameCache {
     };
     void entry.result.then(result => {
       if (result.width !== outWidth || result.height !== outHeight
-        || result.data.byteLength !== outputBytes) discard();
+        || (!result.patch && result.data.byteLength !== outputBytes)) discard();
     }, discard);
     return entry.result;
   }

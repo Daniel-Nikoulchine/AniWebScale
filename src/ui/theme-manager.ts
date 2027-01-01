@@ -20,10 +20,15 @@ class ThemeManager {
     return ThemeManager.instance;
   }
 
-  public setTheme(theme: ThemeMode): void {
+  public setTheme(theme: ThemeMode, options: { persist?: boolean } = {}): void {
+    const changed = this.currentTheme !== theme;
     this.currentTheme = theme;
     this.applyTheme();
-    void this.saveTheme();
+    if (changed && options.persist !== false) void this.saveTheme();
+  }
+
+  public applyStoredTheme(theme: ThemeMode): void {
+    this.setTheme(theme, { persist: false });
   }
 
   private applyTheme(): void {

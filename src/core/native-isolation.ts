@@ -76,9 +76,9 @@ export class NativeIsolationSession {
 
   private visibleRect(element: Element): DOMRect | null {
     const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
     const style = getComputedStyle(element);
-    const visible = rect.width > 0 && rect.height > 0
-      && style.display !== 'none'
+    const visible = style.display !== 'none'
       && style.visibility !== 'hidden'
       && Number(style.opacity || '1') > 0;
     return visible ? rect : null;
@@ -144,7 +144,7 @@ export class NativeIsolationSession {
       inset: 0 !important;
       width: 100vw !important;
       height: 100vh !important;`;
-    style.textContent = `
+    const css = `
     html[${NATIVE_DOCUMENT_ATTRIBUTE}] {
       background: #000 !important;
       color-scheme: dark !important;
@@ -199,6 +199,7 @@ export class NativeIsolationSession {
       border: 0 !important;
     }
   `;
+    if (style.textContent !== css) style.textContent = css;
     if (!style.isConnected) (document.head ?? document.documentElement).appendChild(style);
   }
 
@@ -212,30 +213,48 @@ export class NativeIsolationSession {
     if (this.isolation && this.isolation.sessionId !== sessionId) {
       this.restore(this.isolation.sessionId);
     }
-    if (!this.isolation) {
-      const markedHosts: HTMLElement[] = [];
-      let containingRoot: Node = root.getRootNode();
+    const shadowHosts = (element: Node): HTMLElement[] => {
+      const hosts: HTMLElement[] = [];
+      let containingRoot: Node = element.getRootNode();
       while (containingRoot instanceof ShadowRoot) {
         const host = containingRoot.host as HTMLElement;
-        markedHosts.push(host);
+        if (!hosts.includes(host)) hosts.push(host);
         containingRoot = host.getRootNode();
       }
+      return hosts;
+    };
+    if (!this.isolation) {
       this.isolation = {
         sessionId,
         nonce,
         originalTitle: document.title,
         root,
         video,
-        markedHosts,
+        markedHosts: shadowHosts(root),
         originalRootStyle: root.getRootNode() instanceof ShadowRoot ? root.getAttribute('style') : undefined,
         originalVideoStyle: video?.getRootNode() instanceof ShadowRoot ? video.getAttribute('style') : undefined,
         captureStage,
       };
     } else {
-      this.isolation.root = root;
-      this.isolation.video = video;
-      this.isolation.nonce = nonce;
-      this.isolation.captureStage = captureStage;
+      const previous = this.isolation;
+      if (previous.root !== root) {
+        previous.root.removeAttribute(NATIVE_ROOT_ATTRIBUTE);
+        previous.markedHosts.forEach(host => host.removeAttribute(NATIVE_KEEP_ATTRIBUTE));
+        previous.originalRootStyle = root.getRootNode() instanceof ShadowRoot ? root.getAttribute('style') : undefined;
+      }
+      if (previous.video && previous.video !== video) {
+        previous.video.removeAttribute(NATIVE_VIDEO_ATTRIBUTE);
+        if (previous.originalVideoStyle !== undefined) {
+          if (previous.originalVideoStyle === null) previous.video.removeAttribute('style');
+          else previous.video.setAttribute('style', previous.originalVideoStyle);
+        }
+        previous.originalVideoStyle = video?.getRootNode() instanceof ShadowRoot ? video.getAttribute('style') : undefined;
+      }
+      previous.root = root;
+      previous.video = video;
+      previous.nonce = nonce;
+      previous.captureStage = captureStage;
+      previous.markedHosts = shadowHosts(root);
     }
     const isolation = this.isolation;
     if (!isolation) throw new Error('Native isolation state missing after activation.');
@@ -276,14 +295,11 @@ export class NativeIsolationSession {
     const state = this.isolation;
 
     document.documentElement.removeAttribute(NATIVE_DOCUMENT_ATTRIBUTE);
-    document.querySelectorAll(`[${NATIVE_ROOT_ATTRIBUTE}]`).forEach(element => {
-      element.removeAttribute(NATIVE_ROOT_ATTRIBUTE);
-    });
-    this.findVideosDeep().forEach(video => video.removeAttribute(NATIVE_VIDEO_ATTRIBUTE));
     document.getElementById(NATIVE_STYLE_ID)?.remove();
 
     if (state) {
       state.root.removeAttribute(NATIVE_ROOT_ATTRIBUTE);
+      state.video?.removeAttribute(NATIVE_VIDEO_ATTRIBUTE);
       state.markedHosts.forEach(host => host.removeAttribute(NATIVE_KEEP_ATTRIBUTE));
       if (state.originalRootStyle !== undefined) {
         if (state.originalRootStyle === null) state.root.removeAttribute('style');
@@ -295,8 +311,14 @@ export class NativeIsolationSession {
       }
       const marker = `[AniWebScale:${state.nonce}]`;
       if (document.title.startsWith(marker)) document.title = state.originalTitle;
-    } else if (originalTitle && document.title.startsWith('[AniWebScale:')) {
-      document.title = originalTitle;
+    } else {
+      document.querySelectorAll(`[${NATIVE_ROOT_ATTRIBUTE}]`).forEach(element => {
+        element.removeAttribute(NATIVE_ROOT_ATTRIBUTE);
+      });
+      this.findVideosDeep().forEach(video => video.removeAttribute(NATIVE_VIDEO_ATTRIBUTE));
+      if (originalTitle && document.title.startsWith('[AniWebScale:')) {
+        document.title = originalTitle;
+      }
     }
     this.isolation = null;
     this.restoreListeners.forEach(listener => listener());
@@ -357,18 +379,97 @@ type NativePointerInput = NativePointerPayload;
 
 const INTERACTIVE_TARGET_SELECTOR = 'button, input, [role="button"], [role="slider"]';
 
+interface PendingFallback {
+  command: string;
+  value?: number;
+  before: {
+    paused: boolean;
+    currentTime: number;
+    volume: number;
+    muted: boolean;
+    fullscreen: Element | null;
+  };
+}
+
 export class NativeInputBridge {
   private nativeSeekScrubbing = false;
+  private lastHoverTarget: Element | null = null;
+  private noVideoUntil = 0;
+  private fallbackTimer: number | undefined;
+  private pendingFallback: PendingFallback | null = null;
 
   constructor(private readonly isolation: NativeIsolationSession) {
     this.isolation.onRestore(() => {
       this.nativeSeekScrubbing = false;
+      this.lastHoverTarget = null;
+      this.clearFallbackTimer();
     });
   }
 
+  private clearFallbackTimer(): void {
+    if (this.fallbackTimer !== undefined) {
+      window.clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = undefined;
+    }
+    this.pendingFallback = null;
+  }
+
+  private dispatchPointerMove(
+    target: Element,
+    clientX: number,
+    clientY: number,
+    message: NativePointerInput,
+  ): void {
+    target.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+      clientX,
+      clientY,
+      button: message.button ?? 0,
+      buttons: message.buttons ?? 0,
+      shiftKey: message.shiftKey === true,
+      ctrlKey: message.ctrlKey === true,
+      altKey: message.altKey === true,
+    }));
+    target.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX,
+      clientY,
+      button: message.button !== undefined ? Math.max(0, message.button) : 0,
+      buttons: message.buttons ?? 0,
+      shiftKey: message.shiftKey === true,
+      ctrlKey: message.ctrlKey === true,
+      altKey: message.altKey === true,
+    }));
+    if (this.lastHoverTarget !== target) {
+      this.lastHoverTarget = target;
+      target.dispatchEvent(new PointerEvent('pointerover', {
+        bubbles: true, cancelable: true, composed: true,
+        pointerId: 1, pointerType: 'mouse', isPrimary: true,
+        clientX, clientY, button: 0, buttons: 0,
+      }));
+      target.dispatchEvent(new MouseEvent('mouseover', {
+        bubbles: true, cancelable: true, composed: true,
+        clientX, clientY, button: 0, buttons: 0,
+      }));
+    }
+  }
+
   dispatchPointer(message: NativePointerInput): void {
-    const video = this.isolation.activeVideo ?? this.isolation.selectVideo();
-    if (!video) return;
+    const video = this.isolation.activeVideo
+      ?? (this.noVideoUntil > performance.now() && message.event === 'move'
+        ? null
+        : this.isolation.selectVideo());
+    if (!video) {
+      if (message.event === 'move') this.noVideoUntil = performance.now() + 1000;
+      return;
+    }
     const root = this.isolation.activeRoot ?? this.isolation.activeVideo ?? video;
     const rect = root.getBoundingClientRect();
     const { x: normalizedX, y: normalizedY } = clampNativePointerCoords(
@@ -385,6 +486,12 @@ export class NativeInputBridge {
     }
     target ??= video;
 
+    if (message.event === 'move' && !this.nativeSeekScrubbing) {
+      this.dispatchPointerMove(target, clientX, clientY, message);
+      return;
+    }
+
+    if (message.event !== 'move') this.lastHoverTarget = null;
     const semanticTarget = target.closest(INTERACTIVE_TARGET_SELECTOR) ?? target;
     const descriptor = [
       semanticTarget.tagName,
@@ -434,30 +541,45 @@ export class NativeInputBridge {
       return;
     }
 
-    const before = {
-      paused: video.paused,
-      currentTime: video.currentTime,
-      volume: video.volume,
-      muted: video.muted,
-      fullscreen: document.fullscreenElement,
-    };
-
     const scheduleDirectFallback = () => {
       const fallback = resolution.fallback;
       if (!fallback) return;
-      window.setTimeout(() => {
+      const pending = this.pendingFallback;
+      if (pending && pending.command === fallback.command
+          && (fallback.command === 'volumeBy' || fallback.command === 'seekBy')) {
+        pending.value = (pending.value ?? 0) + (fallback.value ?? 0);
+      } else {
+        this.pendingFallback = {
+          command: fallback.command,
+          ...(fallback.value !== undefined ? { value: fallback.value } : {}),
+          before: {
+            paused: video.paused,
+            currentTime: video.currentTime,
+            volume: video.volume,
+            muted: video.muted,
+            fullscreen: document.fullscreenElement,
+          },
+        };
+      }
+      if (this.fallbackTimer !== undefined) return;
+      this.fallbackTimer = window.setTimeout(() => {
+        this.fallbackTimer = undefined;
+        const pendingFallback = this.pendingFallback;
+        this.pendingFallback = null;
+        if (!pendingFallback) return;
+        const { command: fallbackCommand, value, before } = pendingFallback;
         const expectedSeekTime = Math.min(video.duration || Number.MAX_SAFE_INTEGER,
-          Math.max(0, before.currentTime + (fallback.value ?? 0)));
-        const expectedVolume = Math.min(1, Math.max(0, before.volume + (fallback.value ?? 0)));
-        const needsFallback = fallback.command === 'playPause' ? video.paused === before.paused
-          : fallback.command === 'seekBy' ? Math.abs(video.currentTime - expectedSeekTime) > 0.5
-            : fallback.command === 'volumeBy' ? Math.abs(video.volume - expectedVolume) > 0.01
-              : fallback.command === 'toggleMute' ? video.muted === before.muted
+          Math.max(0, before.currentTime + (value ?? 0)));
+        const expectedVolume = Math.min(1, Math.max(0, before.volume + (value ?? 0)));
+        const needsFallback = fallbackCommand === 'playPause' ? video.paused === before.paused
+          : fallbackCommand === 'seekBy' ? Math.abs(video.currentTime - expectedSeekTime) > 0.5
+            : fallbackCommand === 'volumeBy' ? Math.abs(video.volume - expectedVolume) > 0.01
+              : fallbackCommand === 'toggleMute' ? video.muted === before.muted
                 : document.fullscreenElement === before.fullscreen;
-        const command = fallback.command === 'toggleFullscreen' && document.fullscreenElement
+        const command = fallbackCommand === 'toggleFullscreen' && document.fullscreenElement
           ? 'exitFullscreen'
-          : fallback.command;
-        if (needsFallback) void this.runMediaCommand(command, fallback.value).catch(error => { log.debug('[NativeIsolation] Media command fallback failed', error); });
+          : fallbackCommand;
+        if (needsFallback) void this.runMediaCommand(command, value).catch(error => { log.debug('[NativeIsolation] Media command fallback failed', error); });
       }, 200);
     };
 
@@ -510,7 +632,8 @@ export class NativeInputBridge {
       ctrlKey: message.ctrlKey === true,
       altKey: message.altKey === true,
     }));
-    if (message.event === 'move') {
+    if (message.event === 'move' && this.lastHoverTarget !== target) {
+      this.lastHoverTarget = target;
       target.dispatchEvent(new PointerEvent('pointerover', {
         bubbles: true, cancelable: true, composed: true,
         pointerId: 1, pointerType: 'mouse', isPrimary: true,

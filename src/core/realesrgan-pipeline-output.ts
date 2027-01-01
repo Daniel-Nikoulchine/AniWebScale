@@ -1,5 +1,6 @@
 import { decideCropPaste } from '../shared/realesrgan-frame-decision';
-import { contentRectKey, type ContentRect } from '../shared/realesrgan-letterbox';
+import type { ContentRect } from '../shared/realesrgan-letterbox';
+import { isLittleEndian } from '../shared/realesrgan-pixels';
 import type { RealEsrganFramePatch } from './realesrgan-runner';
 import type { PipelineGpuDevice } from './pipeline-types';
 import { FATAL_INFERENCE_FAILURES } from './realesrgan-pipeline-helpers';
@@ -14,8 +15,9 @@ export class RealEsrganPipelineOutput {
   private readonly inferenceHeight: number;
   private readonly pool: RealEsrganBufferPool;
   private readonly notePresentedDropped: () => void;
-  private cropBarsKey: string | null = null;
+  private cropBarsCrop: ContentRect | null = null;
   private consecutiveCropSkips = 0;
+  private blackBuffer: Uint32Array | null = null;
 
   constructor(
     device: PipelineGpuDevice,
@@ -38,7 +40,7 @@ export class RealEsrganPipelineOutput {
   }
 
   public writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
-    this.cropBarsKey = null;
+    this.cropBarsCrop = null;
     this.consecutiveCropSkips = 0;
     this.writeRgbaSubview(rgba, width, height, 0, 0);
   }
@@ -95,8 +97,9 @@ export class RealEsrganPipelineOutput {
   }
 
   private ensureCropBarsFilled(crop: ContentRect, ox: number, oy: number, rw: number, rh: number): void {
-    const key = `${this.outputWidth}x${this.outputHeight}:${contentRectKey(crop)}`;
-    if (this.cropBarsKey === key) return;
+    const cached = this.cropBarsCrop;
+    if (cached && cached.x === crop.x && cached.y === crop.y
+      && cached.width === crop.width && cached.height === crop.height) return;
     const outW = this.outputWidth;
     const outH = this.outputHeight;
     const bars: Array<[number, number, number, number]> = [
@@ -109,19 +112,25 @@ export class RealEsrganPipelineOutput {
       if (bw <= 0 || bh <= 0) continue;
       this.writeBlackRect(bx, by, bw, bh);
     }
-    this.cropBarsKey = key;
+    this.cropBarsCrop = { ...crop };
   }
 
   private writeBlackRect(x: number, y: number, width: number, height: number): void {
     const bytesPerRow = width * 4;
-    const black = new Uint8Array(bytesPerRow * height);
-    for (let row = 0; row < height; row += 1) {
-      const base = row * bytesPerRow;
-      for (let col = 0; col < width; col += 1) black[base + col * 4 + 3] = 255;
+    const words = width * height;
+    if (!this.blackBuffer || this.blackBuffer.length < words) {
+      this.blackBuffer = new Uint32Array(words);
+    }
+    const black = this.blackBuffer.subarray(0, words);
+    const bytes = new Uint8Array(black.buffer, black.byteOffset, words * 4);
+    if (isLittleEndian) {
+      black.fill(0xff000000);
+    } else {
+      for (let p = 0; p < words; p += 1) bytes[p * 4 + 3] = 255;
     }
     this.device.queue.writeTexture(
       { texture: this.outputTexture, origin: { x, y } },
-      black,
+      bytes,
       { bytesPerRow, rowsPerImage: height },
       [width, height, 1],
     );

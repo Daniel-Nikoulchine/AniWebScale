@@ -16,14 +16,6 @@ export function intersectChange(rect: ContentRect, crop: ContentRect): ContentRe
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
-function union(a: ContentRect, b: ContentRect): ContentRect {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  const width = Math.max(a.x + a.width, b.x + b.width) - x;
-  const height = Math.max(a.y + a.height, b.y + b.height) - y;
-  return { x, y, width, height };
-}
-
 function cost(rect: ContentRect): number {
   return (rect.width + 2 * AVERAGE_MARGIN) * (rect.height + 2 * AVERAGE_MARGIN);
 }
@@ -35,26 +27,38 @@ export function planRegions(
   pan: PanUpdate | null,
 ): TextureUpdate {
   const regions: ContentRect[] = [];
+  const regionCosts: number[] = [];
   for (const cell of cells) {
     let area = intersectChange(cell, crop);
     if (!area) continue;
+    let areaCost = cost(area);
     for (let i = regions.length - 1; i >= 0; --i) {
       const other = regions[i]!;
-      const joined = union(area, other);
-      const overlap = joined.width < area.width + other.width + 2 * MAX_MARGIN
-        && joined.height < area.height + other.height + 2 * MAX_MARGIN;
-      if (overlap || cost(joined) <= cost(area) + cost(other)) {
+      const x = Math.min(area.x, other.x);
+      const y = Math.min(area.y, other.y);
+      const right = Math.max(area.x + area.width, other.x + other.width);
+      const bottom = Math.max(area.y + area.height, other.y + other.height);
+      const width = right - x;
+      const height = bottom - y;
+      const overlap = width < area.width + other.width + 2 * MAX_MARGIN
+        && height < area.height + other.height + 2 * MAX_MARGIN;
+      const joinedCost = (width + 2 * AVERAGE_MARGIN) * (height + 2 * AVERAGE_MARGIN);
+      if (overlap || joinedCost <= areaCost + regionCosts[i]!) {
         regions.splice(i, 1);
-        area = joined;
+        regionCosts.splice(i, 1);
+        area = { x, y, width, height };
+        areaCost = joinedCost;
         i = regions.length;
       }
     }
     regions.push(area);
+    regionCosts.push(areaCost);
     if (regions.length > MAX_REGIONS) return changed;
   }
   if (!regions.length) return pan ?? changed;
   if (!pan && regions.length === 1) return changed;
   const border = pan ? (Math.abs(pan.dx || pan.dy) + 2 * AVERAGE_MARGIN) * (pan.dx ? crop.height : crop.width) : 0;
-  const work = regions.reduce((total, area) => total + cost(area), border);
+  let work = border;
+  for (const areaCost of regionCosts) work += areaCost;
   return work < cost(changed) * 0.8 ? { pan, regions } : changed;
 }

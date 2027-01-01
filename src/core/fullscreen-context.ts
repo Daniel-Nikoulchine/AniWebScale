@@ -39,9 +39,23 @@ class FullscreenContext {
   private readonly events = new EventScope();
   private elementCache: Element | null | undefined = undefined;
   private candidateSource: (() => readonly FullscreenCandidate[]) | null = null;
+  private candidateRevision = 0;
+  private preferredCache: { revision: number; video: HTMLVideoElement | null } | null = null;
+  private readonly notify = () => {
+    for (const listener of [...this.listeners]) listener();
+  };
+
   private readonly change = () => {
     this.elementCache = getAuthoritativeFullscreenElement();
-    for (const listener of [...this.listeners]) listener();
+    this.candidateRevision += 1;
+    this.preferredCache = null;
+    this.notify();
+  };
+
+  private readonly viewChange = () => {
+    this.candidateRevision += 1;
+    this.preferredCache = null;
+    this.notify();
   };
 
   get element(): Element | null {
@@ -54,11 +68,21 @@ class FullscreenContext {
 
   setCandidateSource(source: () => readonly FullscreenCandidate[]): void {
     this.candidateSource = source;
+    this.candidateRevision += 1;
+    this.preferredCache = null;
+  }
+
+  invalidatePreferred(): void {
+    this.candidateRevision += 1;
+    this.preferredCache = null;
   }
 
   preferredVideo(): HTMLVideoElement | null {
+    if (this.preferredCache?.revision === this.candidateRevision) return this.preferredCache.video;
     const candidates = this.candidateSource?.() ?? [];
-    return electFullscreenCandidate(candidates)?.video ?? null;
+    const video = electFullscreenCandidate(candidates)?.video ?? null;
+    this.preferredCache = { revision: this.candidateRevision, video };
+    return video;
   }
 
   hasContext(video: HTMLVideoElement): boolean {
@@ -76,6 +100,10 @@ class FullscreenContext {
     if (this.listeners.size === 0 && typeof document?.addEventListener === 'function') {
       this.elementCache = getAuthoritativeFullscreenElement();
       this.listen(document);
+      if (typeof window !== 'undefined') {
+        this.events.on(window, 'scroll', this.viewChange, { capture: true, passive: true });
+        this.events.on(window, 'resize', this.viewChange, { passive: true });
+      }
       try {
         if (window.top && window.top !== window) this.listen(window.top);
       } catch (error) { log.debug('[FullscreenContext] Top-frame listener install failed', error); }

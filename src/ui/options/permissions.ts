@@ -14,6 +14,7 @@ type UndoState =
 interface PermissionController {
   renderWebsitePermissions: () => Promise<void>;
   renderNativePermissions: () => Promise<void>;
+  relocalizePermissions: () => void;
 }
 
 export function createPermissionController(showStatus: (text: string) => void): PermissionController {
@@ -59,10 +60,12 @@ export function createPermissionController(showStatus: (text: string) => void): 
     undoTimeout = setTimeout(clearUndoToast, 8000);
   }
 
-  async function renderWebsitePermissions(): Promise<void> {
+  let websiteGrantedCache: string[] | null = null;
+  let nativeEntriesCache: { origin: string; allowed: boolean }[] | null = null;
+
+  function renderWebsiteList(granted: string[]): void {
     const list = document.getElementById('website-sites') as HTMLDivElement;
     const clear = document.getElementById('clear-website-sites') as HTMLButtonElement;
-    const granted = await getGrantedSitePatterns();
     const entries: PermissionListEntry[] = granted.map(id => ({
       id,
       state: message('allowed', 'Allowed'),
@@ -97,10 +100,14 @@ export function createPermissionController(showStatus: (text: string) => void): 
     });
   }
 
-  async function renderNativePermissions(): Promise<void> {
+  async function renderWebsitePermissions(): Promise<void> {
+    websiteGrantedCache = await getGrantedSitePatterns();
+    renderWebsiteList(websiteGrantedCache);
+  }
+
+  function renderNativeList(nativeEntries: { origin: string; allowed: boolean }[]): void {
     const list = document.getElementById('native-sites') as HTMLDivElement;
     const clear = document.getElementById('clear-native-sites') as HTMLButtonElement;
-    const nativeEntries = await describeNativeConsents();
     const entries: PermissionListEntry[] = nativeEntries.map(({ origin, allowed }) => ({
       id: origin,
       state: allowed ? message('allowed', 'Allowed') : message('blocked', 'Blocked'),
@@ -136,5 +143,15 @@ export function createPermissionController(showStatus: (text: string) => void): 
     });
   }
 
-  return { renderWebsitePermissions, renderNativePermissions };
+  async function renderNativePermissions(): Promise<void> {
+    nativeEntriesCache = await describeNativeConsents();
+    renderNativeList(nativeEntriesCache);
+  }
+
+  function relocalizePermissions(): void {
+    if (websiteGrantedCache) renderWebsiteList(websiteGrantedCache);
+    if (nativeEntriesCache) renderNativeList(nativeEntriesCache);
+  }
+
+  return { renderWebsitePermissions, renderNativePermissions, relocalizePermissions };
 }

@@ -72,6 +72,28 @@ export function getFullscreenElement(target: Document = document): Element | nul
   return fullscreenDocument.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null;
 }
 
+let cachedTop: unknown = null;
+let cachedTopGuest = false;
+let cachedTopValid = false;
+
+function isEmbeddedGuestFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  const top = window.top;
+  if (cachedTopValid && cachedTop === top) return cachedTopGuest;
+  cachedTop = top;
+  cachedTopValid = true;
+  cachedTopGuest = false;
+  if (top !== undefined && top !== window) {
+    try {
+      const topDocument = (top as Window).document;
+      cachedTopGuest = topDocument !== undefined && topDocument !== document;
+    } catch {
+      cachedTopGuest = true;
+    }
+  }
+  return cachedTopGuest;
+}
+
 export function getAuthoritativeFullscreenElement(): Element | null {
   if (typeof window === 'undefined' || window.top === window || !window.top) return getFullscreenElement();
   try {
@@ -157,8 +179,22 @@ export function isVideoInFullscreenContext(
   }
   const ownLayoutActive = document.documentElement?.hasAttribute(ANIME4K_FULLSCREEN_DOCUMENT_ATTR) ?? false;
   if (!allowGeometryFallback && ownLayoutActive) return false;
+  if (!video.isConnected) return false;
+  const isGuest = isEmbeddedGuestFrame();
+  if (!isGuest) {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const display = {
+      width: screen.width,
+      height: screen.height,
+      availWidth: screen.availWidth,
+      availHeight: screen.availHeight,
+    };
+    if (!viewportOccupiesScreen(viewport, display)) return false;
+    if (!isVisibleVideo(video, video.getAttribute(ANIME4K_APPLIED_ATTR) === 'true')) return false;
+    return rectOccupiesViewport(video.getBoundingClientRect(), viewport);
+  }
   if (!isVisibleVideo(video, video.getAttribute(ANIME4K_APPLIED_ATTR) === 'true')) return false;
-  if (window.top !== window && videoFillsOwnViewport(video)) return true;
+  if (videoFillsOwnViewport(video)) return true;
   let topLevel: { viewport: ViewportMetrics; display: ScreenMetrics } | null = null;
   try {
     const top = window.top;

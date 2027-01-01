@@ -39,6 +39,7 @@ const WINOGRAD_FULL_COVERAGE = 0.75;
 const WINOGRAD_PATCH_PIXELS = 65_536;
 const WINOGRAD_PATCH_SIDE = 128;
 const PIXELS_PER_THREAD = 2;
+const transformedWeightCache = new WeakMap<ArrayBuffer, Map<number, Float16Array<ArrayBuffer>>>();
 
 function convHeader(half: boolean): string {
   const ct = half ? 'vec4<f16>' : 'vec4f';
@@ -391,10 +392,12 @@ export class RealEsrganWgpuEngine {
       });
       device.queue.writeBuffer(paramsBuffer, 0, new Uint8Array(weightsArrayBuffer, 12 + weightCount * 2, paramCount * 4));
       const engine = new RealEsrganWgpuEngine(device, weightsBuffers, paramsBuffer, half);
-      await engine.preparePipelines();
-      if (half && device.adapterInfo?.architecture === 'rdna-2' && typeof Float16Array !== 'undefined') {
-        await engine.prepareWinograd(weightsArrayBuffer);
-      }
+      await Promise.all([
+        engine.preparePipelines(),
+        half && device.adapterInfo?.architecture === 'rdna-2' && typeof Float16Array !== 'undefined'
+          ? engine.prepareWinograd(weightsArrayBuffer)
+          : Promise.resolve(),
+      ]);
       return engine;
     } catch (error) {
       log.debug('[wgpu-sr] engine creation failed', error);
@@ -418,10 +421,19 @@ export class RealEsrganWgpuEngine {
         compile(true).catch(() => null),
         compile(true, false).catch(() => null),
       ]);
+      let cache = transformedWeightCache.get(data);
+      if (!cache) {
+        cache = new Map();
+        transformedWeightCache.set(data, cache);
+      }
       WGSL_SR_LAYERS.forEach((layer, index) => {
         if (layer.cin !== 64 || layer.cout % 8 !== 0) return;
         if (layer.slopeOffset < 0 && !output) return;
-        const values = transformKernels(new Float16Array(data, 12 + layer.weightOffset * 2, layer.cin * layer.cout * 9));
+        let values = cache.get(index);
+        if (!values) {
+          values = transformKernels(new Float16Array(data, 12 + layer.weightOffset * 2, layer.cin * layer.cout * 9));
+          cache.set(index, values);
+        }
         const buffer = this.device.createBuffer({
           size: values.byteLength,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -442,16 +454,17 @@ export class RealEsrganWgpuEngine {
     const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.convLayout] });
     const shapes = [this.dense, this.patch];
     if (this.half) shapes.push(this.strip);
+    const convTasks: Promise<void>[] = [];
     for (const coutGroups of coutGroupValues) {
       for (const shape of shapes) {
         const label = `wgpu-sr conv ${coutGroups} groups, ${shape.groupX}x${shape.groupY}, ${shape.splits} splits`;
         const module = this.device.createShaderModule({ label, code: convWGSL(coutGroups, this.half, shape) });
-        shape.pipelines.set(coutGroups, await this.device.createComputePipelineAsync({
+        convTasks.push(this.device.createComputePipelineAsync({
           label, layout, compute: { module, entryPoint: 'main' },
-        }));
+        }).then(pipeline => { shape.pipelines.set(coutGroups, pipeline); }));
       }
     }
-    const makeAuto = async (label: string, code: string): Promise<GPUComputePipeline> => {
+    const makeAuto = (label: string, code: string): Promise<GPUComputePipeline> => {
       const module = this.device.createShaderModule({ label, code });
       return this.device.createComputePipelineAsync({
         label,
@@ -459,14 +472,25 @@ export class RealEsrganWgpuEngine {
         compute: { module, entryPoint: 'main' },
       });
     };
-    this.convertRgbaPipeline = await makeAuto('wgpu-sr convert rgba', convertRgbaWGSL(this.half));
-    this.convertPlanarPipeline = await makeAuto('wgpu-sr convert planar', convertPlanarWGSL(this.half));
-    this.finalPipeline = await makeAuto('wgpu-sr final', finalWGSL(this.half, false));
-    this.texturePipeline = await makeAuto('wgpu-sr texture', finalWGSL(this.half, true));
+    const [convertRgba, convertPlanar, final, texture] = await Promise.all([
+      makeAuto('wgpu-sr convert rgba', convertRgbaWGSL(this.half)),
+      makeAuto('wgpu-sr convert planar', convertPlanarWGSL(this.half)),
+      makeAuto('wgpu-sr final', finalWGSL(this.half, false)),
+      makeAuto('wgpu-sr texture', finalWGSL(this.half, true)),
+      ...convTasks,
+    ]);
+    this.convertRgbaPipeline = convertRgba;
+    this.convertPlanarPipeline = convertPlanar;
+    this.finalPipeline = final;
+    this.texturePipeline = texture;
   }
 
   public runPlanar(planar: Float32Array, width: number, height: number): Promise<WgslSrFrameResult> {
-    return this.enqueue(() => this.runFrameInner(planar, width, height));
+    return this.enqueue(() => this.runFrameInner({ kind: 'planar', data: planar }, width, height));
+  }
+
+  public runRgba(rgba: Uint8Array, width: number, height: number): Promise<WgslSrFrameResult> {
+    return this.enqueue(() => this.runFrameInner({ kind: 'rgba', data: rgba }, width, height));
   }
 
   private enqueue<T>(work: () => T | Promise<T>): Promise<T> {
@@ -496,11 +520,11 @@ export class RealEsrganWgpuEngine {
   }
 
   private async runFrameInner(
-    planar: Float32Array,
+    input: { kind: 'planar'; data: Float32Array } | { kind: 'rgba'; data: Uint8Array },
     width: number,
     height: number,
   ): Promise<WgslSrFrameResult> {
-    const { readback } = this.dispatch(width, height, planar, null);
+    const { readback } = this.dispatch(width, height, input, null);
     const { staging } = readback!;
     await staging.mapAsync(GPUMapMode.READ);
     try {
@@ -529,7 +553,7 @@ export class RealEsrganWgpuEngine {
   private dispatch(
     width: number,
     height: number,
-    planar: Float32Array | null,
+    input: { kind: 'planar'; data: Float32Array } | { kind: 'rgba'; data: Uint8Array } | null,
     target: TextureTarget | null,
   ): SizeConfig {
     if (this.destroyed) throw new Error('wgpu-sr engine is destroyed');
@@ -555,7 +579,7 @@ export class RealEsrganWgpuEngine {
     params.set([width, height, target ? target.output.width / 4 : width, 0, crop.x, crop.y,
       config.featurePitch, config.featureSize]);
     const region = writeRegions(params, 8, crop, changed, outputRadius);
-    if (!target) device.queue.writeBuffer(config.upload, 0, planar as BufferSource);
+    if (!target && input) device.queue.writeBuffer(config.upload, 0, input.data as BufferSource);
     device.queue.writeBuffer(config.convertParams, 0, params);
     const encoder = device.createCommandEncoder({ label: 'wgpu-sr frame' });
     const pan = 'regions' in changed ? changed.pan : 'reuse' in changed ? changed : null;
@@ -578,8 +602,9 @@ export class RealEsrganWgpuEngine {
       }
     }
     const pass = encoder.beginComputePass({ label: 'wgpu-sr frame' });
-    pass.setPipeline(target ? this.convertRgbaPipeline! : this.convertPlanarPipeline!);
-    pass.setBindGroup(0, target ? config.convertRgbaBindGroup(target.pixels) : config.convertPlanarBindGroup);
+    const rgbaSource = target ? target.pixels : input?.kind === 'rgba' ? config.upload : null;
+    pass.setPipeline(rgbaSource ? this.convertRgbaPipeline! : this.convertPlanarPipeline!);
+    pass.setBindGroup(0, rgbaSource ? config.convertRgbaBindGroup(rgbaSource) : config.convertPlanarBindGroup);
     pass.dispatchWorkgroups(Math.ceil(width / WORKGROUP_X), Math.ceil(height / WORKGROUP_Y));
     const largeShape = this.half && pan?.dx ? this.strip : this.dense;
     WGSL_SR_LAYERS.forEach((layer, layerIndex) => {

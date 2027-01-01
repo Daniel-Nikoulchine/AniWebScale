@@ -237,10 +237,14 @@ export function snapCropToTargetGrid(
 
 function verifyBars(width: number, height: number, crop: ContentRect, black: BlackSpan): boolean {
   const bottom = crop.y + crop.height;
-  if (!black(0, crop.y * width, 1) || !black(bottom * width, height * width, 1)) return false;
+  const right = crop.x + crop.width;
+  if (crop.y > 0 && !black(0, crop.y * width, 1)) return false;
+  if (bottom < height && !black(bottom * width, height * width, 1)) return false;
+  if (crop.x === 0 && right === width) return true;
   for (let y = crop.y; y < bottom; y += 1) {
     const base = y * width;
-    if (!black(base, base + crop.x, 1) || !black(base + crop.x + crop.width, base + width, 1)) return false;
+    if (crop.x > 0 && !black(base, base + crop.x, 1)) return false;
+    if (right < width && !black(base + right, base + width, 1)) return false;
   }
   return true;
 }

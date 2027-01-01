@@ -52,6 +52,16 @@ describe('video manager initialization', () => {
     expect(harness.setTimeout).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps scanning for players whose shadow root appears late', async () => {
+    const harness = installHarness();
+    const manager = await import('../src/core/video-manager');
+    harness.resolveSettings({ extensionEnabled: true });
+    await manager.initializeOnPage();
+    for (let scan = 0; scan < 20; scan += 1) harness.setTimeout.mock.calls.at(-1)![0]();
+    expect(harness.setTimeout).toHaveBeenCalledTimes(21);
+    expect(harness.setTimeout.mock.calls.at(-1)![1]).toBe(6000);
+  });
+
   it('resolves initialization instead of rejecting when settings fail', async () => {
     const harness = installHarness();
     const manager = await import('../src/core/video-manager');

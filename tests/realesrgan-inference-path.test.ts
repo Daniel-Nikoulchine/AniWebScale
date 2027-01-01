@@ -7,18 +7,15 @@ import {
 const allCaps: InferenceInputCaps = {
   hasRunner: true,
   rgbaCapable: true,
-  primed: true,
 };
 
 describe('planInferenceInput', () => {
-  it('plans tight RGBA only when every condition holds', () => {
+  it('plans tight RGBA when the runner accepts RGBA', () => {
     expect(planInferenceInput(allCaps)).toBe('tight-rgba');
   });
 
-  it('falls back to planar when any single native condition drops', () => {
-    const keys: (keyof InferenceInputCaps)[] = [
-      'hasRunner', 'rgbaCapable', 'primed',
-    ];
+  it('falls back to planar when runner or RGBA support is missing', () => {
+    const keys: (keyof InferenceInputCaps)[] = ['hasRunner', 'rgbaCapable'];
     for (const key of keys) {
       expect(planInferenceInput({ ...allCaps, [key]: false })).toBe('planar');
     }

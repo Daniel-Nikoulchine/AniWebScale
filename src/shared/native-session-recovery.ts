@@ -8,10 +8,10 @@ interface RecoverableTab {
   windowType?: string | undefined;
 }
 
-export function selectRecoveredSessionTab(
-  tabs: readonly RecoverableTab[],
+export function selectRecoveredSessionTab<T extends RecoverableTab>(
+  tabs: readonly T[],
   nonce: string,
-): RecoverableTab | null {
+): T | null {
   const marker = `[AniWebScale:${nonce}]`;
   const titleMatches = tabs.filter(tab => tab.title?.includes(marker));
   if (titleMatches.length === 1) return titleMatches[0]!;

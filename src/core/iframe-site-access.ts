@@ -115,10 +115,13 @@ function installEmbeddedPlayerObserver(): void {
     }
   };
 
+  const layoutObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => scheduleScan());
+
   function watchIframes(): void {
     document.querySelectorAll('iframe').forEach(element => {
       if (typeof element.hasAttribute !== 'function' || element.hasAttribute(IFRAME_WATCHED_ATTR)) return;
       element.setAttribute(IFRAME_WATCHED_ATTR, '');
+      layoutObserver?.observe(element);
       element.addEventListener('load', () => {
         rescansLeft = LATE_LAYOUT_RESCAN_LIMIT;
         scan();
@@ -135,15 +138,25 @@ function installEmbeddedPlayerObserver(): void {
     return false;
   };
 
+  const addedNodeContainsIframe = (node: Node): boolean => {
+    if (node.nodeType !== 1) return typeof (node as ParentNode).querySelector === 'function'
+      && Boolean((node as ParentNode).querySelector('iframe'));
+    const element = node as Element;
+    return isIframeElement(element) || Boolean(element.querySelector?.('iframe'));
+  };
+
   const isRelevantMutation = (record: MutationRecord): boolean => {
     if (record.type === 'childList') {
-      for (const node of Array.from(record.addedNodes)) {
-        if (containsIframe(node)) return true;
+      for (const node of record.addedNodes) {
+        if (addedNodeContainsIframe(node)) return true;
       }
       return false;
     }
     if (record.type === 'attributes') {
-      return containsIframe(record.target);
+      if (record.target.nodeType === 1 && isIframeElement(record.target as Element)) {
+        return record.attributeName === 'src';
+      }
+      return layoutObserver === null && containsIframe(record.target);
     }
     return false;
   };
@@ -166,7 +179,7 @@ function installEmbeddedPlayerObserver(): void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['src', 'style', 'class'],
+    attributeFilter: layoutObserver === null ? ['src', 'style', 'class'] : ['src'],
   });
   const hasIframe = typeof document.querySelector === 'function'
     ? document.querySelector('iframe') !== null

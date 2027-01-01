@@ -35,6 +35,7 @@ export function createRealEsrganPipelineClass(
     private readonly pool = new RealEsrganBufferPool(2, POOL_MAX_TOTAL_BYTES);
     private readonly primeView: GPUTextureView;
     private pendingPrime: Promise<boolean> | null = null;
+    private primeValidated = false;
     private frameCounter = 0;
     private readonly skipped = { slot: 0, busy: 0, queue: 0 };
     private skipLogAt = 0;
@@ -173,34 +174,45 @@ export function createRealEsrganPipelineClass(
       }
     }
 
+    private encodePrime(encoder: GPUCommandEncoder): void {
+      const { primePipeline, inputBindGroup } = this.setup;
+      const renderPass = encoder.beginRenderPass({
+        colorAttachments: [{
+          view: this.primeView,
+          loadOp: 'clear',
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+          storeOp: 'store',
+        }],
+      });
+      renderPass.setPipeline(primePipeline);
+      renderPass.setBindGroup(0, inputBindGroup);
+      renderPass.draw(6);
+      renderPass.end();
+    }
+
     private async primeOutputTexture(encoder: GPUCommandEncoder, frame: number): Promise<boolean> {
-      const { outputTexture, primePipeline, inputBindGroup } = this.setup;
+      const { outputTexture } = this.setup;
       try {
         if (frame <= 2) {
           log.info('[RealESRGAN] priming output', outputTexture.width, 'x', outputTexture.height,
             'from', this.inputTexture.width, 'x', this.inputTexture.height, 'fmt', outputTexture.format);
         }
+        if (this.primeValidated) {
+          this.encodePrime(encoder);
+          return true;
+        }
         this.device.pushErrorScope('validation');
         let encoded = false;
         try {
-          const renderPass = encoder.beginRenderPass({
-            colorAttachments: [{
-              view: this.primeView,
-              loadOp: 'clear',
-              clearValue: { r: 0, g: 0, b: 0, a: 1 },
-              storeOp: 'store',
-            }],
-          });
-          renderPass.setPipeline(primePipeline);
-          renderPass.setBindGroup(0, inputBindGroup);
-          renderPass.draw(6);
-          renderPass.end();
+          this.encodePrime(encoder);
           encoded = true;
         } finally {
           const error = await this.device.popErrorScope();
           if (error) {
             log.warn('[RealESRGAN] prime validation error:', error.message);
             encoded = false;
+          } else if (encoded) {
+            this.primeValidated = true;
           }
         }
         return encoded;

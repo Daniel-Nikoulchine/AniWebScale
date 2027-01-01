@@ -90,6 +90,8 @@ export class RealEsrganRunnerBroker {
 
   private getWgslRunner(device?: GPUDevice): Promise<RealEsrganInferenceRunner | null> {
     if (!this.wgpuPromise || this.wgpuDevice !== device) {
+      const previous = this.wgpuPromise;
+      if (previous) void previous.then(runner => runner?.destroy?.(), () => undefined);
       this.wgpuDevice = device;
       const attempt = this.createWgslRunner(device).then(
         runner => {
@@ -115,6 +117,7 @@ export class RealEsrganRunnerBroker {
       const attempt = this.wgpuPromise;
       if (attempt && await attempt.then(r => r === deadRunner, () => false) && this.wgpuPromise === attempt) {
         this.wgpuPromise = null;
+        deadRunner.destroy?.();
       }
     })();
   }

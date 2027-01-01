@@ -3,6 +3,7 @@ import '../common-vars.css';
 import '../form-controls.css';
 import './popup.css';
 import { getSettings } from '../../utils/settings';
+import type { Anime4KWebExtSettings } from '../../types';
 import { subscribeRenderSettings } from '../../utils/settings-change';
 import {
   describeSiteAccess,
@@ -18,7 +19,24 @@ import { collectRenderSettings, createSettingsController, syncRenderSettings } f
 import { log } from '../../utils/logger';
 import { requestNativeMessagingPermission } from '../../native/client';
 
+interface SiteAccessSnapshot {
+  tabId: number;
+  url: string;
+  access: 'own' | 'broad' | 'none';
+  playerPatterns: string[];
+}
+
+async function inspectSiteAccess(): Promise<SiteAccessSnapshot | null> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const status = await describeSiteAccess(tab?.url);
+  if (tab?.id === undefined || !tab.url || !status) return null;
+  const playerPatterns = status.access === 'none' ? await getPlayerFrameOrigins(tab.id) : [];
+  return { tabId: tab.id, url: tab.url, access: status.access, playerPatterns };
+}
+
 async function initPopup(): Promise<void> {
+  const settingsPromise = getSettings();
+  const siteAccessPromise = inspectSiteAccess();
   await initI18n();
   localizeDocument();
 
@@ -44,12 +62,10 @@ async function initPopup(): Promise<void> {
   const nativeWarning = document.getElementById('native-warning') as HTMLElement;
 
 
-  let activeSite: { tabId: number; url: string; access: 'own' | 'broad' | 'none'; playerPatterns: string[] } | null = null;
+  let activeSite: SiteAccessSnapshot | null = null;
 
-  const refreshSiteAccess = async (): Promise<void> => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const status = await describeSiteAccess(tab?.url);
-    if (tab?.id === undefined || !tab.url || !status) {
+  const renderSiteAccess = (snapshot: SiteAccessSnapshot | null): void => {
+    if (!snapshot) {
       activeSite = null;
       siteAccessCard.dataset.state = 'unavailable';
       siteAccessSummary.textContent = message('siteAccessUnavailable', 'Site access is unavailable on this page.');
@@ -58,25 +74,24 @@ async function initPopup(): Promise<void> {
       siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
       return;
     }
-
-    const playerPatterns = status.access === 'none'
-      ? await getPlayerFrameOrigins(tab.id)
-      : [];
-
-    activeSite = { tabId: tab.id, url: tab.url, access: status.access, playerPatterns };
-    siteAccessCard.dataset.state = status.access === 'none' ? 'missing' : 'granted';
-    siteAccessSummary.textContent = status.access === 'own'
-      ? message('siteAccessGranted', 'Allowed on {site}.', { site: new URL(tab.url).host })
-      : status.access === 'broad'
+    activeSite = snapshot;
+    siteAccessCard.dataset.state = snapshot.access === 'none' ? 'missing' : 'granted';
+    siteAccessSummary.textContent = snapshot.access === 'own'
+      ? message('siteAccessGranted', 'Allowed on {site}.', { site: new URL(snapshot.url).host })
+      : snapshot.access === 'broad'
         ? message('siteAccessViaAllowAll', 'Allowed on every site.')
-        : message('siteAccessMissing', 'Not allowed on {site} yet.', { site: new URL(tab.url).host });
+        : message('siteAccessMissing', 'Not allowed on {site} yet.', { site: new URL(snapshot.url).host });
     siteAccessButton.style.display = '';
-    siteAccessButton.textContent = status.access === 'own'
+    siteAccessButton.textContent = snapshot.access === 'own'
       ? message('removeSiteAccess', 'Remove access')
-      : status.access === 'broad'
+      : snapshot.access === 'broad'
         ? message('removeAllowAllSiteAccess', 'Remove allow-all access')
         : message('allowSiteAccess', 'Allow this site');
     siteAccessButton.disabled = false;
+  };
+
+  const refreshSiteAccess = async (): Promise<void> => {
+    renderSiteAccess(await inspectSiteAccess());
   };
 
   siteAccessButton.addEventListener('click', async () => {
@@ -116,14 +131,6 @@ async function initPopup(): Promise<void> {
     }
   });
 
-  await refreshSiteAccess().catch(error => {
-    log.warn('[AniWebScale] Could not inspect site access:', error);
-    siteAccessCard.dataset.state = 'unavailable';
-    siteAccessSummary.textContent = message('siteAccessCheckFailed', 'Site access could not be checked.');
-    siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
-    siteAccessButton.disabled = true;
-  });
-
   version.textContent = chrome.runtime.getManifest().version;
   const updateModeUi = createModeUiUpdater({
     mode,
@@ -136,22 +143,25 @@ async function initPopup(): Promise<void> {
   });
   enhancementRoot.addEventListener('mixedviewchange', updateModeUi);
 
-  let refreshRevision = 0;
-  async function refreshPopupSettings(): Promise<void> {
-    const revision = ++refreshRevision;
-    const settings = await getSettings();
-    if (revision !== refreshRevision) return;
+  function applyPopupSettings(settings: Partial<Anime4KWebExtSettings>): void {
     const changes: Record<string, chrome.storage.StorageChange> = {};
-    for (const [key, value] of Object.entries<unknown>(settings as unknown as Record<string, unknown>)) changes[key] = { newValue: value };
+    for (const [key, value] of Object.entries<unknown>(settings)) changes[key] = { newValue: value };
     syncRenderSettings(changes, { mode, quality, backend, realesrganCap, statistics }, { extensionEnabled });
     updateModeUi();
   }
 
-  subscribeRenderSettings(() => {
-    void refreshPopupSettings().catch(error => log.warn('[AniWebScale] Could not refresh settings.', error));
+  const initialSettings = await settingsPromise;
+  applyPopupSettings(initialSettings);
+  subscribeRenderSettings(settings => {
+    applyPopupSettings(settings);
   });
-
-  await refreshPopupSettings();
+  void siteAccessPromise.then(renderSiteAccess, error => {
+    log.warn('[AniWebScale] Could not inspect site access:', error);
+    siteAccessCard.dataset.state = 'unavailable';
+    siteAccessSummary.textContent = message('siteAccessCheckFailed', 'Site access could not be checked.');
+    siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
+    siteAccessButton.disabled = true;
+  });
 
 
   let statusTimer: ReturnType<typeof setTimeout> | undefined;

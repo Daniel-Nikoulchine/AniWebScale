@@ -14,7 +14,9 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <poll.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <errno.h>
 
@@ -113,6 +115,43 @@ bool send_all(int fd, const char* data, size_t n) {
             return false;
         }
         off += static_cast<size_t>(w);
+    }
+    return true;
+}
+
+bool send_two(int fd, const char* first, size_t first_len, const char* second, size_t second_len) {
+    iovec vectors[2];
+    vectors[0] = {const_cast<char*>(first), first_len};
+    vectors[1] = {const_cast<char*>(second), second_len};
+    int index = 0;
+    size_t offset = 0;
+    auto length = [&](int i) { return i == 0 ? first_len : second_len; };
+    while (index < 2) {
+        if (length(index) == 0) { ++index; offset = 0; continue; }
+        iovec remaining[2];
+        int count = 0;
+        for (int i = index; i < 2; ++i) {
+            if (length(i) == 0) continue;
+            const char* base = i == 0 ? first : second;
+            size_t len = length(i) - (i == index ? offset : 0);
+            remaining[count++] = {const_cast<char*>(base + (i == index ? offset : 0)), len};
+        }
+        ssize_t w = ::writev(fd, remaining, count);
+        if (w <= 0) {
+            if (w < 0 && errno == EINTR) continue;
+            return false;
+        }
+        size_t written = static_cast<size_t>(w);
+        while (index < 2) {
+            const size_t available = length(index) - offset;
+            if (written < available) {
+                offset += written;
+                break;
+            }
+            written -= available;
+            ++index;
+            offset = 0;
+        }
     }
     return true;
 }
@@ -224,9 +263,16 @@ void write_response(int fd, int status, const std::string& text,
         const size_t terminator = head_text.rfind("\r\n\r\n");
         if (terminator != std::string::npos) head_text.insert(terminator + 2, line);
     }
-    if (!send_all(fd, head_text.data(), head_text.size())) return;
-    if (body != nullptr && body_len > 0) send_all(fd, reinterpret_cast<const char*>(body), static_cast<size_t>(body_len));
-    else if (has_text) send_all(fd, text.data(), text.size());
+    const char* payload = nullptr;
+    size_t payload_len = 0;
+    if (body != nullptr && body_len > 0) {
+        payload = reinterpret_cast<const char*>(body);
+        payload_len = static_cast<size_t>(body_len);
+    } else if (has_text) {
+        payload = text.data();
+        payload_len = text.size();
+    }
+    send_two(fd, head_text.data(), head_text.size(), payload, payload_len);
 }
 
 void HttpTransport::allow_page_origin(const std::string& origin) {
@@ -452,6 +498,8 @@ void HttpTransport::accept_loop() {
             ::close(conn);
             continue;
         }
+        int nodelay = 1;
+        ::setsockopt(conn, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
         auto connection = std::make_unique<Connection>(conn);
         auto* worker = connection.get();
         connections_.push_back(std::move(connection));

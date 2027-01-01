@@ -40,13 +40,13 @@ AnimeVideoRegion AnimeVideoOutput::plan(const unsigned char* rgba, int width, in
     while (bottom > top && same(bottom - 1)) --bottom;
     int left = width, right = 0;
     for (int y = top; y < bottom && (left || right < width); ++y) {
-        const auto* a = rgba + y * stride;
-        const auto* b = previous_.data() + y * stride;
+        const auto* a = reinterpret_cast<const uint32_t*>(rgba + y * stride);
+        const auto* b = reinterpret_cast<const uint32_t*>(previous_.data() + y * stride);
         int x = 0;
-        while (x < left && std::memcmp(a + x * 4, b + x * 4, 4) == 0) ++x;
+        while (x < left && a[x] == b[x]) ++x;
         left = x;
         x = width;
-        while (x > right && std::memcmp(a + (x - 1) * 4, b + (x - 1) * 4, 4) == 0) --x;
+        while (x > right && a[x - 1] == b[x - 1]) --x;
         right = x;
     }
 

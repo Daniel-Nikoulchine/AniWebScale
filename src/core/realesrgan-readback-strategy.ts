@@ -203,7 +203,6 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     const plan = planInferenceInput({
       hasRunner: session.runner !== null,
       rgbaCapable: typeof session.runner?.runFrameRgba === 'function',
-      primed: session.firstResultLanded,
     });
     const target = drain.buffers.acquire(plan === 'tight-rgba' ? 4 * pixels : 12 * pixels);
     try {
@@ -322,10 +321,10 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     const expectedWidth = targeted ? targetWidth : width * 4;
     const expectedHeight = targeted ? targetHeight : height * 4;
     const expectedBytes = expectedWidth * expectedHeight * 4;
-    if (result.data.length !== expectedBytes
+    if ((!result.patch && result.data.length !== expectedBytes)
       || result.width !== expectedWidth || result.height !== expectedHeight) {
       throw new Error(`RealESRGAN runner returned ${result.width}x${result.height} `
-        + `(${result.data.length} bytes); expected ${expectedWidth}x${expectedHeight} (${expectedBytes}).`);
+        + `(${result.patch ? result.patch.data.length : result.data.length} bytes); expected ${expectedWidth}x${expectedHeight} (${expectedBytes}).`);
     }
     return result;
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RealEsrganHttpInfoBroker } from '../src/background/realesrgan-http-info';
 
 interface FakePort {
@@ -64,6 +64,19 @@ describe('RealEsrganHttpInfoBroker hung-host recovery', () => {
       { type: 'hello', pageOrigin: 'https://first.example' },
       { type: 'hello', pageOrigin: 'https://second.example' },
     ]);
+  });
+
+  it('keeps the host connected while pages stream without asking again', async () => {
+    vi.useFakeTimers();
+    try {
+      const port = fakePort(true);
+      const broker = new RealEsrganHttpInfoBroker({ connectNative: () => port });
+      await broker.get('https://player.example');
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(port.disconnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('retries a rejected hello without the optional origin for legacy hosts', async () => {

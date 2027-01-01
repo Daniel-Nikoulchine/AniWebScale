@@ -10,9 +10,9 @@ type ConstructorLoader = (device?: GPUDevice) => Promise<PipelineConstructor>;
 type ModelShard = { kernels: GeneratedKernelSet; softOutput?: string };
 
 const vendorLoaders: Record<string, ModuleLoader> = {
-  CNNM: () => import('anime4k-webgpu/quality-m'),
-  CNNSoftM: () => import('anime4k-webgpu/quality-m'),
-  CNNx2M: () => import('anime4k-webgpu/quality-m'),
+  CNNM: () => import(/* webpackChunkName: "anime4k-quality-m-cnn" */ 'anime4k-webgpu/quality-m-cnn'),
+  CNNSoftM: () => import(/* webpackChunkName: "anime4k-quality-m-soft" */ 'anime4k-webgpu/quality-m-soft'),
+  CNNx2M: () => import(/* webpackChunkName: "anime4k-quality-m-x2" */ 'anime4k-webgpu/quality-m-x2'),
   CNNVL: () => import(/* webpackChunkName: "anime4k-cnn-vl" */ 'anime4k-webgpu/cnn-vl'),
   CNNSoftVL: () => import(/* webpackChunkName: "anime4k-cnn-soft-vl" */ 'anime4k-webgpu/cnn-soft-vl'),
   CNNx2VL: () => import(/* webpackChunkName: "anime4k-cnnx2-vl" */ 'anime4k-webgpu/cnnx2-vl'),
@@ -34,8 +34,8 @@ function generatedLoader(
 }
 
 const localLoaders: Record<string, ConstructorLoader> = {
-  ClampHighlights: async () => (await import('./clamp-highlights')).ClampHighlights,
-  AutoDownscalePre: async () => (await import('./auto-downscale-pre')).AutoDownscalePre,
+  ClampHighlights: async () => (await import(/* webpackChunkName: "clamp-highlights" */ './clamp-highlights')).ClampHighlights,
+  AutoDownscalePre: async () => (await import(/* webpackChunkName: "auto-downscale-pre" */ './auto-downscale-pre')).AutoDownscalePre,
   CNNSoftUL: generatedLoader('CNNSoftUL', () => import(
     'anime4k-model/cnn-soft-ul'
   )),

@@ -44,6 +44,18 @@ declare module 'anime4k-webgpu/quality-m' {
   export const CNNx2M: import('./core/pipeline-types').PipelineConstructor;
 }
 
+declare module 'anime4k-webgpu/quality-m-cnn' {
+  export const CNNM: import('./core/pipeline-types').PipelineConstructor;
+}
+
+declare module 'anime4k-webgpu/quality-m-soft' {
+  export const CNNSoftM: import('./core/pipeline-types').PipelineConstructor;
+}
+
+declare module 'anime4k-webgpu/quality-m-x2' {
+  export const CNNx2M: import('./core/pipeline-types').PipelineConstructor;
+}
+
 declare module 'anime4k-webgpu/cnn-vl' {
   export const CNNVL: import('./core/pipeline-types').PipelineConstructor;
 }

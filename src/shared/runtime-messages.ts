@@ -71,6 +71,7 @@ interface SiteAccessIframeRequest {
 
 interface RealEsrganHttpInfoRequest {
   type: 'REALESRGAN_HTTP_INFO';
+  refresh?: boolean;
 }
 
 type RuntimeRequest =
@@ -186,8 +187,11 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
         ? { kind: 'message', message: { type, origin } }
         : invalid(type, 'Invalid player origin.');
     }
-    case 'REALESRGAN_HTTP_INFO':
+    case 'REALESRGAN_HTTP_INFO': {
+      if (value.refresh === true) return { kind: 'message', message: { type, refresh: true } };
+      if (value.refresh !== undefined && value.refresh !== false) return invalid(type, 'Invalid refresh flag.');
       return { kind: 'message', message: { type } };
+    }
     default:
       return { kind: 'unknown' };
   }

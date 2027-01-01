@@ -108,8 +108,12 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     shaders: string[],
     name: string,
   ): GPUTexture[] {
-    if (shaders.length > 1 && fuseConvShaders(shaders, { halfMat: anime4kDeviceHasShaderF16(device) })) {
-      const fused = new FusedConv2d({ device, inputTextures, shaders, name });
+    const fusedCode = shaders.length > 1 ? fuseConvShaders(shaders, {
+      halfMat: anime4kDeviceHasShaderF16(device),
+      architecture: device.adapterInfo?.architecture,
+    }) : null;
+    if (fusedCode) {
+      const fused = new FusedConv2d({ device, inputTextures, shaders, name, fused: fusedCode });
       this.pipelines.push(fused);
       return fused.outputTextures;
     }
@@ -140,7 +144,10 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
       : layers.slice(topology.concatFromLayer).flat();
     if (topology.overlay === 'soft') {
       if (!softOutput) throw new Error(`${topology.prefix} requires its generated soft output shader.`);
-      const optimized = optimizeConvShader(softOutput) ?? softOutput;
+      const optimized = optimizeConvShader(softOutput, {
+        halfMat: anime4kDeviceHasShaderF16(device) && device.adapterInfo?.architecture === 'rdna-2',
+        architecture: device.adapterInfo?.architecture,
+      }) ?? softOutput;
       const folded = foldShaderIntoOrigin(optimized, 'MAIN_tex');
       if (folded) {
         this.conv(device, features, folded, `${topology.prefix}_output`);

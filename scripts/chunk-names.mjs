@@ -1,5 +1,7 @@
 export const REQUIRED_LAZY_CHUNKS = [
-  'anime4k-quality-m.js',
+  'anime4k-quality-m-cnn.js',
+  'anime4k-quality-m-soft.js',
+  'anime4k-quality-m-x2.js',
   'anime4k-cnn-vl.js',
   'anime4k-cnn-soft-vl.js',
   'anime4k-cnnx2-vl.js',

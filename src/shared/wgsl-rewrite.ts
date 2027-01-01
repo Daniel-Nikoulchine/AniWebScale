@@ -12,6 +12,7 @@ export {
 } from './wgsl/conv-fusion';
 export {
   encodeAnime4KPass,
+  flushAnime4KPasses,
   dispatchAnime4KCompute,
   discardPendingAnime4KConvs,
   prepareAnime4KConvs,

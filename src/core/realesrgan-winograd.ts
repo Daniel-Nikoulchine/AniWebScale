@@ -7,16 +7,27 @@ const kernelTransform = [
   [0, 0, 1],
 ];
 
+const tapCoefficients = Array.from({ length: 16 }, (_, tap) => {
+  const row = kernelTransform[tap >> 2]!;
+  const col = kernelTransform[tap & 3]!;
+  const terms: Array<[number, number]> = [];
+  for (let k = 0; k < 9; k++) {
+    const coefficient = row[Math.floor(k / 3)]! * col[k % 3]!;
+    if (coefficient !== 0) terms.push([k, coefficient]);
+  }
+  return terms;
+});
+
 export function transformKernels(weights: Float16Array): Float16Array<ArrayBuffer> {
   const transformed = new Float16Array(weights.length / 9 * 16);
+  const blocks = weights.length / 144;
   for (let tap = 0; tap < 16; tap++) {
-    const row = kernelTransform[tap >> 2]!;
-    const col = kernelTransform[tap & 3]!;
-    for (let block = 0; block < weights.length / 144; block++) {
+    const terms = tapCoefficients[tap]!;
+    for (let block = 0; block < blocks; block++) {
       for (let lane = 0; lane < 16; lane++) {
         let value = 0;
-        for (let k = 0; k < 9; k++) {
-          value += row[Math.floor(k / 3)]! * col[k % 3]! * weights[(block * 9 + k) * 16 + lane]!;
+        for (const [k, coefficient] of terms) {
+          value += coefficient * weights[(block * 9 + k) * 16 + lane]!;
         }
         transformed[(block * 16 + tap) * 16 + lane] = value;
       }

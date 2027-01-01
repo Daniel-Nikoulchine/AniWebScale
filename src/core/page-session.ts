@@ -16,6 +16,16 @@ import { initDebugLogging, log, setVerboseLogging } from '../utils/logger';
 const isolation = new NativeIsolationSession();
 const inputBridge = new NativeInputBridge(isolation);
 
+function selectNativeVideo(videoId?: string): HTMLVideoElement | null {
+  if (videoId) {
+    const active = isolation.activeVideo;
+    if (active?.dataset.anime4kVideoId === videoId) return active;
+    const managed = getManagedEnhancers().find(enhancer => enhancer.getVideoId() === videoId);
+    if (managed) return managed.getVideoElement();
+  }
+  return isolation.selectVideo(videoId);
+}
+
 async function handleRuntimeMessage(request: unknown): Promise<unknown> {
   const parsed = parseFrameMessage(request);
   if (parsed.kind === 'unknown') return undefined;
@@ -30,7 +40,10 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
     case 'ANIME4K_DIAGNOSTICS':
       return { videos: getManagedEnhancers().map(enhancer => enhancer.getDiagnostics()) };
     case 'ANIME4K_FORCE_STOP': {
-      const video = isolation.findVideosDeep().find(candidate => candidate.dataset.anime4kVideoId === message.videoId);
+      const active = isolation.activeVideo;
+      const video = active?.dataset.anime4kVideoId === message.videoId
+        ? active
+        : isolation.findVideosDeep().find(candidate => candidate.dataset.anime4kVideoId === message.videoId);
       const enhancer = video ? getEnhancer(video) : undefined;
       if (!enhancer) return { ok: true, alreadyStopped: true };
       fireAndForget(enhancer.stopEnhancement({ releaseClaim: false }), 'PageSession', 'Force stop');
@@ -43,7 +56,7 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
     }
 
     case 'NATIVE_PREPARE_FULLSCREEN': {
-      const video = isolation.selectVideo(message.videoId);
+      const video = selectNativeVideo(message.videoId);
       if (!video || !isVideoInFullscreenContext(video)) {
         return { ok: false, message: 'The selected video is not in player fullscreen.' };
       }
@@ -66,7 +79,7 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
     }
 
     case 'NATIVE_MEASURE_FULLSCREEN': {
-      const video = isolation.selectVideo(message.videoId);
+      const video = selectNativeVideo(message.videoId);
       const stagedSession = message.sessionId !== undefined
         && isolation.active?.sessionId === message.sessionId
         && isolation.activeVideo === video;
@@ -160,6 +173,11 @@ export function initializePageSession(): void {
     if (typeof sender.id === 'string' && sender.id.length > 0 && sender.id !== chrome.runtime.id) {
       sendResponse({ ok: false, message: 'Unknown sender.' });
       return;
+    }
+    const parsed = parseFrameMessage(request);
+    if (parsed.kind === 'message' && parsed.message.type === 'NATIVE_POINTER_EVENT') {
+      inputBridge.dispatchPointer(parsed.message);
+      return false;
     }
     void handleRuntimeMessage(request).then(sendResponse, error => {
       log.error('[AniWebScale] Content message handler failed.', error);

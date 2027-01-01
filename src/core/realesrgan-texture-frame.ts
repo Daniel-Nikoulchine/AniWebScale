@@ -19,7 +19,8 @@ const REPAIR_OFFSET = CHANGE_OFFSET + GRID * GRID * 4;
 const BOUNDS_WORDS = REPAIR_OFFSET + GRID * GRID * 4;
 const BOUNDS_BYTES = BOUNDS_WORDS * 4;
 const SEARCH_RADIUS = 16;
-const scanWGSL = `
+function scanWGSL(direct: boolean): string {
+  return `
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> pixels: array<u32>;
 @group(0) @binding(2) var<storage, read_write> bounds: array<atomic<u32>, ${BOUNDS_WORDS}>;
@@ -36,8 +37,13 @@ fn displacement(code: u32) -> vec2i {
 }
 
 fn rgbAt(pos: vec2u) -> u32 {
-  let uv = (vec2f(pos) + vec2f(0.5)) / vec2f(frameSize);
-  return pack4x8unorm(vec4f(textureSampleLevel(source, sourceSampler, uv, 0.0).rgb, 1.0));
+  ${direct
+    ? `if (frameSize.x == 0u) {
+    return pack4x8unorm(vec4f(textureSampleLevel(source, sourceSampler, vec2f(0.0), 0.0).rgb, 1.0));
+  }
+  return pack4x8unorm(vec4f(textureLoad(source, vec2i(pos), 0).rgb, 1.0));`
+    : `let uv = (vec2f(pos) + vec2f(0.5)) / vec2f(frameSize);
+  return pack4x8unorm(vec4f(textureSampleLevel(source, sourceSampler, uv, 0.0).rgb, 1.0));`}
 }
 
 @compute @workgroup_size(${4 * SEARCH_RADIUS})
@@ -120,6 +126,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   includeRect(4u, start, end, size);
 }
 `;
+}
 
 function decodeRect(words: Uint32Array, offset: number, width: number, height: number): ContentRect | null {
   if (!words[offset + 2]) return null;
@@ -180,7 +187,8 @@ export class RealEsrganTextureFrame {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(this.frameSize, 0, new Uint32Array([inferenceWidth, inferenceHeight, 0, 0]));
-    const module = device.createShaderModule({ code: scanWGSL });
+    const direct = inferenceWidth === source.width && inferenceHeight === source.height;
+    const module = device.createShaderModule({ code: scanWGSL(direct) });
     this.pack = denseQueue ? device.createComputePipeline({
       label: 'RealESRGAN pack', layout: 'auto', compute: { module, entryPoint: 'pack' },
     }) : null;

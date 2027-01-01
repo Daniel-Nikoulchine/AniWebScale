@@ -63,3 +63,19 @@ export class RealEsrganBufferPool {
     this.pooledBytes = 0;
   }
 }
+
+export class RealEsrganBufferLease {
+  private readonly buffers: ArrayBuffer[] = [];
+
+  constructor(private readonly pool: RealEsrganBufferPool) {}
+
+  acquire(byteLength: number): ArrayBuffer {
+    const buffer = this.pool.acquire(byteLength);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+
+  release(): void {
+    for (const buffer of this.buffers.splice(0)) this.pool.release(buffer);
+  }
+}

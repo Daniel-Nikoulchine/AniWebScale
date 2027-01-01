@@ -1,13 +1,12 @@
 import { RealEsrganTextureFrame } from './realesrgan-texture-frame';
 import { planReadback, type ReadbackFormat } from '../shared/realesrgan-readback';
-import type { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
 import type { PipelineGpuDevice } from './pipeline-types';
 import {
   downscaleWGSL,
   isReadbackFormat,
   parseMaxInferenceHeight,
 } from './realesrgan-pipeline-helpers';
-import { RealEsrganPipelineOutput } from './realesrgan-pipeline-output';
+import type { RealEsrganReadbackDownscale } from './realesrgan-readback-strategy';
 import { RealEsrganStagingSlots } from './realesrgan-staging-slots';
 
 interface RealEsrganPipelineSetupArgs {
@@ -19,13 +18,9 @@ interface RealEsrganPipelineSetupArgs {
   stagingBufferCount: number;
   supportsTextureInference: boolean;
   maxTextureInferencePixels?: number | undefined;
-  pool: RealEsrganBufferPool;
-  onPresentedDropped: () => void;
 }
 
 interface RealEsrganPipelineSetup {
-  readonly inputWidth: number;
-  readonly inputHeight: number;
   readonly readbackFormat: ReadbackFormat;
   readonly inferenceWidth: number;
   readonly inferenceHeight: number;
@@ -33,8 +28,7 @@ interface RealEsrganPipelineSetup {
   readonly outputHeight: number;
   readonly transportTargetWidth: number;
   readonly transportTargetHeight: number;
-  readonly downscaleTexture: GPUTexture | null;
-  readonly downscalePipeline: GPURenderPipeline | null;
+  readonly downscale: RealEsrganReadbackDownscale | null;
   readonly readbackBytesPerRow: number;
   readonly readbackByteLength: number;
   readonly textureInference: boolean;
@@ -42,7 +36,6 @@ interface RealEsrganPipelineSetup {
   readonly outputTexture: GPUTexture;
   readonly primePipeline: GPURenderPipeline;
   readonly inputBindGroup: GPUBindGroup;
-  readonly output: RealEsrganPipelineOutput;
 }
 
 export function createRealEsrganPipelineSetup({
@@ -54,8 +47,6 @@ export function createRealEsrganPipelineSetup({
   stagingBufferCount,
   supportsTextureInference,
   maxTextureInferencePixels,
-  pool,
-  onPresentedDropped,
 }: RealEsrganPipelineSetupArgs): RealEsrganPipelineSetup {
   const inputWidth = inputTexture.width;
   const inputHeight = inputTexture.height;
@@ -130,18 +121,18 @@ export function createRealEsrganPipelineSetup({
     ],
   });
   const primePipeline = createPipeline('RealESRGAN output prime', 'rgba8unorm');
-  let downscaleTexture: GPUTexture | null = null;
-  let downscalePipeline: GPURenderPipeline | null = null;
+  let downscale: RealEsrganReadbackDownscale | null = null;
   if (!textureInference && (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight)) {
-    downscaleTexture = device.createTexture({
+    const texture = device.createTexture({
       label: 'RealESRGAN inference downscale',
       size: [inferenceWidth, inferenceHeight, 1],
       format: readbackFormat,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING,
     });
-    downscalePipeline = readbackFormat === 'rgba8unorm'
+    const pipeline = readbackFormat === 'rgba8unorm'
       ? primePipeline
       : createPipeline('RealESRGAN downscale', readbackFormat);
+    downscale = { texture, pipeline, bindGroup: inputBindGroup };
   }
 
   const plan = planReadback(inferenceWidth, inferenceHeight, readbackFormat);
@@ -160,15 +151,8 @@ export function createRealEsrganPipelineSetup({
     format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
   });
-  const output = new RealEsrganPipelineOutput(
-    device, outputTexture, outputWidth, outputHeight,
-    inferenceWidth, inferenceHeight, pool,
-    onPresentedDropped,
-  );
 
   return {
-    inputWidth,
-    inputHeight,
     readbackFormat,
     inferenceWidth,
     inferenceHeight,
@@ -176,8 +160,7 @@ export function createRealEsrganPipelineSetup({
     outputHeight,
     transportTargetWidth,
     transportTargetHeight,
-    downscaleTexture,
-    downscalePipeline,
+    downscale,
     readbackBytesPerRow,
     readbackByteLength,
     textureInference,
@@ -185,6 +168,5 @@ export function createRealEsrganPipelineSetup({
     outputTexture,
     primePipeline,
     inputBindGroup,
-    output,
   };
 }

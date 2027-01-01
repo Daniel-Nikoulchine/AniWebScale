@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
+import { RealEsrganPipelineSession } from '../src/core/realesrgan-pipeline-session';
+import { RealEsrganReadbackStrategy } from '../src/core/realesrgan-readback-strategy';
+import { RealEsrganTextureStrategy } from '../src/core/realesrgan-texture-strategy';
 import { RealEsrganTextureFrame } from '../src/core/realesrgan-texture-frame';
 import { planReadback } from '../src/shared/realesrgan-readback';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from '../src/core/realesrgan-runner';
@@ -108,9 +111,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function makeTextureStrategy(runner: Partial<RealEsrganInferenceRunner>, texture: object) {
+  const session = new RealEsrganPipelineSession({ runner: runner as RealEsrganInferenceRunner });
+  session.firstResultLanded = true;
+  const strategy = new RealEsrganTextureStrategy({
+    session,
+    queue: makeFakeDevice().queue as unknown as GPUQueue,
+    texture: texture as RealEsrganTextureFrame,
+    outputTexture: makeTexture(128, 128),
+    inferenceWidth: 32,
+    inferenceHeight: 32,
+  });
+  return { session, strategy };
+}
+
 describe('pipeline inference paths', () => {
   it('releases the scan slot after submission but waits for presentation before planning the next update', async () => {
-    const pipeline = buildPipeline();
     const crop = { x: 0, y: 0, width: 32, height: 32 };
     let complete!: () => void;
     const gpu = new Promise<void>(resolve => { complete = resolve; });
@@ -119,28 +135,25 @@ describe('pipeline inference paths', () => {
       plan: vi.fn().mockReturnValueOnce({ crop, changed: crop }).mockReturnValue(null),
       markPresented: vi.fn(),
     };
-    pipeline.firstResultLanded = true;
-    pipeline.runner = {
-      runTexture: vi.fn((_pixels, _output, _crop, _changed, submitted) => {
-        submitted();
-        return gpu;
-      }),
-    };
-    await pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
+    const runTexture = vi.fn((_pixels, _output, _crop, _changed, submitted) => {
+      submitted();
+      return gpu;
+    });
+    const { strategy } = makeTextureStrategy({ runTexture }, texture);
+    await strategy.process(makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
     expect(texture.markPresented).not.toHaveBeenCalled();
     const next = makeClaim(RealEsrganTextureFrame.readbackBytes);
-    const pending = pipeline.submitTextureFrame(texture, next, 3);
+    const pending = strategy.process(next, 3);
     await vi.waitFor(() => expect(next.buffer.unmap).toHaveBeenCalledOnce());
     expect(texture.plan).toHaveBeenCalledOnce();
     complete();
     await pending;
     expect(texture.markPresented).toHaveBeenCalledWith(crop);
     expect(texture.plan).toHaveBeenCalledTimes(2);
-    expect(pipeline.runner.runTexture).toHaveBeenCalledOnce();
+    expect(runTexture).toHaveBeenCalledOnce();
   });
 
   it('does not dispatch a pending scan to a runner that failed after submission', async () => {
-    const pipeline = buildPipeline();
     const crop = { x: 0, y: 0, width: 32, height: 32 };
     const texture = { pixels: {}, plan: vi.fn(() => ({ crop, changed: crop })), markPresented: vi.fn() };
     let fail!: (error: Error) => void;
@@ -149,15 +162,16 @@ describe('pipeline inference paths', () => {
       submitted();
       return gpu;
     });
-    pipeline.runner = { runTexture };
-    pipeline.firstResultLanded = true;
-    await pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
-    const pending = pipeline.submitTextureFrame(texture, makeClaim(RealEsrganTextureFrame.readbackBytes), 3);
+    const { session, strategy } = makeTextureStrategy({ runTexture }, texture);
+    const handleInferenceError = vi.spyOn(session, 'handleInferenceError');
+    await strategy.process(makeClaim(RealEsrganTextureFrame.readbackBytes), 2);
+    const pending = strategy.process(makeClaim(RealEsrganTextureFrame.readbackBytes), 3);
     fail(new Error('GPU submission failed'));
     await pending;
     expect(runTexture).toHaveBeenCalledOnce();
     expect(texture.markPresented).toHaveBeenCalledWith(null);
-    expect(pipeline.inferenceErrors).toBe(1);
+    expect(handleInferenceError).toHaveBeenCalledOnce();
+    expect(session.runner).toBeNull();
   });
 
   it('uses the texture path only at or below the runner texture pixel limit', () => {
@@ -167,36 +181,9 @@ describe('pipeline inference paths', () => {
       maxTexturePixels: 2048,
     };
     const small = buildPipeline({ width: 32, height: 32, runner });
-    expect(small.textureFrame).not.toBeNull();
+    expect(small.strategy).toBeInstanceOf(RealEsrganTextureStrategy);
     const large = buildPipeline({ width: 64, height: 64, runner });
-    expect(large.textureFrame).toBeNull();
-  });
-
-  it('runPlanarFrame delegates to the runner through the guard', async () => {
-    const runFrame = vi.fn(async () => RESULT);
-    const pipeline = buildPipeline({ runner: { runFrame } });
-    const input = new Float32Array(3 * 8 * 8);
-
-    await expect(pipeline.runPlanarFrame(input, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrame).toHaveBeenCalledWith(8, 8, input, 0, 0);
-  });
-
-  it('runPlanarFrame throws without a runner', async () => {
-    const pipeline = buildPipeline();
-    await expect(pipeline.runPlanarFrame(new Float32Array(3), 1, 1, 0, 0))
-      .rejects.toThrow('RealESRGAN runner binding is unavailable.');
-  });
-
-  it('runNativeRgbaFrame delegates to the RGBA fast path only when offered', async () => {
-    const runFrameRgba = vi.fn(async () => RESULT);
-    const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT), runFrameRgba } });
-    const rgba = new Uint8Array(4);
-    await expect(pipeline.runNativeRgbaFrame(rgba, 8, 8, 0, 0)).resolves.toBe(RESULT);
-    expect(runFrameRgba).toHaveBeenCalledWith(8, 8, rgba, 0, 0);
-
-    const plain = buildPipeline({ runner: { runFrame: vi.fn(async () => RESULT) } });
-    await expect(plain.runNativeRgbaFrame(rgba, 8, 8, 0, 0))
-      .rejects.toThrow('RealESRGAN RGBA runner binding is unavailable.');
+    expect(large.strategy).toBeInstanceOf(RealEsrganReadbackStrategy);
   });
 });
 
@@ -220,14 +207,14 @@ describe('pipeline frame drain', () => {
       presentCroppedResult: vi.fn(),
       stretchNearestNeighbor: vi.fn(),
     };
-    Object.assign(pipeline, outputWriter);
+    Object.assign(pipeline.strategy.options.output, outputWriter);
     return outputWriter;
   }
 
   it.each(['success', 'validation', 'encode'])('uses CPU priming only after GPU failure (%s)', async status => {
     const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => frameResult()) } });
     const output = stubOutputWriter(pipeline);
-    const claim = makeClaim(pipeline.readbackByteLength);
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
     pipeline.device.popErrorScope.mockResolvedValue(status === 'validation' ? { message: 'invalid pass' } : null);
     pipeline.pass({
       beginRenderPass: () => {
@@ -248,15 +235,15 @@ describe('pipeline frame drain', () => {
   it('early stale-skip releases the slot without touching the pool or host work', async () => {
     const pipeline = buildPipeline();
     const outputWriter = stubOutputWriter(pipeline);
-    pipeline.firstResultLanded = true;
-    pipeline.frameJobs.shouldStaleSkip = vi.fn(() => true);
-    pipeline.frameJobs.noteStaleSkipped = vi.fn();
-    const recordPhaseSample = vi.spyOn(pipeline, 'recordPhaseSample');
-    const claim = makeClaim(pipeline.readbackByteLength);
+    pipeline.session.firstResultLanded = true;
+    pipeline.session.frameJobs.shouldStaleSkip = vi.fn(() => true);
+    pipeline.session.frameJobs.noteStaleSkipped = vi.fn();
+    const recordPhaseSample = vi.spyOn(pipeline.session.phases, 'record');
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
 
-    await pipeline.drainFrame(claim, 1);
+    await pipeline.strategy.process(claim, 1, null);
 
-    expect(pipeline.frameJobs.noteStaleSkipped).toHaveBeenCalledOnce();
+    expect(pipeline.session.frameJobs.noteStaleSkipped).toHaveBeenCalledOnce();
     expect(claim.buffer.mapAsync).not.toHaveBeenCalled();
     expect(outputWriter.writeRgbaResult).not.toHaveBeenCalled();
     expect(recordPhaseSample).not.toHaveBeenCalled();
@@ -267,12 +254,12 @@ describe('pipeline frame drain', () => {
     const runFrame = vi.fn(async () => frameResult());
     const pipeline = buildPipeline({ runner: { runFrame } });
     const output = stubOutputWriter(pipeline);
-    const claim = makeClaim(pipeline.readbackByteLength);
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
     let finishMap!: () => void;
     vi.mocked(claim.buffer.mapAsync).mockReturnValue(new Promise<undefined>(resolve => { finishMap = () => resolve(undefined); }));
     const check = pipeline.device.queue.onSubmittedWorkDone;
     if (status === 'rejected') check.mockRejectedValueOnce(new Error('Queue check failed'));
-    const drain = pipeline.drainFrame(claim, 1);
+    const drain = pipeline.strategy.process(claim, 1, null);
     await vi.advanceTimersByTimeAsync(10);
     expect(check).toHaveBeenCalledOnce();
     expect(claim.buffer.getMappedRange).not.toHaveBeenCalled();
@@ -287,7 +274,7 @@ describe('pipeline frame drain', () => {
     vi.useFakeTimers();
     const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => frameResult()) } });
     const output = stubOutputWriter(pipeline);
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 1);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
     await vi.advanceTimersByTimeAsync(10);
     expect(output.writeRgbaResult).toHaveBeenCalledOnce();
     expect(pipeline.device.queue.onSubmittedWorkDone).not.toHaveBeenCalled();
@@ -298,20 +285,21 @@ describe('pipeline frame drain', () => {
     const runFrame = vi.fn(async () => result);
     const pipeline = buildPipeline({ runner: { runFrame } });
     const outputWriter = stubOutputWriter(pipeline);
-    const recordPhaseSample = vi.spyOn(pipeline, 'recordPhaseSample');
+    const recordPhaseSample = vi.spyOn(pipeline.session.phases, 'record');
 
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 1);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
     expect(runFrame).toHaveBeenCalledOnce();
     expect(outputWriter.writeRgbaResult).toHaveBeenCalledWith(result.data, RESULT_W, RESULT_H);
-    expect(pipeline.firstResultLanded).toBe(true);
+    expect(pipeline.session.firstResultLanded).toBe(true);
     expect(recordPhaseSample).toHaveBeenCalledTimes(1);
-    expect(recordPhaseSample.mock.calls[0][6]).toBe(false);
-    expect(recordPhaseSample.mock.calls[0][5]).toBe(true);
+    expect(recordPhaseSample).toHaveBeenCalledWith(
+      expect.objectContaining({ usedRunner: true, servedNative: false, composedOnGpu: false }),
+    );
 
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 2);
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 3);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 2, null);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 3, null);
     expect(runFrame).toHaveBeenCalledTimes(3);
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 4);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 4, null);
 
     expect(runFrame).toHaveBeenCalledTimes(3);
     expect(outputWriter.writeRgbaResult).toHaveBeenCalledTimes(3);
@@ -321,15 +309,15 @@ describe('pipeline frame drain', () => {
   it('counts a superseded completion instead of presenting it', async () => {
     const pipeline = buildPipeline({ runner: { runFrame: vi.fn(async () => frameResult()) } });
     const outputWriter = stubOutputWriter(pipeline);
-    pipeline.frameJobs.claimPresentation = vi.fn(() => false);
-    pipeline.frameJobs.notePresentedDropped = vi.fn();
-    const recordPhaseSample = vi.spyOn(pipeline, 'recordPhaseSample');
+    pipeline.session.frameJobs.claimPresentation = vi.fn(() => false);
+    pipeline.session.frameJobs.notePresentedDropped = vi.fn();
+    const recordPhaseSample = vi.spyOn(pipeline.session.phases, 'record');
 
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 1);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
 
-    expect(pipeline.frameJobs.notePresentedDropped).toHaveBeenCalledOnce();
+    expect(pipeline.session.frameJobs.notePresentedDropped).toHaveBeenCalledOnce();
     expect(outputWriter.writeRgbaResult).not.toHaveBeenCalled();
-    expect(pipeline.firstResultLanded).toBe(false);
+    expect(pipeline.session.firstResultLanded).toBe(false);
     expect(recordPhaseSample).toHaveBeenCalledTimes(1);
   });
 
@@ -339,15 +327,15 @@ describe('pipeline frame drain', () => {
     const onRunnerDead = vi.fn(async () => undefined);
     const pipeline = buildPipeline({ runner, onRunnerDead });
     stubOutputWriter(pipeline);
-    const handleInferenceError = vi.spyOn(pipeline, 'handleInferenceError');
-    const recordPhaseSample = vi.spyOn(pipeline, 'recordPhaseSample');
+    const handleInferenceError = vi.spyOn(pipeline.session, 'handleInferenceError');
+    const recordPhaseSample = vi.spyOn(pipeline.session.phases, 'record');
 
-    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 1);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
 
     expect(handleInferenceError).toHaveBeenCalledWith(failure, 'infer');
     expect(recordPhaseSample).toHaveBeenCalledTimes(1);
     expect(onRunnerDead).toHaveBeenCalledWith(runner);
-    expect(pipeline.runner).toBeNull();
+    expect(pipeline.session.runner).toBeNull();
   });
 
   it('holds an identical native result but refreshes a change outside the stillframe samples', async () => {
@@ -356,17 +344,53 @@ describe('pipeline frame drain', () => {
       width: 64, height: 32, runner: { runFrame: vi.fn(), runFrameRgba },
     });
     const writer = stubOutputWriter(pipeline);
-    pipeline.firstResultLanded = true;
+    pipeline.session.firstResultLanded = true;
     const claim = makeClaim(64 * 32 * 4);
-    await pipeline.drainFrame(claim, 1);
-    await pipeline.drainFrame(claim, 2);
+    await pipeline.strategy.process(claim, 1, null);
+    await pipeline.strategy.process(claim, 2, null);
     expect(writer.writeRgbaResult).toHaveBeenCalledOnce();
     const input = new Uint8Array(claim.buffer.getMappedRange());
     input[6] = 255;
-    await pipeline.drainFrame(claim, 3);
-    await pipeline.drainFrame(claim, 4);
+    await pipeline.strategy.process(claim, 3, null);
+    await pipeline.strategy.process(claim, 4, null);
     expect(runFrameRgba).toHaveBeenCalledTimes(2);
     expect(writer.writeRgbaResult).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes the frame size and transport target to the planar runner', async () => {
+    const runFrame = vi.fn(async () => frameResult());
+    const pipeline = buildPipeline({ runner: { runFrame } });
+    stubOutputWriter(pipeline);
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
+    expect(runFrame).toHaveBeenCalledWith(WIDTH, HEIGHT, expect.any(Float32Array), 0, 0);
+  });
+
+  it('runs no inference without a runner', async () => {
+    const pipeline = buildPipeline();
+    const output = stubOutputWriter(pipeline);
+    const handleInferenceError = vi.spyOn(pipeline.session, 'handleInferenceError');
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
+    expect(output.writeRgbaResult).not.toHaveBeenCalled();
+    expect(handleInferenceError).not.toHaveBeenCalled();
+    expect(pipeline.getPhaseStats()).toMatchObject({ count: 1, runnerPct: 0 });
+  });
+
+  it.each(['success', 'inference failure', 'map failure'])('returns every frame buffer to the pool after %s', async outcome => {
+    const runFrame = vi.fn(async () => {
+      if (outcome === 'inference failure') throw new Error('boom');
+      return frameResult();
+    });
+    const pipeline = buildPipeline({ runner: { runFrame } });
+    stubOutputWriter(pipeline);
+    const { pool } = pipeline.strategy.options;
+    const acquire = vi.spyOn(pool, 'acquire');
+    const release = vi.spyOn(pool, 'release');
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
+    if (outcome === 'map failure') vi.mocked(claim.buffer.mapAsync).mockRejectedValueOnce(new Error('map failed'));
+    await pipeline.strategy.process(claim, 1, null);
+    expect(acquire).toHaveBeenCalled();
+    expect(release.mock.calls.map(([buffer]) => buffer)).toEqual(acquire.mock.results.map(({ value }) => value));
+    expect(claim.buffer.unmap).toHaveBeenCalled();
   });
 
   it('feeds the native rgba runner the tight readback bytes without repacking', async () => {
@@ -382,10 +406,10 @@ describe('pipeline frame drain', () => {
     } as unknown as RealEsrganInferenceRunner;
     const pipeline = buildPipeline({ width: 64, height: 32, runner });
     const outputWriter = stubOutputWriter(pipeline);
-    pipeline.firstResultLanded = true;
+    pipeline.session.firstResultLanded = true;
     const readbackByteLength = planReadback(64, 32, 'rgba8unorm').byteLength;
 
-    await pipeline.drainFrame(makeClaim(readbackByteLength), 1);
+    await pipeline.strategy.process(makeClaim(readbackByteLength), 1, null);
 
     expect(runFrameRgba).toHaveBeenCalledOnce();
     const expected = new Uint8Array(readbackByteLength);

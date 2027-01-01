@@ -57,8 +57,20 @@ function; no page composes it itself anymore.
 ## RealESRGAN
 
 **Pipeline** — the GPU pipeline class (`createRealEsrganPipelineClass` in
-`src/core/realesrgan-pipeline.ts`), which serializes per frame readback, path selection,
-inference dispatch, and presentation via staging slots.
+`src/core/realesrgan-pipeline.ts`). It admits frames, claims staging slots,
+primes the output and hands each submitted frame to its **Frame Strategy**.
+
+**Pipeline Session** — the state shared by a pipeline and its strategy
+(`src/core/realesrgan-pipeline-session.ts`): the active runner behind the
+Runner Guard, the Frame Job, phase statistics, error escalation and the
+first-result and destroyed flags.
+
+**Frame Strategy** — how a frame reaches the runner, chosen once per
+pipeline (`src/core/realesrgan-frame-strategy.ts`). The texture strategy
+scans on the GPU and lets the WGSL runner write the output texture. The
+readback strategy copies pixels to the CPU, crops them, calls the native
+or WGSL runner and uploads the result. Each readback frame holds its
+buffers in one lease, which returns them to the pool on every exit.
 
 **Runner** — an inference backend behind `RealEsrganInferenceRunner`
 (own WGSL SR engine or native Vulkan host via
@@ -303,14 +315,13 @@ has its model baked in and the WGSL engine runs its exported weights.
 (`src/shared/realesrgan-frame-decision.ts`): letterbox sequence (verify →
 expand → poll → observe → snap — the order carries the correctness),
 target geometry (`planCropGeometry`), and stillframe hold gate. The trackers
-stay with the pipeline owner; the drain consumes decisions and
-does only GPU work.
+stay with the readback strategy, which consumes decisions and
+runs inference and presentation.
 
 **Inference Path** — the pure decision
 (`src/shared/realesrgan-inference-path.ts`), in which form a frame enters
-inference (`tight-rgba | planar`) and which runner serves it
-(`runner-rgba | runner-planar`). The drain consumes the tag
-and receives narrowed buffers back.
+inference (`tight-rgba | planar`). The readback strategy tags the unpacked
+frame accordingly, and the tag selects `runFrameRgba` or `runFrame`.
 
 **Precision (Auto)** — the compute precision chosen per device at
 runner creation; no user setting (`realesrganPrecision` removed). Native

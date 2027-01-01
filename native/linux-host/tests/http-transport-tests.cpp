@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 void require(bool condition, const char* message) {
@@ -146,6 +148,44 @@ void test_page_origins() {
     require(preflight(origin).find("Access-Control-Allow-Origin:") == std::string::npos, "origin survived restart");
 }
 
+class DescriptorLimit {
+public:
+    explicit DescriptorLimit(rlim_t soft_limit) {
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "getrlimit failed");
+        rlimit lowered = original;
+        lowered.rlim_cur = soft_limit;
+        require(::setrlimit(RLIMIT_NOFILE, &lowered) == 0, "setrlimit failed");
+    }
+    ~DescriptorLimit() { ::setrlimit(RLIMIT_NOFILE, &original); }
+    DescriptorLimit(const DescriptorLimit&) = delete;
+    DescriptorLimit& operator=(const DescriptorLimit&) = delete;
+
+private:
+    rlimit original{};
+};
+
+void test_descriptor_exhaustion() {
+    EchoHandler handler;
+    aniwebscale::HttpTransport transport(handler);
+    std::string error;
+    require(transport.start(error), "transport start failed");
+    Socket before(transport.port());
+    before.send(request(transport, "ABCD"));
+    before.expect_frame("ABCD");
+    Socket pending(transport.port());
+    {
+        DescriptorLimit exhausted(3);
+        pending.send(request(transport, "EFGH"));
+        pending.expect_frame("EFGH");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        before.send(request(transport, "IJKL"));
+        before.expect_frame("IJKL");
+    }
+    Socket after(transport.port());
+    after.send(request(transport, "MNOP"));
+    after.expect_frame("MNOP");
+}
+
 void test_connections() {
     EchoHandler handler;
     aniwebscale::HttpTransport transport(handler);
@@ -197,6 +237,7 @@ int main() {
     try {
         test_frame_history();
         test_page_origins();
+        test_descriptor_exhaustion();
         test_connections();
         std::puts("PASS: concurrent requests, idle keep-alive, connection churn, stop and restart");
         return 0;

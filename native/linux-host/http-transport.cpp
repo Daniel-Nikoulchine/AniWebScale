@@ -431,11 +431,16 @@ bool HttpTransport::start(std::string& err) {
 
 void HttpTransport::accept_loop() {
     constexpr size_t max_connections = 32;
+    constexpr auto ACCEPT_RETRY_DELAY = std::chrono::milliseconds(20);
     while (!stop_) {
         int conn = ::accept(listen_fd_, nullptr, nullptr);
         if (conn < 0) {
-            if (errno == EINTR) continue;
-            break;
+            const int code = errno;
+            if (stop_ || code == EBADF || code == EINVAL || code == ENOTSOCK) break;
+            if (code == EMFILE || code == ENFILE || code == ENOBUFS || code == ENOMEM) {
+                std::this_thread::sleep_for(ACCEPT_RETRY_DELAY);
+            }
+            continue;
         }
         connections_.erase(std::remove_if(connections_.begin(), connections_.end(),
             [](const auto& connection) {

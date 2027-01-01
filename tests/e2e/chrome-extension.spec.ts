@@ -249,10 +249,11 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await expect(popup.locator('#mode-description')).toHaveText('Good all-rounder for most anime. Sharpens lines and upscales 2x. Light on the GPU.');
     await expect(popup.locator('#compatibility-hint')).toHaveCount(0);
     await expect(popup.getByText('Output', { exact: true })).toHaveCount(0);
-    const popupHeight = await popup.evaluate(() => ({
+    const readPopupHeight = () => popup.evaluate(() => ({
       client: document.body.clientHeight,
       scroll: document.body.scrollHeight,
     }));
+    const popupHeight = await readPopupHeight();
     expect(popupHeight.scroll).toBeLessThanOrEqual(popupHeight.client);
 
     await expect(mode.locator('option[value="GANX3"]')).toHaveCount(0);
@@ -269,6 +270,8 @@ test('presents enhancement modes with readable names and relevant controls', asy
     );
     await expect(popup.locator('#mode-description')).not.toContainText('Pass 1');
     await expect(popup.locator('#mode-description')).not.toContainText('24 FPS is not guaranteed');
+    const longDescriptionHeight = await readPopupHeight();
+    expect(longDescriptionHeight.scroll).toBeLessThanOrEqual(longDescriptionHeight.client);
     await expect.poll(async () => popup.evaluate(async () =>
       (await chrome.storage.local.get('mode')).mode,
     )).toBe('AA_FAST');

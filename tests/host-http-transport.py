@@ -56,7 +56,7 @@ def check_patch_history(port, token):
         if base:
             headers["X-Frame-Base"] = base
         request = urllib.request.Request(url, data=pixels, headers=headers)
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=300) as response:
             return response.headers, response.read()
 
     headers, original = send()

@@ -79,7 +79,13 @@ h1 { margin: 0; color: var(--ink); font: 700 20px/1 var(--font-family); letter-s
 
 .enhancement-section { margin-top: 12px; }
 #enhancement-controls .enhancement-fields-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-#enhancement-controls .enhancement-renderer-grid { margin-top: 10px; }
+#enhancement-controls .enhancement-renderer-grid { grid-template-columns: minmax(0, 1fr); margin-top: 8px; }
+#enhancement-controls .enhancement-renderer-grid > label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+#enhancement-controls .enhancement-renderer-grid > label > span:first-child { margin-bottom: 0; }
+#enhancement-controls .mixed-back-button,
+#enhancement-controls .mixed-subhead { display: none; }
+#enhancement-controls .mixed-advanced-view > .mode-select-field { margin-top: 0; }
+#enhancement-controls .mixed-statistics-toggle { margin-top: 4px; }
 .mode-description {
   margin: 6px 2px 0;
   color: var(--on-surface-variant);

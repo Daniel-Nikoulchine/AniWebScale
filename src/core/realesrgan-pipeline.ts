@@ -7,6 +7,7 @@ import {
   copyMappedRange,
   unpackReadback,
   unpackReadbackToPlanarRgb,
+  viewMappedRange,
   type ReadbackFormat,
 } from '../shared/realesrgan-readback';
 import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
@@ -221,7 +222,9 @@ export function createRealEsrganPipelineClass(
       this.inputBindGroup = setup.inputBindGroup;
       this.output = setup.output;
       this.textureFrame = setup.textureInference
-        ? new RealEsrganTextureFrame(device, setup.downscaleTexture ?? inputTexture, binding?.runner.supportsDenseQueue)
+        ? new RealEsrganTextureFrame(
+          device, inputTexture, binding?.runner.supportsDenseQueue, this.inferenceWidth, this.inferenceHeight,
+        )
         : null;
       this.runner = binding?.runner ?? null;
       this.modelAssets = binding?.modelAssets ?? null;
@@ -251,6 +254,11 @@ export function createRealEsrganPipelineClass(
         this.textureFrame?.markPresented(null);
         this.frameJobs.noteSkipped(leaked.frame);
         this.noteSkip('queue');
+      }
+      if (!this.frameJobs.canProcess(frame, this.inferenceDepth())) {
+        this.frameJobs.noteSkipped(frame);
+        this.noteSkip('busy');
+        return;
       }
       const claim = this.stagingSlots.claim();
       if (!claim) {
@@ -487,7 +495,6 @@ export function createRealEsrganPipelineClass(
         hasModelUrl: this.modelAssets !== null,
         rgbaCapable: typeof this.runner?.runFrameRgba === 'function',
         workerRgba,
-        readbackRgba8: this.readbackFormat === 'rgba8unorm',
         primed: this.firstResultLanded,
       });
       const useFastRgba = inputPlan === 'tight-rgba' || inputPlan === 'worker-rgba';
@@ -515,17 +522,30 @@ export function createRealEsrganPipelineClass(
         inputRgbBuffer = acquired.inputRgbBuffer;
         tightRgbaBuffer = acquired.tightRgbaBuffer;
         if (!acquired.mapped) return;
-        if (this.runner?.kind === 'native' && !this.frameJobs.beginInference(frame)) {
-          staleSkipped = true;
-          return;
-        }
-        const { mapped, tightDirect } = acquired;
-        tCopy = performance.now() - t1;
-        t1 = performance.now();
+        let unpacked: { inputRgb: Float32Array | null; tightRgba: Uint8Array | null };
+        try {
+          if (this.firstResultLanded && !this.destroyed
+              && this.frameJobs.shouldStaleSkip(frame, STALE_SKIP_BEHIND)) {
+            this.frameJobs.noteStaleSkipped();
+            staleSkipped = true;
+            return;
+          }
+          if (this.runner?.kind === 'native' && !this.frameJobs.beginInference(frame)) {
+            staleSkipped = true;
+            return;
+          }
+          tCopy = performance.now() - t1;
+          t1 = performance.now();
 
-        outcome.stage = 'unpack';
-        const { inputRgb, tightRgba } = this.unpackReadbackInput(mapped, tightDirect, useFastRgba, inputRgbBuffer, tightRgbaBuffer);
-        tUnpack = performance.now() - t1;
+          outcome.stage = 'unpack';
+          unpacked = this.unpackReadbackInput(
+            acquired.mapped, acquired.tightDirect, useFastRgba, inputRgbBuffer, tightRgbaBuffer,
+          );
+          tUnpack = performance.now() - t1;
+        } finally {
+          acquired.unmap?.();
+        }
+        const { inputRgb, tightRgba } = unpacked;
 
         outcome.stage = 'crop';
         const cropped = this.cropInferInput(inputRgb, tightRgba);
@@ -733,23 +753,38 @@ export function createRealEsrganPipelineClass(
       pixels: number,
       useFastRgba: boolean,
     ): Promise<{
-      readbackBytes: ArrayBuffer;
+      readbackBytes: ArrayBuffer | null;
       inputRgbBuffer: ArrayBuffer | null;
       tightRgbaBuffer: ArrayBuffer | null;
       mapped: Uint8Array | null;
       tightDirect: boolean;
+      unmap?: () => void;
     }> {
       const tightDirect = useFastRgba && this.readbackByteLength === 4 * pixels;
-      const readbackBytes = this.pool.acquire(this.readbackByteLength);
+      const readbackBytes = tightDirect ? this.pool.acquire(this.readbackByteLength) : null;
       const inputRgbBuffer = useFastRgba ? null : this.pool.acquire(3 * pixels * 4);
       const tightRgbaBuffer = useFastRgba && !tightDirect ? this.pool.acquire(4 * pixels) : null;
       try {
         outcome.stage = 'map';
         await mapStagingBuffer(claim.buffer, this.device.queue);
         if (this.destroyed) {
-          return { readbackBytes, inputRgbBuffer, tightRgbaBuffer, mapped: null, tightDirect };
+          try { claim.buffer.unmap(); } catch { void 0; }
+          if (readbackBytes) this.pool.release(readbackBytes);
+          if (inputRgbBuffer) this.pool.release(inputRgbBuffer);
+          if (tightRgbaBuffer) this.pool.release(tightRgbaBuffer);
+          return {
+            readbackBytes: null, inputRgbBuffer: null, tightRgbaBuffer: null,
+            mapped: null, tightDirect,
+          };
         }
-        const mapped = new Uint8Array(readbackBytes);
+        if (!tightDirect) {
+          const mapped = viewMappedRange(claim.buffer.getMappedRange(), this.readbackByteLength);
+          return {
+            readbackBytes, inputRgbBuffer, tightRgbaBuffer, mapped, tightDirect,
+            unmap: () => claim.buffer.unmap(),
+          };
+        }
+        const mapped = new Uint8Array(readbackBytes!);
         try {
           outcome.stage = 'copy';
           copyMappedRange(claim.buffer.getMappedRange(), mapped);
@@ -758,7 +793,8 @@ export function createRealEsrganPipelineClass(
         }
         return { readbackBytes, inputRgbBuffer, tightRgbaBuffer, mapped, tightDirect };
       } catch (error) {
-        this.pool.release(readbackBytes);
+        try { claim.buffer.unmap(); } catch { void 0; }
+        if (readbackBytes) this.pool.release(readbackBytes);
         if (inputRgbBuffer) this.pool.release(inputRgbBuffer);
         if (tightRgbaBuffer) this.pool.release(tightRgbaBuffer);
         throw error;

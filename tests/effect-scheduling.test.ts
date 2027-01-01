@@ -107,4 +107,16 @@ describe('scheduledEffectPipelineKey', () => {
     expect(scheduledEffectPipelineKey([first], source, target))
       .toBe(scheduledEffectPipelineKey([reordered], source, target));
   });
+
+  it('treats caps above the source height as the same pipeline', () => {
+    const source = { width: 1920, height: 1080 };
+    const target = { width: 1920, height: 1080 };
+    const cap1440: EnhancementEffect = { ...restore, params: { maxInferenceHeight: 1440 } };
+    const cap2160: EnhancementEffect = { ...restore, params: { maxInferenceHeight: 2160 } };
+    const uncapped: EnhancementEffect = { ...restore, params: { maxInferenceHeight: 1080 } };
+    expect(scheduledEffectPipelineKey([cap1440], source, target))
+      .toBe(scheduledEffectPipelineKey([cap2160], source, target));
+    expect(scheduledEffectPipelineKey([cap2160], source, target))
+      .toBe(scheduledEffectPipelineKey([uncapped], source, target));
+  });
 });

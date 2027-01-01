@@ -29,6 +29,8 @@ export class OverlayManager {
   private opacityManaged = false;
   private destroyed = false;
   private positionUpdateFrame: number | null = null;
+  private hostStyleValues = new Map<string, string>();
+  private canvasStyleValues = new Map<string, string>();
 
   private readonly resizeObserver: ResizeObserver;
   private readonly mutationObserver: MutationObserver;
@@ -133,9 +135,21 @@ export class OverlayManager {
     this.positionUpdateFrame = null;
   }
 
+  private writeStyles(
+    element: HTMLElement,
+    styles: Record<string, string>,
+    cache: Map<string, string>,
+  ): void {
+    for (const [property, value] of Object.entries(styles)) {
+      if (cache.get(property) === value) continue;
+      cache.set(property, value);
+      (element.style as unknown as Record<string, string>)[property] = value;
+    }
+  }
+
   private updatePosition(): void {
     if (this.destroyed || !this.video.isConnected) {
-      this.host.style.display = 'none';
+      if (this.host.style.display !== 'none') this.host.style.display = 'none';
       if (!this.destroyed && this.reconnectTimer === null && typeof window !== 'undefined'
         && typeof window.setTimeout === 'function') {
         this.reconnectTimer = window.setTimeout(() => {
@@ -160,9 +174,12 @@ export class OverlayManager {
       && computed.display !== 'none'
       && computed.visibility !== 'hidden'
       && (this.canvasVisible || Number.parseFloat(computed.opacity || '1') > 0);
-    this.host.style.display = visible ? 'block' : 'none';
+    const nextDisplay = visible ? 'block' : 'none';
+    if (this.host.style.display !== nextDisplay) this.host.style.display = nextDisplay;
     if (!visible) return;
 
+    this.hostStyleValues ??= new Map();
+    this.canvasStyleValues ??= new Map();
     const parent = this.host.parentElement;
     const offsetParent = this.host.offsetParent;
     const relativeTo = offsetParent instanceof HTMLElement && offsetParent !== this.host
@@ -171,27 +188,35 @@ export class OverlayManager {
     const parentRect = relativeTo
       ? relativeTo.getBoundingClientRect()
       : { top: -window.scrollY, left: -window.scrollX };
-    Object.assign(this.host.style, {
+    const videoOffset = {
+      top: this.video.offsetTop,
+      left: this.video.offsetLeft,
+      width: this.video.offsetWidth,
+      height: this.video.offsetHeight,
+    };
+    const canvas = this.canvas;
+
+    this.writeStyles(this.host, {
       top: `${rect.top - parentRect.top}px`,
       left: `${rect.left - parentRect.left}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
-    });
+    }, this.hostStyleValues);
 
-    if (this.canvas) {
-      Object.assign(this.canvas.style, {
+    if (canvas) {
+      this.writeStyles(canvas, {
         position: 'absolute',
-        top: `${this.video.offsetTop}px`,
-        left: `${this.video.offsetLeft}px`,
-        width: `${this.video.offsetWidth}px`,
-        height: `${this.video.offsetHeight}px`,
+        top: `${videoOffset.top}px`,
+        left: `${videoOffset.left}px`,
+        width: `${videoOffset.width}px`,
+        height: `${videoOffset.height}px`,
         transform: computed.transform,
         transformOrigin: computed.transformOrigin,
         objectFit: computed.objectFit,
         objectPosition: computed.objectPosition,
         zIndex: computed.zIndex,
         pointerEvents: 'none',
-      });
+      }, this.canvasStyleValues);
     }
   }
 
@@ -251,6 +276,7 @@ export class OverlayManager {
     if (this.canvasVisible) this.restoreVideoOpacity();
     this.canvas?.remove();
     this.canvas = undefined;
+    this.canvasStyleValues?.clear();
     this.canvasVisible = false;
     this.setStats(null);
   }

@@ -132,7 +132,7 @@ export function createRealEsrganPipelineSetup({
   const primePipeline = createPipeline('RealESRGAN output prime', 'rgba8unorm');
   let downscaleTexture: GPUTexture | null = null;
   let downscalePipeline: GPURenderPipeline | null = null;
-  if (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight) {
+  if (!textureInference && (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight)) {
     downscaleTexture = device.createTexture({
       label: 'RealESRGAN inference downscale',
       size: [inferenceWidth, inferenceHeight, 1],

@@ -120,3 +120,27 @@ describe('f16 readback unpack (10/12-bit sources, planar path)', () => {
     unpackReadbackToPlanarRgb(f16Padded, W, H, 'rgba16float', f16Planar);
   });
 });
+
+describe('letterbox and readback at shipped resolutions', () => {
+  const HD_W = 1280;
+  const HD_H = 720;
+  const hdRgba = makeLetterboxedRgba(HD_W, HD_H, 90);
+  const hdPlanar = makeLetterboxedPlanar(HD_W, HD_H, 90);
+  const hdCrop: ContentRect = { x: 0, y: 90, width: HD_W, height: HD_H - 180 };
+  const hdCropOut = new Float32Array(3 * hdCrop.width * hdCrop.height);
+  const hdPlan = planReadback(HD_W, HD_H, 'rgba8unorm');
+  const hdPadded = new Uint8Array(hdPlan.byteLength);
+  const hdOut = new Uint8Array(HD_W * HD_H * 4);
+  bench('detectContentRectRgba 1280x720 letterboxed', () => {
+    detectContentRectRgba(hdRgba, HD_W, HD_H);
+  });
+  bench('verifyCropHoldsPlanar 1280x720 bars', () => {
+    verifyCropHoldsPlanar(hdPlanar, HD_W, HD_H, hdCrop);
+  });
+  bench('cropPlanarRect 1280x720 -> 1280x540', () => {
+    cropPlanarRect(hdPlanar, HD_W, HD_H, hdCrop, hdCropOut);
+  });
+  bench('unpackReadback 1280x720 rgba8 -> pooled out', () => {
+    unpackReadback(hdPadded, HD_W, HD_H, 'rgba8unorm', hdOut);
+  });
+});

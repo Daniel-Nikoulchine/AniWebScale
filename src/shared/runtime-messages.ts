@@ -57,6 +57,7 @@ interface NativeResetConsentRequest {
 
 interface SettingsUpdatedRequest {
   type: 'SETTINGS_UPDATED';
+  keys?: string[];
 }
 
 interface SiteAccessSyncRequest {
@@ -170,8 +171,13 @@ export function parseRuntimeRequest(value: unknown): RuntimeRequestParseResult {
       if (origin !== undefined && !isHttpOrigin(origin)) return invalid(type, 'Invalid consent origin.');
       return { kind: 'message', message: { type, ...(origin !== undefined ? { origin } : {}) } };
     }
-    case 'SETTINGS_UPDATED':
-      return { kind: 'message', message: { type } };
+    case 'SETTINGS_UPDATED': {
+      if (value.keys === undefined) return { kind: 'message', message: { type } };
+      if (!Array.isArray(value.keys) || !value.keys.every(key => typeof key === 'string')) {
+        return invalid(type, 'Invalid settings update keys.');
+      }
+      return { kind: 'message', message: { type, keys: [...value.keys] } };
+    }
     case 'SITE_ACCESS_SYNC':
       return { kind: 'message', message: { type } };
     case 'SITE_ACCESS_IFRAME_REQUEST': {
@@ -408,8 +414,8 @@ export function nativeFallbackRequestMessage(
   return { type: 'NATIVE_FALLBACK_REQUEST', ...request };
 }
 
-export function settingsUpdatedMessage(): SettingsUpdatedRequest {
-  return { type: 'SETTINGS_UPDATED' };
+export function settingsUpdatedMessage(keys?: readonly string[]): SettingsUpdatedRequest {
+  return { type: 'SETTINGS_UPDATED', ...(keys !== undefined ? { keys: [...keys] } : {}) };
 }
 
 export function settingsApplyMessage(): SettingsApplyMessage {

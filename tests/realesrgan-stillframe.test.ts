@@ -6,6 +6,24 @@ import {
 } from '../src/shared/realesrgan-stillframe';
 
 describe('hashFrameBytes', () => {
+  it('notices an 8x8 change anywhere in a 1280x720 frame', () => {
+    const width = 1280;
+    const frame = new Uint8Array(width * 720 * 4).fill(100);
+    const base = hashFrameBytes(frame);
+    for (let sample = 0; sample < 40; sample += 1) {
+      const x = (sample * 331) % (width - 8);
+      const y = (sample * 173) % (720 - 8);
+      const paint = (value: number) => {
+        for (let row = y; row < y + 8; row += 1) {
+          frame.fill(value, (row * width + x) * 4, (row * width + x + 8) * 4);
+        }
+      };
+      paint(160);
+      expect(hashFrameBytes(frame)).not.toBe(base);
+      paint(100);
+    }
+  });
+
   it('is deterministic and distinguishes content', () => {
     const a = new Uint8Array(4096).fill(7);
     const b = new Uint8Array(4096).fill(7);

@@ -127,9 +127,36 @@ export function createAnime4KShaderDevice(
 ): GPUDevice {
   const createShaderModule = device.createShaderModule.bind(device);
   const createTexture = device.createTexture.bind(device);
+  const createComputePipeline = typeof device.createComputePipeline === 'function'
+    ? device.createComputePipeline.bind(device)
+    : null;
+  const createComputePipelineAsync = typeof device.createComputePipelineAsync === 'function'
+    ? device.createComputePipelineAsync.bind(device)
+    : null;
   const shaderModules = new Map<string, GPUShaderModule>();
   const bindGroupLayouts = new Map<string, GPUBindGroupLayout>();
   const pipelineLayouts = new WeakMap<GPUBindGroupLayout, GPUPipelineLayout>();
+  const computePipelines = new Map<string, GPUComputePipeline>();
+  const pendingComputePipelines = new Map<string, Promise<GPUComputePipeline>>();
+  const objectIds = new WeakMap<object, number>();
+  let nextObjectId = 1;
+  const objectKey = (value: object | null | undefined): string => {
+    if (value === null || value === undefined) return 'none';
+    const existing = objectIds.get(value);
+    if (existing !== undefined) return String(existing);
+    const id = nextObjectId;
+    nextObjectId += 1;
+    objectIds.set(value, id);
+    return String(id);
+  };
+  const computePipelineKey = (descriptor: GPUComputePipelineDescriptor): string | null => {
+    const compute = descriptor.compute;
+    if (!compute?.module) return null;
+    const constants = compute.constants
+      ? JSON.stringify(Object.entries(compute.constants).sort(([left], [right]) => left.localeCompare(right)))
+      : '';
+    return `${objectKey(compute.module)}|${descriptor.layout === 'auto' ? 'auto' : objectKey(descriptor.layout)}|${compute.entryPoint}|${constants}`;
+  };
   installVendorShaderPolicy();
   return new Proxy(device, {
     get(target, property) {
@@ -141,8 +168,41 @@ export function createAnime4KShaderDevice(
             ...descriptor,
             code: stripOutOfBoundsGuard(preserveAnime4KIntermediateRange(clampTextureLoadCoordinates(descriptor.code))),
           });
+          objectKey(module);
           if (!descriptor.compilationHints) shaderModules.set(descriptor.code, module);
           return module;
+        };
+      }
+      if ((property === 'createComputePipeline' && createComputePipeline !== null)
+        || (property === 'createComputePipelineAsync' && createComputePipelineAsync !== null)) {
+        return (descriptor: GPUComputePipelineDescriptor): GPUComputePipeline | Promise<GPUComputePipeline> => {
+          const key = computePipelineKey(descriptor);
+          if (key === null) {
+            if (property === 'createComputePipeline') return createComputePipeline!(descriptor);
+            return createComputePipelineAsync!(descriptor);
+          }
+          const cached = computePipelines.get(key);
+          if (cached) {
+            return property === 'createComputePipeline' ? cached : Promise.resolve(cached);
+          }
+          if (property === 'createComputePipeline') {
+            const pipeline = createComputePipeline!(descriptor);
+            computePipelines.set(key, pipeline);
+            return pipeline;
+          }
+          const pending = pendingComputePipelines.get(key);
+          if (pending) return pending;
+          const created = createComputePipelineAsync!(descriptor);
+          const promise = created.then(pipeline => {
+            computePipelines.set(key, pipeline);
+            pendingComputePipelines.delete(key);
+            return pipeline;
+          }, error => {
+            pendingComputePipelines.delete(key);
+            throw error;
+          });
+          pendingComputePipelines.set(key, promise);
+          return promise;
         };
       }
       if (property === 'createBindGroupLayout') {

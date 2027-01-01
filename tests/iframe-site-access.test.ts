@@ -469,12 +469,12 @@ describe('installIframeSiteAccessProbe (embedded player appearance)', () => {
       { ok: true, outcome: 'injected' },
     );
     harness.triggerMutation();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     expect(harness.sendMessage).toHaveBeenCalledTimes(1);
     vi.setSystemTime(Date.now() + 31_000);
     harness.triggerMutation();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     await Promise.resolve();
     expect(harness.sendMessage).toHaveBeenCalledTimes(2);
   });

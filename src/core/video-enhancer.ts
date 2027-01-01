@@ -383,6 +383,11 @@ export class VideoEnhancer {
       onStats: stats => {
         if (ownsRenderer()) this.handleStats(stats);
       },
+      shouldSampleStats: () => {
+        const settings = this.currentSettings;
+        return settings !== null
+          && (settings.statsEnabled || settings.mode === 'REALESRGAN');
+      },
       onError: error => {
         if (ownsRenderer()) void this.handleRendererError(error);
       },

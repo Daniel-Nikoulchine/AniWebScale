@@ -399,6 +399,41 @@ describe('NativeSession state machine', () => {
       expect(connect).toHaveBeenCalledTimes(1);
     });
 
+    it('captures the settled fullscreen layout instead of a transitional one', async () => {
+      const request = vi.fn(async (message: { sessionId?: string }) => ({
+        type: 'status', sessionId: message.sessionId, state: 'capturing',
+      }));
+      const bridge = {
+        connectAndHandshake: async () => ({ request }),
+        disconnect: () => undefined,
+        assertSupportsConfiguration: () => undefined,
+        currentClient: null,
+      } as unknown as NativeBridge;
+      const layout = (width: number, height: number) => ({
+        ok: true, innerWidth: width, innerHeight: height, devicePixelRatio: 1,
+        videoRect: { left: 0, top: 0, width, height },
+      });
+      const replies = [{ ok: false }, layout(640, 360), layout(1280, 720)];
+      const machine = createMachine({
+        bridge,
+        sendToFrame: async (_tabId, _frameId, message) => {
+          const type = (message as { type?: string }).type;
+          if (type === 'NATIVE_PREPARE_FULLSCREEN') return { ok: true, targetWidth: 1920, targetHeight: 1080 } as never;
+          if (type === 'NATIVE_MEASURE_FULLSCREEN') return (replies.shift() ?? layout(1920, 1080)) as never;
+          return undefined as never;
+        },
+      });
+      chrome.tabs.get = async () => ({ windowId: 10 } as chrome.tabs.Tab);
+      await machine.store.persistActiveEnhancement({ tabId: 1, frameId: 0, videoId: 'video-1' });
+      const result = await machine.startNativeFallback({
+        type: 'NATIVE_FALLBACK_REQUEST', videoId: 'video-1', configuration: config(),
+        videoRect: { x: 0, y: 0, width: 640, height: 360, devicePixelRatio: 1 },
+      }, sender());
+      expect(result).toMatchObject({ ok: true, status: 'started' });
+      expect(JSON.stringify(request.mock.calls[0])).toContain('1920');
+      expect(JSON.stringify(request.mock.calls[0])).not.toMatch(/640|1280/);
+    });
+
     it('posts playback heartbeats through the injected client with a typed request id', async () => {
       const posted: Array<Record<string, unknown>> = [];
       const fakeClient = {

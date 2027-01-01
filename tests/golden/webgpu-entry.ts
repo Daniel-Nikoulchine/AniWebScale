@@ -1,10 +1,15 @@
 import { AutoDownscalePre } from '../../src/core/auto-downscale-pre';
 import { ClampHighlights } from '../../src/core/clamp-highlights';
 import { CNNM, CNNSoftM, CNNx2M } from 'anime4k-webgpu/quality-m';
-import { CNNVL, CNNSoftVL, CNNx2VL, DenoiseCNNx2VL } from 'anime4k-webgpu/quality-vl';
-import { CNNUL, CNNx2UL } from 'anime4k-webgpu/quality-ul';
+import { CNNVL } from 'anime4k-webgpu/cnn-vl';
+import { CNNSoftVL } from 'anime4k-webgpu/cnn-soft-vl';
+import { CNNx2VL } from 'anime4k-webgpu/cnnx2-vl';
+import { DenoiseCNNx2VL } from 'anime4k-webgpu/denoise-cnnx2-vl';
+import { CNNUL } from 'anime4k-webgpu/cnn-ul';
+import { CNNx2UL } from 'anime4k-webgpu/cnnx2-ul';
 import { scheduleEffectsForTarget } from '../../src/shared/effect-scheduling';
 import { GENERATED_KERNELS } from '../../src/shared/generated-kernels';
+import { CNN_SOFT_UL_OUTPUT } from '../../src/shared/generated-soft-output';
 import { createGeneratedPipelineClass } from '../../src/shared/anime4k-pipelines';
 import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
@@ -125,7 +130,7 @@ async function readGolden(
     CNNx2UL,
   } as Record<string, unknown>;
   const local: Record<string, PipelineConstructor> = {
-    CNNSoftUL: createGeneratedPipelineClass('CNNSoftUL', GENERATED_KERNELS.CNNSoftUL),
+    CNNSoftUL: createGeneratedPipelineClass('CNNSoftUL', GENERATED_KERNELS.CNNSoftUL, CNN_SOFT_UL_OUTPUT),
     DenoiseCNNx2M: createGeneratedPipelineClass('DenoiseCNNx2M', GENERATED_KERNELS.DenoiseCNNx2M),
     DenoiseCNNx2UL: createGeneratedPipelineClass('DenoiseCNNx2UL', GENERATED_KERNELS.DenoiseCNNx2UL),
   };

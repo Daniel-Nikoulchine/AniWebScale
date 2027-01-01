@@ -13,10 +13,17 @@ function stableStringify(value: unknown): string {
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
 }
 
-function effectPipelineKey(effect: EnhancementEffect): string {
+function effectPipelineKey(effect: EnhancementEffect, sourceHeight: number): string {
+  let params = effect.params ?? null;
+  if (params && typeof params.maxInferenceHeight === 'number') {
+    params = {
+      ...params,
+      maxInferenceHeight: Math.min(params.maxInferenceHeight, sourceHeight),
+    };
+  }
   return stableStringify([
     effect.className,
-    effect.params ?? null,
+    params,
     effect.upscaleFactor ?? 1,
   ]);
 }
@@ -59,8 +66,9 @@ export function scheduledEffectPipelineKey(
   sourceDimensions: Dimensions,
   targetDimensions: Dimensions,
 ): string {
+  const sourceHeight = Math.max(1, sourceDimensions.height);
   return scheduleEffectsForTarget(effects, sourceDimensions, targetDimensions)
     .effects
-    .map(effectPipelineKey)
+    .map(effect => effectPipelineKey(effect, sourceHeight))
     .join('|');
 }

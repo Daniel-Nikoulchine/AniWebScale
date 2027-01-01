@@ -43,7 +43,10 @@ export interface RendererOptions {
   onError?: (error: Error) => void;
   onFirstFrameRendered?: (source: HTMLVideoElement) => void;
   onStats?: (stats: RenderStats) => void;
+  shouldSampleStats?: () => boolean;
 }
+
+const GPU_STATS_SAMPLE_INTERVAL_MS = 500;
 
 export class Renderer {
   private video: HTMLVideoElement;
@@ -53,6 +56,7 @@ export class Renderer {
   private readonly onError?: ((error: Error) => void) | undefined;
   private readonly onFirstFrameRendered?: ((source: HTMLVideoElement) => void) | undefined;
   private readonly onStats?: RendererOptions['onStats'];
+  private readonly shouldSampleStats: () => boolean;
 
   private device!: GPUDevice;
   private anime4kDevice!: GPUDevice;
@@ -70,6 +74,8 @@ export class Renderer {
   private destroyed = false;
   private frameCallbackId: number | null = null;
   private frameCompletion: Promise<void> | null = null;
+  private gpuSampleInFlight = false;
+  private lastGpuSampleAt = 0;
   private videoSourceRevision = 0;
   private sourceTextureFormat: GPUTextureFormat = 'rgba8unorm';
   private sourceDepthChecked = false;
@@ -133,6 +139,7 @@ export class Renderer {
     this.onError = options.onError;
     this.onFirstFrameRendered = options.onFirstFrameRendered;
     this.onStats = options.onStats;
+    this.shouldSampleStats = options.shouldSampleStats ?? (() => true);
     this.videoFrameHandler = this.createVideoFrameHandler(this.video, this.videoSourceRevision);
   }
 
@@ -433,7 +440,16 @@ export class Renderer {
       return false;
     }
     this.runAfterSubmit();
+    this.statsRecorder.recordSubmission(performance.now() - started);
+    const needsFirstFrame = !this.firstFrameRendered;
+    const sampleDue = needsFirstFrame || (this.shouldSampleStats()
+      && !this.gpuSampleInFlight
+      && performance.now() - this.lastGpuSampleAt >= GPU_STATS_SAMPLE_INTERVAL_MS);
+    if (!sampleDue) return true;
+    this.gpuSampleInFlight = true;
+    this.lastGpuSampleAt = performance.now();
     this.frameCompletion = this.device.queue.onSubmittedWorkDone().then(() => {
+      this.gpuSampleInFlight = false;
       try {
         if (this.destroyed) return;
         this.recordStats(performance.now() - started);
@@ -445,12 +461,14 @@ export class Renderer {
       } catch (error) {
         log.warn('[Anime4K] Frame completion callback failed:', error);
       }
-    }, () => undefined);
+    }, () => {
+      this.gpuSampleInFlight = false;
+    });
     return true;
   }
 
   private recordStats(renderMs: number): void {
-    this.statsRecorder.record(renderMs);
+    this.statsRecorder.recordGpuCompletion(renderMs);
   }
 
   private runAfterSubmit(): void {

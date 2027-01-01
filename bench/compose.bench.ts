@@ -49,6 +49,8 @@ function buildWorkerTiles(tileCount: number, tileW: number, tileH: number) {
 const workerTiles1 = buildWorkerTiles(1, 64, 64);
 const workerTiles4 = buildWorkerTiles(4, 64, 64);
 const workerTiles9 = buildWorkerTiles(9, 64, 64);
+const workerTiles4x128 = buildWorkerTiles(4, 128, 128);
+const workerTiles4x256 = buildWorkerTiles(4, 256, 256);
 
 const readback640Plan = planReadback(640, 360, 'rgba8unorm');
 const padded640 = new Uint8Array(readback640Plan.byteLength);
@@ -71,6 +73,12 @@ describe('buildComposeBuffers (GPU compose prep)', () => {
   bench('9 tiles 64x64', () => {
     buildComposeBuffers(workerTiles9, 48);
   });
+  bench('4 tiles 128x128 -> 1024x1024', () => {
+    buildComposeBuffers(workerTiles4x128, 48);
+  });
+  bench('4 tiles 256x256 -> 1024x1024', () => {
+    buildComposeBuffers(workerTiles4x256, 48);
+  });
 });
 
 describe('readback — plan / unpack', () => {
@@ -91,6 +99,16 @@ describe('readback — plan / unpack', () => {
   });
   bench('unpackReadbackToPlanarRgb 640x360 fused', () => {
     unpackReadbackToPlanarRgb(padded640, 640, 360, 'rgba8unorm');
+  });
+  const readback1080Plan = planReadback(1920, 1080, 'rgba8unorm');
+  const padded1080 = new Uint8Array(readback1080Plan.byteLength);
+  for (let i = 0; i < padded1080.length; i++) padded1080[i] = (i * 31) & 0xff;
+  const pooledOut1080 = new Uint8Array(1920 * 1080 * 4);
+  bench('planReadback 1920x1080 rgba8', () => {
+    planReadback(1920, 1080, 'rgba8unorm');
+  });
+  bench('unpackReadback 1920x1080 rgba8 -> pooled out (drain path)', () => {
+    unpackReadback(padded1080, 1920, 1080, 'rgba8unorm', pooledOut1080);
   });
 });
 

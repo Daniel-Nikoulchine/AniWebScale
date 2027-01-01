@@ -1,20 +1,74 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { createHash } from 'node:crypto';
 import { parse } from 'acorn';
 import { CONV2D_MODULE, DEPTH_TO_SPACE_MODULE, OVERLAY_MODULE } from './anime4k-fused-core.mjs';
+import { minifyWGSL } from './wgsl-minify.mjs';
 
 const sourcePath = path.resolve('node_modules/anime4k-webgpu/lib/index.js');
 const outputDirectory = path.resolve('.generated/anime4k-webgpu');
+const lockPath = path.join(outputDirectory, '.source-hash');
 const checkOnly = process.argv.includes('--check');
 
 const bundles = {
   core: ['Conv2d', 'DepthToSpace', 'Overlay'],
   common: ['ClampHighlights'],
   'quality-m': ['CNNM', 'CNNSoftM', 'CNNx2M'],
-  'quality-vl': ['CNNVL', 'CNNSoftVL', 'CNNx2VL', 'DenoiseCNNx2VL'],
-  'quality-ul': ['CNNUL', 'CNNx2UL'],
+  'cnn-vl': ['CNNVL'],
+  'cnn-soft-vl': ['CNNSoftVL'],
+  'cnnx2-vl': ['CNNx2VL'],
+  'denoise-cnnx2-vl': ['DenoiseCNNx2VL'],
+  'cnn-ul': ['CNNUL'],
+  'cnnx2-ul': ['CNNx2UL'],
 };
+
+function sourceHash() {
+  const hash = createHash('sha256');
+  for (const file of [
+    sourcePath,
+    path.resolve('scripts/prune-anime4k-webgpu.mjs'),
+    path.resolve('scripts/anime4k-fused-core.mjs'),
+    path.resolve('scripts/wgsl-minify.mjs'),
+  ]) {
+    hash.update(file);
+    hash.update('\0');
+    hash.update(fs.readFileSync(file));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function outputHash() {
+  const hash = createHash('sha256');
+  for (const name of Object.keys(bundles)) {
+    hash.update(fs.readFileSync(path.join(outputDirectory, `${name}.js`)));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function cachedHash() {
+  try {
+    return fs.readFileSync(lockPath, 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function allOutputsExist() {
+  return Object.keys(bundles).every(name => fs.existsSync(path.join(outputDirectory, `${name}.js`)));
+}
+
+const currentHash = sourceHash();
+if (!checkOnly && allOutputsExist() && cachedHash() === `${currentHash} ${outputHash()}`) {
+  console.log('anime4k-webgpu: cached vendor bundles are current, skipped.');
+  for (const stale of ['quality-vl', 'quality-ul']) {
+    const stalePath = path.join(outputDirectory, `${stale}.js`);
+    if (fs.existsSync(stalePath)) fs.rmSync(stalePath);
+  }
+  process.exit(0);
+}
 
 const source = fs.readFileSync(sourcePath, 'utf8');
 const ast = parse(source, { ecmaVersion: 'latest' });
@@ -130,13 +184,45 @@ function renderBundle(exportNames) {
     + `t(${syntheticEntryId})`
     + originalRuntime.slice(entryCall.index + entryCall[0].length);
 
-  const generated = source.slice(0, moduleObject.start)
+  const generated = minifyShaderLiterals(
+    source.slice(0, moduleObject.start)
     + `{${retainedModules.join(',')}}`
-    + runtime;
+    + runtime,
+  );
   if (/GANx3L|GANx4UUL|GANUUL/.test(generated)) {
     throw new Error('A split anime4k-webgpu bundle still contains a legacy GAN implementation.');
   }
   return { generated, retainedCount: retainedModules.length };
+}
+
+function minifyShaderLiterals(code) {
+  const tree = parse(code, { ecmaVersion: 'latest' });
+  const replacements = [];
+  const visitNode = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Literal' && typeof node.value === 'string'
+        && /@(?:group|compute|fragment|vertex)\b/.test(node.value)) {
+      const minified = minifyWGSL(node.value);
+      if (minified !== node.value) {
+        replacements.push({ start: node.start, end: node.end, text: JSON.stringify(minified) });
+      }
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'start' || key === 'end' || key === 'loc') continue;
+      if (Array.isArray(value)) value.forEach(visitNode);
+      else if (value && typeof value === 'object' && value.type) visitNode(value);
+    }
+  };
+  visitNode(tree);
+  if (replacements.length === 0) return code;
+  let output = '';
+  let cursor = 0;
+  for (const replacement of replacements.sort((left, right) => left.start - right.start)) {
+    output += code.slice(cursor, replacement.start) + replacement.text;
+    cursor = replacement.end;
+  }
+  return output + code.slice(cursor);
 }
 
 let changed = false;
@@ -160,4 +246,12 @@ for (const [bundleName, exportNames] of Object.entries(bundles)) {
 
 const legacyOutputPath = path.join(outputDirectory, 'index.js');
 if (!checkOnly && fs.existsSync(legacyOutputPath)) fs.rmSync(legacyOutputPath);
+for (const stale of ['quality-vl', 'quality-ul']) {
+  const stalePath = path.join(outputDirectory, `${stale}.js`);
+  if (!checkOnly && fs.existsSync(stalePath)) fs.rmSync(stalePath);
+}
+if (!checkOnly) {
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  fs.writeFileSync(lockPath, `${currentHash} ${outputHash()}\n`);
+}
 if (!checkOnly && changed) console.log('anime4k-webgpu: split vendor bundles updated');

@@ -6,14 +6,12 @@ export interface InferenceInputCaps {
   hasModelUrl: boolean;
   rgbaCapable: boolean;
   workerRgba: boolean;
-  readbackRgba8: boolean;
   primed: boolean;
 }
 
 export function planInferenceInput(caps: InferenceInputCaps): InferenceInputPlan {
   if (caps.hasRunner && caps.hasModelUrl && caps.workerRgba) return 'worker-rgba';
-  return caps.hasRunner && caps.hasModelUrl && caps.rgbaCapable
-    && caps.readbackRgba8 && caps.primed
+  return caps.hasRunner && caps.hasModelUrl && caps.rgbaCapable && caps.primed
     ? 'tight-rgba'
     : 'planar';
 }

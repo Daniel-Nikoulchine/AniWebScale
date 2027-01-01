@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGeneratedPipelineClass } from '../src/shared/anime4k-pipelines';
+import { CNN_SOFT_UL_OUTPUT } from '../src/shared/generated-soft-output';
 import type { GeneratedKernelSet } from '../src/core/pipeline-types';
 
 function gpuTexture(width: number, height: number): GPUTexture {
@@ -115,7 +116,9 @@ describe('generated network topologies', () => {
 
   function build(className: 'CNNSoftUL' | 'DenoiseCNNx2M' | 'DenoiseCNNx2UL', kernels: GeneratedKernelSet) {
     const fake = fakeDevice();
-    const Constructor = createGeneratedPipelineClass(className, kernels);
+    const Constructor = createGeneratedPipelineClass(
+      className, kernels, className === 'CNNSoftUL' ? CNN_SOFT_UL_OUTPUT : undefined,
+    );
     const pipeline = new Constructor({ device: fake.device, inputTexture: gpuTexture(64, 36) });
     const counts = { dispatches: 0, renders: 0 };
     pipeline.pass(encoder(counts));

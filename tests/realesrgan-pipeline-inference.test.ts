@@ -336,10 +336,12 @@ describe('pipeline frame drain', () => {
 
     await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 2);
     await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 3);
+    expect(runFrame).toHaveBeenCalledTimes(3);
+    await pipeline.drainFrame(makeClaim(pipeline.readbackByteLength), 4);
 
-    expect(runFrame).toHaveBeenCalledTimes(2);
-    expect(outputWriter.writeRgbaResult).toHaveBeenCalledTimes(2);
-    expect(recordPhaseSample).toHaveBeenCalledTimes(2);
+    expect(runFrame).toHaveBeenCalledTimes(3);
+    expect(outputWriter.writeRgbaResult).toHaveBeenCalledTimes(3);
+    expect(recordPhaseSample).toHaveBeenCalledTimes(3);
   });
 
   it('counts a superseded completion instead of presenting it', async () => {

@@ -16,6 +16,17 @@ interface AutoCapSample {
   inferMs: number | null;
   frameBudgetMs: number | null;
   now: number;
+  enhancedFps?: number | null;
+  presentationFps?: number | null;
+}
+
+const AUTO_CAP_PACING_RECOVERY_RATIO = 0.9;
+
+function pacingHasHeadroom(sample: AutoCapSample): boolean {
+  if (sample.enhancedFps == null || sample.presentationFps == null || sample.presentationFps <= 0) {
+    return true;
+  }
+  return sample.enhancedFps >= sample.presentationFps * AUTO_CAP_PACING_RECOVERY_RATIO;
 }
 
 export class RealEsrganAutoCap {
@@ -53,7 +64,8 @@ export class RealEsrganAutoCap {
     }
     const budget = sample.frameBudgetMs;
     const inferMs = sample.inferMs;
-    if (budget === null || inferMs === null || inferMs >= budget * AUTO_CAP_HEADROOM_RATIO) {
+    if (budget === null || inferMs === null || inferMs >= budget * AUTO_CAP_HEADROOM_RATIO
+      || !pacingHasHeadroom(sample)) {
       this.headroomSince = null;
       return null;
     }

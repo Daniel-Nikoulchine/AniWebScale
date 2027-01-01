@@ -126,13 +126,17 @@ async function initOptions(): Promise<void> {
 
   const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('#settings-nav a'));
   const sectionIds = ['enhancement', 'permissions', 'appearance', 'diagnostics'];
+  let navFrame: number | null = null;
+  let activeSectionId: string | null = null;
   function updateNavActive(): void {
     const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
-    let activeId = sectionIds[0];
+    let activeId = sectionIds[0]!;
     for (const id of sectionIds) {
       const el = document.getElementById(id);
       if (el && (atBottom || el.getBoundingClientRect().top <= 16)) activeId = id;
     }
+    if (activeId === activeSectionId) return;
+    activeSectionId = activeId;
     for (const link of navLinks) {
       const isActive = link.getAttribute('href') === `#${activeId}`;
       link.classList.toggle('active', isActive);
@@ -140,7 +144,15 @@ async function initOptions(): Promise<void> {
       else link.removeAttribute('aria-current');
     }
   }
-  window.addEventListener('scroll', updateNavActive, { passive: true });
+  function scheduleNavUpdate(): void {
+    if (navFrame !== null) return;
+    navFrame = window.requestAnimationFrame(() => {
+      navFrame = null;
+      updateNavActive();
+    });
+  }
+  window.addEventListener('scroll', scheduleNavUpdate, { passive: true });
+  window.addEventListener('resize', scheduleNavUpdate, { passive: true });
   updateNavActive();
 
   const updateModeUi = createModeUiUpdater({

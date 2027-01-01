@@ -1,5 +1,4 @@
 import { Conv2d, Overlay } from 'anime4k-webgpu/core';
-import { CNN_SOFT_UL_OUTPUT } from './generated-soft-output';
 import { FusedConv2d, FusedDepthOverlay, FusedFinalDepthConv2d } from '../core/fused-conv';
 import {
   anime4kDeviceHasShaderF16,
@@ -123,6 +122,7 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
     inputTexture: GPUTexture,
     kernels: GeneratedKernelSet,
     topology: NetworkTopology,
+    softOutput?: string,
   ): void {
     const layers: GPUTexture[][] = [];
     for (let layer = 0; layer < topology.layers; layer += 1) {
@@ -139,7 +139,8 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
       ? [inputTexture, ...layers.slice(topology.concatFromLayer).flat()]
       : layers.slice(topology.concatFromLayer).flat();
     if (topology.overlay === 'soft') {
-      const optimized = optimizeConvShader(CNN_SOFT_UL_OUTPUT) ?? CNN_SOFT_UL_OUTPUT;
+      if (!softOutput) throw new Error(`${topology.prefix} requires its generated soft output shader.`);
+      const optimized = optimizeConvShader(softOutput) ?? softOutput;
       const folded = foldShaderIntoOrigin(optimized, 'MAIN_tex');
       if (folded) {
         this.conv(device, features, folded, `${topology.prefix}_output`);
@@ -184,11 +185,12 @@ abstract class GeneratedPipeline implements Anime4KPipeline {
 function pipelineFromTopology(
   topology: NetworkTopology,
   kernels: GeneratedKernelSet,
+  softOutput?: string,
 ): PipelineConstructor {
   return class extends GeneratedPipeline {
     constructor({ device, inputTexture }: PipelineDescriptor) {
       super();
-      this.assemble(device, inputTexture, kernels, topology);
+      this.assemble(device, inputTexture, kernels, topology, softOutput);
     }
   };
 }
@@ -196,6 +198,7 @@ function pipelineFromTopology(
 export function createGeneratedPipelineClass(
   className: 'CNNSoftUL' | 'DenoiseCNNx2M' | 'DenoiseCNNx2UL',
   kernels: GeneratedKernelSet,
+  softOutput?: string,
 ): PipelineConstructor {
-  return pipelineFromTopology(TOPOLOGIES[className]!, kernels);
+  return pipelineFromTopology(TOPOLOGIES[className]!, kernels, softOutput);
 }

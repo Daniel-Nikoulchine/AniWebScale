@@ -7,8 +7,12 @@ const ANIME4K_ALIASES = {
   'anime4k-webgpu/core': generated('anime4k-webgpu', 'core.js'),
   'anime4k-webgpu/common': generated('anime4k-webgpu', 'common.js'),
   'anime4k-webgpu/quality-m': generated('anime4k-webgpu', 'quality-m.js'),
-  'anime4k-webgpu/quality-vl': generated('anime4k-webgpu', 'quality-vl.js'),
-  'anime4k-webgpu/quality-ul': generated('anime4k-webgpu', 'quality-ul.js'),
+  'anime4k-webgpu/cnn-vl': generated('anime4k-webgpu', 'cnn-vl.js'),
+  'anime4k-webgpu/cnn-soft-vl': generated('anime4k-webgpu', 'cnn-soft-vl.js'),
+  'anime4k-webgpu/cnnx2-vl': generated('anime4k-webgpu', 'cnnx2-vl.js'),
+  'anime4k-webgpu/denoise-cnnx2-vl': generated('anime4k-webgpu', 'denoise-cnnx2-vl.js'),
+  'anime4k-webgpu/cnn-ul': generated('anime4k-webgpu', 'cnn-ul.js'),
+  'anime4k-webgpu/cnnx2-ul': generated('anime4k-webgpu', 'cnnx2-ul.js'),
 };
 
 const ANIME4K_MODEL_ALIASES = {

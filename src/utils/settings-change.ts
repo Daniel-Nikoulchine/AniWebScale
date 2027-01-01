@@ -96,6 +96,7 @@ async function applySettingsNow(
   update: SettingsUpdate,
   options: SettingsApplyOptions,
 ): Promise<SettingsApplyResult> {
+  const changedKeys = [...new Set([...Object.keys(update), ...Object.keys(options.local ?? {})])];
   try {
     await saveSettings(update);
     const extraLocal = options.local ?? {};
@@ -104,12 +105,12 @@ async function applySettingsNow(
     return 'failed';
   }
 
-  return notifySettingsApplied();
+  return notifySettingsApplied(changedKeys);
 }
 
-async function notifySettingsApplied(): Promise<SettingsApplyResult> {
+async function notifySettingsApplied(changedKeys: string[]): Promise<SettingsApplyResult> {
   try {
-    const response: unknown = await chrome.runtime.sendMessage(settingsUpdatedMessage());
+    const response: unknown = await chrome.runtime.sendMessage(settingsUpdatedMessage(changedKeys));
     const status = parseSettingsUpdatedResponse(response);
     return status.ok && status.applied === true ? 'applied' : 'saved-not-applied';
   } catch {

@@ -74,9 +74,12 @@ const composeDescs2x256 = tileDescs(tiled2x256.tiles, 4);
 const pooledAcc4 = new Float32Array(3 * tiled4.outWidth * tiled4.outHeight);
 const pooledAcc2x256 = new Float32Array(3 * tiled2x256.outWidth * tiled2x256.outHeight);
 
-const pixels = existsSync('wasm/pixels.wasm')
-  ? (await WebAssembly.instantiate(readFileSync('wasm/pixels.wasm'), {})).instance.exports as unknown as PixelsModule
-  : null;
+if (!existsSync('wasm/pixels.wasm')) {
+  throw new Error('wasm/pixels.wasm is missing; run npm run generate:pixels-wasm before bench:js');
+}
+
+const pixels = (await WebAssembly.instantiate(readFileSync('wasm/pixels.wasm'), {}))
+  .instance.exports as unknown as PixelsModule;
 
 describe.skipIf(!pixels)('composePlanarTiles: WASM', () => {
   if (!pixels) return;

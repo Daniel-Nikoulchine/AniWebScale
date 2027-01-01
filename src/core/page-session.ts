@@ -8,6 +8,7 @@ import { hostnameForOrigin, parseFrameMessage } from '../shared/runtime-messages
 import { nativeStopMessage } from '../shared/runtime-messages';
 import { nativeConsentPrompt } from '../shared/native-consent';
 import { shouldApplySettingsChange } from '../utils/settings-change';
+import { getSettings } from '../utils/settings';
 import { installLogForwarder, installLocalE2ETestBridge } from './e2e-adapter';
 import { initDebugLogging, log, setVerboseLogging } from '../utils/logger';
 
@@ -170,6 +171,7 @@ export function initializePageSession(): void {
     if (areaName === 'local' && changes.verboseLogging) {
       setVerboseLogging(changes.verboseLogging.newValue === true);
     }
+    if (changes.extensionEnabled?.newValue === true) installIframeSiteAccessProbe();
     if (!shouldApplySettingsChange(changes, areaName)) return;
     scheduleSettingsApply();
   });
@@ -179,7 +181,9 @@ export function initializePageSession(): void {
   if (__ANIME4K_E2E__) installLocalE2ETestBridge();
   log.info('[AniWebScale] content build 1.0.15 (realesrgan freeDimensionOverrides, shader-f16 conv accumulation when available)');
   void initializeOnPage();
-  installIframeSiteAccessProbe();
+  void getSettings().then(settings => {
+    if (settings.extensionEnabled !== false) installIframeSiteAccessProbe();
+  }).catch(() => undefined);
   window.addEventListener('anime4k-video-reattached', event => {
     const detail = (event as CustomEvent<{ videoId?: string; video?: HTMLVideoElement }>).detail;
     if (detail?.video instanceof HTMLVideoElement && typeof detail.videoId === 'string') {

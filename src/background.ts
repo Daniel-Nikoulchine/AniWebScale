@@ -12,6 +12,7 @@ import {
   type FrameAccessReply,
 } from './site-access';
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
+import { RENDER_SETTING_KEYS } from './utils/settings-change';
 import { NativeSession } from './background/native-session';
 import { createRealEsrganHttpInfoHandler } from './background/realesrgan-http-info';
 import { log } from './utils/logger';
@@ -42,8 +43,29 @@ async function isExtensionEnabled(): Promise<boolean> {
   return stored.extensionEnabled !== false;
 }
 
+function grantedHttpPatterns(origins: unknown): string[] {
+  if (!Array.isArray(origins)) return [];
+  return origins.filter((origin): origin is string =>
+    typeof origin === 'string' && /^https?:\/\/[^/]+\/\*$/.test(origin));
+}
+
+async function settingsTargetTabs(): Promise<chrome.tabs.Tab[]> {
+  const getAll = chrome.permissions?.getAll;
+  if (typeof getAll === 'function') {
+    try {
+      const granted = await getAll();
+      const patterns = grantedHttpPatterns(granted.origins);
+      if (patterns.length === 0) return [];
+      return await chrome.tabs.query({ url: patterns });
+    } catch {
+      return [];
+    }
+  }
+  return await chrome.tabs.query({});
+}
+
 async function broadcastSettingsUpdated(): Promise<boolean> {
-  const tabs = await chrome.tabs.query({});
+  const tabs = await settingsTargetTabs();
   const results = await Promise.allSettled(
     tabs.map(tab => (tab.id === undefined
       ? Promise.resolve(undefined)
@@ -167,12 +189,19 @@ export async function handleBackgroundMessage(
         await nativeSession.disableForSettings();
         return { ok: true, applied: true };
       }
-      const current = await nativeSession.store.loadActiveEnhancement();
+      const changedKeys = message.keys;
+      const renderChanged = changedKeys === undefined
+        || changedKeys.some(key => RENDER_SETTING_KEYS.has(key));
+      const nativeChanged = changedKeys === undefined
+        || changedKeys.some(key => key === 'mode' || key === 'quality');
+      const current = nativeChanged ? await nativeSession.store.loadActiveEnhancement() : null;
       const nativeUpdated = current
         ? await nativeSession.refreshStoredConfiguration().catch(() => false)
         : false;
-      const tabApplied = await broadcastSettingsUpdated().catch(() => false);
-      return { ok: true, applied: nativeUpdated || tabApplied };
+      const tabApplied = renderChanged
+        ? await broadcastSettingsUpdated().catch(() => false)
+        : false;
+      return { ok: true, applied: renderChanged ? nativeUpdated || tabApplied : true };
     }
 
     case 'SITE_ACCESS_SYNC':
@@ -220,21 +249,30 @@ chrome.windows.onRemoved.addListener(windowId => {
   runBackgroundTask(nativeSession.handleWindowRemoved(windowId), 'handling capture window close');
 });
 
-chrome.runtime.onStartup.addListener(() => {
-  runBackgroundTask(serialized(() => nativeSession.recoverPersistedSession()), 'recovering the persisted session on startup');
-  void updateSiteAccess().catch(error => {
+let startupRecovery: Promise<void> | null = null;
+let startupSiteAccess: Promise<void> | null = null;
+
+function recoverStartupSession(): Promise<void> {
+  return startupRecovery ??= serialized(() => nativeSession.recoverPersistedSession());
+}
+
+function syncStartupSiteAccess(): Promise<void> {
+  return startupSiteAccess ??= updateSiteAccess().catch(error => {
     log.warn('[Site access] Startup synchronization failed.', error);
   });
+}
+
+chrome.runtime.onStartup.addListener(() => {
+  runBackgroundTask(recoverStartupSession(), 'recovering the persisted session on startup');
+  void syncStartupSiteAccess();
 });
 
 chrome.runtime.onInstalled.addListener(details => {
-  runBackgroundTask(serialized(async () => {
-    await nativeSession.recoverPersistedSession();
+  runBackgroundTask((async () => {
+    await recoverStartupSession();
     if (details.reason === 'install' || details.reason === 'update') await checkOnboarding();
-  }), 'recovering the persisted session on install');
-  void updateSiteAccess().catch(error => {
-    log.warn('[Site access] Installation synchronization failed.', error);
-  });
+  })(), 'recovering the persisted session on install');
+  void syncStartupSiteAccess();
 });
 
 chrome.permissions.onAdded.addListener(() => {
@@ -249,7 +287,5 @@ chrome.permissions.onRemoved.addListener(() => {
   });
 });
 
-runBackgroundTask(serialized(() => nativeSession.recoverPersistedSession()), 'recovering the persisted session on evaluate');
-void updateSiteAccess().catch(error => {
-  log.warn('[Site access] Initial synchronization failed.', error);
-});
+runBackgroundTask(recoverStartupSession(), 'recovering the persisted session on evaluate');
+void syncStartupSiteAccess();

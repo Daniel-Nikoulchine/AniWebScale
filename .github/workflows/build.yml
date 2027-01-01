@@ -66,6 +66,11 @@ jobs:
       - name: Typecheck benchmarks
         run: npm run typecheck:bench
 
+      - name: Compare JS hot-path benchmarks against baselines
+        env:
+          ANIME4K_BENCH_MAX_RATIO: 5
+        run: npm run bench:js:compare
+
       - name: Verify extension identities
         run: npm run check:identities
 

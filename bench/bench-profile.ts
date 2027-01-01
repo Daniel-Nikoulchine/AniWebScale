@@ -1,9 +1,17 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'vitest';
 
 export const BENCH_PROFILE = { time: 200, iterations: 5 };
 
+interface BenchOptions {
+  time?: number;
+  warmupTime?: number;
+  iterations?: number;
+}
+
 const baselineDir = process.env.ANIME4K_BENCH_BASELINE;
 const writeBaseline = process.env.ANIME4K_BENCH_WRITE === '1';
+const maxRatio = Number(process.env.ANIME4K_BENCH_MAX_RATIO ?? 2);
 
 function baselineFileFor(qualifiedName: string): string {
   let hash = 5381;
@@ -18,7 +26,8 @@ function baselineFileFor(qualifiedName: string): string {
   return `${slug}-${hash.toString(16)}.json`;
 }
 
-export function bench(name: string, fn: () => void, _options?: unknown): void {
+export function bench(name: string, fn: () => void, options?: BenchOptions): void {
+  const profile = { ...BENCH_PROFILE, ...(options ?? {}) };
   test(name, async (context) => {
     const { bench } = context;
     const suiteNames: string[] = [];
@@ -29,15 +38,18 @@ export function bench(name: string, fn: () => void, _options?: unknown): void {
     }
     const baselineFile = baselineFileFor([...suiteNames, name].join(' > '));
     if (baselineDir) {
-      await bench.compare(
-        bench(name, fn),
-        bench.from(name, `${baselineDir}/${baselineFile}`),
-        BENCH_PROFILE,
-      );
+      const baselinePath = `${baselineDir}/${baselineFile}`;
+      if (!existsSync(baselinePath)) throw new Error(`No baseline for ${name}. Run npm run bench:js:save.`);
+      const baseline = JSON.parse(readFileSync(baselinePath, 'utf8')) as { latency: { p50: number } };
+      const result = await bench(name, fn).run(profile);
+      const ratio = result.latency.p50 / baseline.latency.p50;
+      if (!(ratio <= maxRatio)) {
+        throw new Error(`${name} took ${ratio.toFixed(2)}x its baseline median; the limit is ${maxRatio}x.`);
+      }
     } else if (writeBaseline) {
-      await bench(name, { writeResult: `artifacts/bench-baseline/${baselineFile}` }, fn).run(BENCH_PROFILE);
+      await bench(name, { writeResult: `bench/baselines/${baselineFile}` }, fn).run(profile);
     } else {
-      await bench(name, fn).run(BENCH_PROFILE);
+      await bench(name, fn).run(profile);
     }
   });
 }

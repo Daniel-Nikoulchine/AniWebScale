@@ -2,7 +2,7 @@ import { transformKernels, winogradMain, WINOGRAD_WORKGROUP_WIDTH } from './real
 import { intersectChange, MAX_REGIONS, type TextureUpdate } from '../shared/realesrgan-regions';
 import type { PanUpdate } from '../shared/realesrgan-pan';
 import { ensureByteToF32 } from '../shared/realesrgan-pixels';
-import { fullContentRect, isFullFrame, type ContentRect } from '../shared/realesrgan-letterbox';
+import { contentRectKey, fullContentRect, isFullFrame, type ContentRect } from '../shared/realesrgan-letterbox';
 import {
   WGSL_SR_LAYERS,
   WGSL_SR_PARAM_F32_COUNT,
@@ -266,6 +266,7 @@ interface SizeConfig {
   featB: GPUBuffer;
   upload: GPUBuffer;
   output: GPUTexture | null;
+  outputView: GPUTextureView | null;
   scratch: GPUTexture | null;
   readback: { outBytes: GPUBuffer; staging: GPUBuffer } | null;
   uniformData: Uint32Array<ArrayBuffer>;
@@ -303,6 +304,9 @@ export class RealEsrganWgpuEngine {
   private weightsBuffers: GPUBuffer[];
   private paramsBuffer: GPUBuffer;
   private config: SizeConfig | null = null;
+  private previousConfig: SizeConfig | null = null;
+  private clearedOutput: GPUTexture | null = null;
+  private clearedCropKey: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private destroyed = false;
 
@@ -560,11 +564,22 @@ export class RealEsrganWgpuEngine {
     const encoder = device.createCommandEncoder({ label: 'wgpu-sr frame' });
     const pan = 'regions' in changed ? changed.pan : 'reuse' in changed ? changed : null;
     if (target && pan) this.copyPan(encoder, config, target.output, pan);
-    if (target && !isFullFrame(crop, target.output.width / 4, target.output.height / 4)
+    const fullFrame = target !== null && isFullFrame(crop, target.output.width / 4, target.output.height / 4);
+    if (target && this.clearedOutput === target.output
+      && (fullFrame || this.clearedCropKey !== contentRectKey(crop))) {
+      this.clearedOutput = null;
+      this.clearedCropKey = null;
+    }
+    if (target && config.outputView && !fullFrame
       && !pan && region.count === 1 && region.width === width && region.height === height) {
-      encoder.beginRenderPass({ colorAttachments: [{
-        view: target.output.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1],
-      }] }).end();
+      const cropKey = contentRectKey(crop);
+      if (this.clearedOutput !== target.output || this.clearedCropKey !== cropKey) {
+        encoder.beginRenderPass({ colorAttachments: [{
+          view: config.outputView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1],
+        }] }).end();
+        this.clearedOutput = target.output;
+        this.clearedCropKey = cropKey;
+      }
     }
     const pass = encoder.beginComputePass({ label: 'wgpu-sr frame' });
     pass.setPipeline(planar ? this.convertPlanarPipeline! : this.convertRgbaPipeline!);
@@ -614,13 +629,24 @@ export class RealEsrganWgpuEngine {
     return config;
   }
 
+  private configMatches(config: SizeConfig | null, width: number, height: number, output: GPUTexture | null): boolean {
+    return config !== null && config.width === width && config.height === height
+      && config.output === output;
+  }
+
   private configFor(width: number, height: number, target: TextureTarget | null): SizeConfig {
-    if (this.config && this.config.width === width && this.config.height === height
-      && this.config.output === (target?.output ?? null)) {
-      return this.config;
+    const output = target?.output ?? null;
+    if (this.configMatches(this.config, width, height, output)) return this.config!;
+    if (this.configMatches(this.previousConfig, width, height, output)) {
+      const reused = this.previousConfig!;
+      this.previousConfig = this.config;
+      this.config = reused;
+      return reused;
     }
-    if (this.config) this.destroyConfig(this.config);
+    const stale = this.previousConfig;
+    this.previousConfig = this.config;
     this.config = this.buildConfig(width, height, target);
+    if (stale) this.destroyConfig(stale);
     return this.config;
   }
 
@@ -739,10 +765,11 @@ export class RealEsrganWgpuEngine {
       { binding: 1, resource: { buffer: inputF16 } },
       { binding: 2, resource: { buffer: convertParams } },
     ]);
+    const outputView = target ? target.output.createView() : null;
     const finalBindGroup = autoBind(target ? this.texturePipeline! : this.finalPipeline!, [
       { binding: 0, resource: rangeOf(featB, elementBytes, 48) },
       { binding: 1, resource: rangeOf(inputF16, elementBytes, 4) },
-      { binding: 2, resource: target ? target.output.createView() : { buffer: readback!.outBytes } },
+      { binding: 2, resource: outputView ?? { buffer: readback!.outBytes } },
       { binding: 3, resource: { buffer: convertParams } },
     ]);
     return {
@@ -755,6 +782,7 @@ export class RealEsrganWgpuEngine {
       featB,
       upload,
       output: target?.output ?? null,
+      outputView,
       scratch: null,
       readback,
       uniformData,
@@ -771,7 +799,11 @@ export class RealEsrganWgpuEngine {
   public destroy(): void {
     this.destroyed = true;
     if (this.config) this.destroyConfig(this.config);
+    if (this.previousConfig) this.destroyConfig(this.previousConfig);
     this.config = null;
+    this.previousConfig = null;
+    this.clearedOutput = null;
+    this.clearedCropKey = null;
     for (const buffer of this.weightsBuffers) buffer.destroy();
     for (const buffer of this.transformedWeights.values()) buffer.destroy();
     this.normalized.destroy();

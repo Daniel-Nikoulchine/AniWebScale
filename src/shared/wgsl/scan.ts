@@ -9,12 +9,29 @@ const ANIME4K_OVERLAY_SIGNATURES = [
 
 const CLAMPED_OVERLAY_RETURN = /return\s+clamp\(\s*color_bilinear\s*\+\s*color_addon\s*,\s*vec4<f32>\(\s*0\.\s*,\s*0\.\s*,\s*0\.\s*,\s*0\.\s*\)\s*,\s*vec4<f32>\(\s*1\.\s*,\s*1\.\s*,\s*1\.\s*,\s*1\.\s*\)\s*\)\s*;/;
 
-function isIdentifierCharacter(character: string | undefined): boolean {
-  return character !== undefined && /[A-Za-z0-9_]/.test(character);
+function isIdentifierCharacterCode(code: number): boolean {
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || code === 95;
 }
 
-function isIdentifierStartCharacter(character: string | undefined): boolean {
-  return character !== undefined && /[A-Za-z_]/.test(character);
+function isIdentifierStartCode(code: number): boolean {
+  return (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || code === 95;
+}
+
+function isWhitespaceCode(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13);
+}
+
+function isIdentifierCharacter(source: string, index: number): boolean {
+  return isIdentifierCharacterCode(source.charCodeAt(index));
+}
+
+function isIdentifierStartCharacter(source: string, index: number): boolean {
+  return isIdentifierStartCode(source.charCodeAt(index));
 }
 
 function skipLineComment(source: string, start: number): number {
@@ -53,10 +70,23 @@ function skipQuotedText(source: string, start: number): number {
 function skipTrivia(source: string, start: number): number {
   let cursor = start;
   while (cursor < source.length) {
-    if (/\s/.test(source[cursor]!)) cursor += 1;
-    else if (source.startsWith('//', cursor)) cursor = skipLineComment(source, cursor);
-    else if (source.startsWith('/*', cursor)) cursor = skipBlockComment(source, cursor);
-    else break;
+    const code = source.charCodeAt(cursor);
+    if (isWhitespaceCode(code)) {
+      cursor += 1;
+      continue;
+    }
+    if (code === 47) {
+      const next = source.charCodeAt(cursor + 1);
+      if (next === 47) {
+        cursor = skipLineComment(source, cursor);
+        continue;
+      }
+      if (next === 42) {
+        cursor = skipBlockComment(source, cursor);
+        continue;
+      }
+    }
+    break;
   }
   return cursor;
 }
@@ -74,19 +104,23 @@ function zeroLiteralIgnoringTrivia(source: string): string | null {
 
 function identifierIgnoringTrivia(source: string): string | null {
   let cursor = skipTrivia(source, 0);
-  if (!isIdentifierStartCharacter(source[cursor])) return null;
+  if (!isIdentifierStartCharacter(source, cursor)) return null;
   const start = cursor;
   cursor += 1;
-  while (isIdentifierCharacter(source[cursor])) cursor += 1;
+  while (isIdentifierCharacter(source, cursor)) cursor += 1;
   const identifier = source.slice(start, cursor);
   cursor = skipTrivia(source, cursor);
   return cursor === source.length ? identifier : null;
 }
 
 function skipCommentOrQuote(source: string, cursor: number): number {
-  if (source.startsWith('//', cursor)) return skipLineComment(source, cursor);
-  if (source.startsWith('/*', cursor)) return skipBlockComment(source, cursor);
-  if (source[cursor] === '"' || source[cursor] === "'") return skipQuotedText(source, cursor);
+  const code = source.charCodeAt(cursor);
+  if (code === 47) {
+    const next = source.charCodeAt(cursor + 1);
+    if (next === 47) return skipLineComment(source, cursor);
+    if (next === 42) return skipBlockComment(source, cursor);
+  }
+  if (code === 34 || code === 39) return skipQuotedText(source, cursor);
   return cursor;
 }
 
@@ -101,22 +135,22 @@ function sampledTexture2DIdentifiers(source: string): Set<string> {
       cursor = next;
       continue;
     }
-    if (!isIdentifierStartCharacter(source[cursor])) {
+    if (!isIdentifierStartCharacter(source, cursor)) {
       cursor += 1;
       continue;
     }
 
     const nameStart = cursor;
     cursor += 1;
-    while (isIdentifierCharacter(source[cursor])) cursor += 1;
-    const name = source.slice(nameStart, cursor);
+    while (isIdentifierCharacter(source, cursor)) cursor += 1;
+    const nameEnd = cursor;
     const colon = skipTrivia(source, cursor);
-    if (source[colon] !== ':') continue;
+    if (source.charCodeAt(colon) !== 58) continue;
     const typeStart = skipTrivia(source, colon + 1);
     if (!source.startsWith(textureType, typeStart)
-        || isIdentifierCharacter(source[typeStart + textureType.length])) continue;
+        || isIdentifierCharacter(source, typeStart + textureType.length)) continue;
     const genericStart = skipTrivia(source, typeStart + textureType.length);
-    if (source[genericStart] === '<') identifiers.add(name);
+    if (source.charCodeAt(genericStart) === 60) identifiers.add(source.slice(nameStart, nameEnd));
   }
 
   return identifiers;
@@ -142,19 +176,19 @@ function parseCall(source: string, openParenthesis: number): ParsedCall | null {
       continue;
     }
 
-    const character = source[cursor];
-    if (character === '(') parenthesisDepth += 1;
-    else if (character === ')') {
+    const code = source.charCodeAt(cursor);
+    if (code === 40) parenthesisDepth += 1;
+    else if (code === 41) {
       parenthesisDepth -= 1;
       if (parenthesisDepth === 0) {
         argumentsFound.push(source.slice(argumentStart, cursor).trim());
         return { arguments: argumentsFound, end: cursor + 1 };
       }
-    } else if (character === '[') bracketDepth += 1;
-    else if (character === ']') bracketDepth -= 1;
-    else if (character === '{') braceDepth += 1;
-    else if (character === '}') braceDepth -= 1;
-    else if (character === ',' && parenthesisDepth === 1 && bracketDepth === 0 && braceDepth === 0) {
+    } else if (code === 91) bracketDepth += 1;
+    else if (code === 93) bracketDepth -= 1;
+    else if (code === 123) braceDepth += 1;
+    else if (code === 125) braceDepth -= 1;
+    else if (code === 44 && parenthesisDepth === 1 && bracketDepth === 0 && braceDepth === 0) {
       argumentsFound.push(source.slice(argumentStart, cursor).trim());
       argumentStart = cursor + 1;
     }
@@ -166,6 +200,7 @@ function parseCall(source: string, openParenthesis: number): ParsedCall | null {
 
 export function clampTextureLoadCoordinates(source: string): string {
   if (source.startsWith(PATCH_MARKER)) return source;
+  if (!source.includes('textureLoad') || !source.includes('texture_2d')) return source;
 
   const sampledTextures = sampledTexture2DIdentifiers(source);
   if (sampledTextures.size === 0) return source;
@@ -183,14 +218,14 @@ export function clampTextureLoadCoordinates(source: string): string {
       continue;
     }
     if (!source.startsWith(identifier, cursor)
-        || isIdentifierCharacter(source[cursor - 1])
-        || isIdentifierCharacter(source[cursor + identifier.length])) {
+        || isIdentifierCharacter(source, cursor - 1)
+        || isIdentifierCharacter(source, cursor + identifier.length)) {
       cursor += 1;
       continue;
     }
 
     const openParenthesis = skipTrivia(source, cursor + identifier.length);
-    if (source[openParenthesis] !== '(') {
+    if (source.charCodeAt(openParenthesis) !== 40) {
       cursor += identifier.length;
       continue;
     }
@@ -233,8 +268,9 @@ function hoistComputeTextureDimensions(source: string): string {
       cursor = next;
       continue;
     }
-    if (source[cursor] === '{') depth += 1;
-    else if (source[cursor] === '}') depth -= 1;
+    const code = source.charCodeAt(cursor);
+    if (code === 123) depth += 1;
+    else if (code === 125) depth -= 1;
     cursor += 1;
   }
   if (depth !== 0) return source;

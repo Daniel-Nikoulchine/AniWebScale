@@ -128,9 +128,10 @@ interface StillframeHoldState {
 }
 
 export function shouldHoldPresentedResult(state: StillframeHoldState): boolean {
+  if (!state.firstResultLanded) return false;
   const identicalRun = state.stillTracker.observe(
     hashFrameBytes(state.hashBytes),
     state.geometryKey,
   );
-  return state.firstResultLanded && identicalRun >= STILLFRAME_HOLD_AFTER;
+  return identicalRun >= STILLFRAME_HOLD_AFTER;
 }

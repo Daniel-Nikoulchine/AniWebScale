@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => {
     extensionEnabled: true,
     tabs: [] as Array<{ id: number }>,
     tabReply: undefined as unknown,
+    serialized: undefined as unknown,
   };
   function resetFakes() {
     session.claimEnhancement.mockReset().mockImplementation(defaults.claim);
@@ -62,7 +63,10 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('../src/background/native-session', () => ({
   NativeSession: class {
-    constructor() { return mocks.session; }
+    constructor(deps: { serialized: unknown }) {
+      mocks.state.serialized = deps.serialized;
+      return mocks.session;
+    }
   },
 }));
 vi.mock('../src/shared/native-consent', () => ({
@@ -131,9 +135,16 @@ function installChrome() {
 
 let handleBackgroundMessage: typeof import('../src/background').handleBackgroundMessage;
 
+let runSerialized: <T>(operation: () => Promise<T>) => Promise<T>;
+let finishRecovery = (): void => undefined;
+
 beforeAll(async () => {
   installChrome();
+  mocks.session.recoverPersistedSession.mockImplementationOnce(
+    () => new Promise<undefined>(resolve => { finishRecovery = () => resolve(undefined); }),
+  );
   ({ handleBackgroundMessage } = await import('../src/background'));
+  runSerialized = mocks.state.serialized as typeof runSerialized;
 });
 
 beforeEach(() => {
@@ -147,6 +158,18 @@ const senderFrom = (): chrome.runtime.MessageSender => ({
   tab: { id: SESSION.tabId },
   frameId: SESSION.frameId,
 } as unknown as chrome.runtime.MessageSender);
+
+describe('startup recovery', () => {
+  it('blocks serialized session work until recovery finishes', async () => {
+    const operation = vi.fn(async () => undefined);
+    const queued = runSerialized(operation);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(operation).not.toHaveBeenCalled();
+    finishRecovery();
+    await queued;
+    expect(operation).toHaveBeenCalledOnce();
+  });
+});
 
 describe('background message handler', () => {
   it('returns undefined for unknown message types', async () => {
@@ -256,6 +279,17 @@ describe('background message handler', () => {
     mocks.session.store.loadActiveEnhancement.mockResolvedValue(null);
     await expect(handleBackgroundMessage({ type: 'SETTINGS_UPDATED' }, senderFrom()))
       .resolves.toEqual({ ok: true, applied: true });
+  });
+
+  it('skips render broadcasts for non-render setting changes', async () => {
+    mocks.state.tabs = [{ id: 1 }];
+    const sendMessage = vi.mocked(chrome.tabs.sendMessage);
+    sendMessage.mockClear();
+    await expect(handleBackgroundMessage({
+      type: 'SETTINGS_UPDATED', keys: ['theme', 'uiLanguage'],
+    }, senderFrom())).resolves.toEqual({ ok: true, applied: true });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(mocks.session.refreshStoredConfiguration).not.toHaveBeenCalled();
   });
 
   it('resets one consent origin or all of them', async () => {

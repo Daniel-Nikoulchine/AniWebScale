@@ -43,28 +43,34 @@ function decodeFloat16Scalar(bits: number): number {
 }
 
 interface F16Tables {
-  f32: Float64Array;
-  u8: Uint8Array;
-  qf32: Float32Array;
+  u8: Uint8Array | null;
+  qf32: Float32Array | null;
 }
 
-let f16Tables: F16Tables | null = null;
+const f16Tables: F16Tables = { u8: null, qf32: null };
 
-function ensureF16Tables(): F16Tables {
-  if (!f16Tables) {
-    const f32 = new Float64Array(65536);
+function f16ByteValue(bits: number): number {
+  const value = decodeFloat16Scalar(bits);
+  const clamped = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, value));
+  return Math.round(clamped * 255);
+}
+
+function ensureF16ByteTable(): Uint8Array {
+  if (!f16Tables.u8) {
     const u8 = new Uint8Array(65536);
-    const qf32 = new Float32Array(65536);
-    for (let bits = 0; bits < 65536; bits += 1) {
-      const value = decodeFloat16Scalar(bits);
-      f32[bits] = value;
-      const clamped = Number.isNaN(value) ? 1 : Math.min(1, Math.max(0, value));
-      u8[bits] = Math.round(clamped * 255);
-      qf32[bits] = Math.round(clamped * 255) / 255;
-    }
-    f16Tables = { f32, u8, qf32 };
+    for (let bits = 0; bits < 65536; bits += 1) u8[bits] = f16ByteValue(bits);
+    f16Tables.u8 = u8;
   }
-  return f16Tables;
+  return f16Tables.u8;
+}
+
+function ensureF16Qf32Table(): Float32Array {
+  if (!f16Tables.qf32) {
+    const qf32 = new Float32Array(65536);
+    for (let bits = 0; bits < 65536; bits += 1) qf32[bits] = f16ByteValue(bits) / 255;
+    f16Tables.qf32 = qf32;
+  }
+  return f16Tables.qf32;
 }
 
 function uint16ViewOf(padded: Uint8Array): Uint16Array | null {
@@ -94,8 +100,22 @@ export function unpackReadback(
   const result = out ?? new Uint8Array(width * height * 4);
   if (format === 'rgba8unorm') {
     const tightRowBytes = width * 4;
-    if (out !== undefined && bytesPerRow === tightRowBytes) {
+    if (bytesPerRow === tightRowBytes) {
       result.set(padded.subarray(0, tightRowBytes * height));
+      return result;
+    }
+    const sourceWords = packedRgbaView(padded);
+    const resultWords = packedRgbaView(result, width * height);
+    if (sourceWords && resultWords) {
+      const rowWords = width;
+      const strideWords = bytesPerRow >>> 2;
+      let sourceIndex = 0;
+      let destinationIndex = 0;
+      for (let row = 0; row < height; row += 1) {
+        resultWords.set(sourceWords.subarray(sourceIndex, sourceIndex + rowWords), destinationIndex);
+        sourceIndex += strideWords;
+        destinationIndex += rowWords;
+      }
       return result;
     }
     for (let row = 0; row < height; row += 1) {
@@ -105,7 +125,7 @@ export function unpackReadback(
     }
     return result;
   }
-  const lut = ensureF16Tables().u8;
+  const lut = ensureF16ByteTable();
   const u32 = packedRgbaView(padded);
   if (u32) {
     const strideU32 = bytesPerRow / 4;
@@ -182,26 +202,35 @@ export function unpackReadback(
 }
 
 let hostileRangeLogged = false;
+export function viewMappedRange(
+  range: ArrayBuffer,
+  expectedLength: number,
+  viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = (buffer, length) =>
+    new Uint8Array(buffer, 0, length),
+): Uint8Array {
+  let view: Uint8Array;
+  try {
+    view = viewOf(range, expectedLength);
+  } catch {
+    if (!hostileRangeLogged) {
+      hostileRangeLogged = true;
+      log.info('[RealESRGAN] readback range hostile; cloning into compartment');
+    }
+    view = new Uint8Array(structuredClone(range).slice(0, expectedLength));
+  }
+  if (view.length !== expectedLength) {
+    throw new Error(`mapped range holds ${view.length} bytes; expected ${expectedLength}.`);
+  }
+  return view;
+}
+
 export function copyMappedRange(
   range: ArrayBuffer,
   out: Uint8Array,
   viewOf: (buffer: ArrayBuffer, length: number) => Uint8Array = (buffer, length) =>
     new Uint8Array(buffer, 0, length),
 ): void {
-  let view: Uint8Array;
-  try {
-    view = viewOf(range, out.length);
-  } catch {
-    if (!hostileRangeLogged) {
-      hostileRangeLogged = true;
-      log.info('[RealESRGAN] readback range hostile; cloning into compartment');
-    }
-    view = new Uint8Array(structuredClone(range).slice(0, out.length));
-  }
-  if (view.length !== out.length) {
-    throw new Error(`mapped range holds ${view.length} bytes; expected ${out.length}.`);
-  }
-  out.set(view);
+  out.set(viewMappedRange(range, out.length, viewOf));
 }
 
 interface PlanarRgbReadback {
@@ -268,7 +297,7 @@ export function unpackReadbackToPlanarRgb(
     return { data, channels: 3 };
   }
 
-  const qlut = ensureF16Tables().qf32;
+  const qlut = ensureF16Qf32Table();
   const u32f = packedRgbaView(padded);
   if (u32f) {
     const strideU32 = bytesPerRow / 4;

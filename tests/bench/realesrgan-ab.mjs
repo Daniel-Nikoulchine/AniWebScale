@@ -18,6 +18,9 @@ const direct = process.argv.includes('--direct');
 const fp32 = process.argv.includes('--fp32');
 const native = process.argv.includes('--native');
 const hashAll = process.argv.includes('--hash-all');
+const capArgument = process.argv.find(argument => argument.startsWith('--cap='));
+const cap = capArgument ? Number(capArgument.slice('--cap='.length)) : null;
+if (cap !== null && !(Number.isSafeInteger(cap) && cap > 0)) throw new Error('The cap must be a positive integer');
 const video = process.env.REALESRGAN_CLIP;
 const stream = process.argv.includes('--stream');
 if (stream && (!video || hashAll)) throw Error('Streaming requires REALESRGAN_CLIP without --hash-all');
@@ -72,7 +75,7 @@ async function build() {
   }));
 }
 
-async function measure({ width, height, iterations, warmup, fp32, endpoint, previewUrl, stream, hashAll, direct }) {
+async function measure({ width, height, iterations, warmup, fp32, endpoint, previewUrl, stream, hashAll, direct, cap }) {
   const errors = [];
   const timings = [];
   const frames = [];
@@ -147,6 +150,7 @@ async function measure({ width, height, iterations, warmup, fp32, endpoint, prev
   const Pipeline = globalThis.sr.createRealEsrganPipelineClass({ runner, modelAssets: { dynamicUrl: 'model' } });
   const pipeline = new Pipeline({
     device: globalThis.sr.createAnime4KShaderDevice(device), inputTexture,
+    params: cap ? { maxInferenceHeight: cap } : undefined,
     targetDimensions: endpoint ? { width: 1920, height: 1080 } : undefined,
   });
   const output = pipeline.getOutputTexture();
@@ -410,7 +414,7 @@ try {
   });
   let host;
   try {
-    const report = { baseline, width, height, iterations, warmup, direct, fp32, native, stream, hashAll, browser: browser.version() };
+    const report = { baseline, width, height, iterations, warmup, direct, fp32, native, stream, hashAll, cap, browser: browser.version() };
     report.sourceSha256 = decoded?.sourceSha256 ?? createHash('sha256').update(preview).digest('hex');
     if (decoded) report.rgbaSha256 = decoded.rgbaSha256;
     if (!native) report.weightsSha256 = createHash('sha256').update(weights).digest('hex');
@@ -438,7 +442,7 @@ try {
         await page.locator('input[type=file]').setInputFiles(decoded.raw);
       }
       await page.addScriptTag({ path: resolve(path, variant + '.js') });
-      report[variant] = await page.evaluate(measure, { width, height, iterations, warmup, fp32, previewUrl, stream, hashAll, direct, endpoint: host?.endpoint });
+      report[variant] = await page.evaluate(measure, { width, height, iterations, warmup, fp32, previewUrl, stream, hashAll, direct, cap, endpoint: host?.endpoint });
       if (host) {
         report[variant].hostSha256 = host.sha256;
         await host.close();
@@ -492,7 +496,7 @@ try {
     console.log('Hashes equal:', report.equal, 'Pairs:', report.before.hashes.length);
     await mkdir('artifacts', { recursive: true });
     const suffix = native ? '-native' : fp32 ? '-fp32' : report.after.winogradAvailable ? '-winograd' : direct ? '-direct' : '';
-    const output = `artifacts/realesrgan-${decoded ? 'clip' : 'ab'}-${width}x${height}${suffix}${stream ? '-stream' : ''}${hashAll ? '-hash-all' : ''}.json`;
+    const output = `artifacts/realesrgan-${decoded ? 'clip' : 'ab'}-${width}x${height}${suffix}${stream ? '-stream' : ''}${hashAll ? '-hash-all' : ''}${cap ? `-cap${cap}` : ''}.json`;
     await writeFile(output, JSON.stringify(report, null, 2) + '\n');
     if (!report.equal) process.exitCode = 1;
   } finally {

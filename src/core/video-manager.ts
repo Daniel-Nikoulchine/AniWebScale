@@ -18,7 +18,6 @@ class VideoDiscovery {
   private initializationRevision = 0;
   private initializationPromise: Promise<void> | null = null;
   private lateScanTimer: number | undefined;
-  private hosterObserver: MutationObserver | undefined;
 
   private readonly handleMediaEvent = (event: Event): void => {
     if (isVideoElement(event.target)) {
@@ -48,19 +47,6 @@ class VideoDiscovery {
     } catch (error) {
       log.error(`[Anime4K] Failed to manage a video discovered by ${source}.`, error);
     }
-  }
-
-  private installHosterSurfaceObserver(): void {
-    if (this.hosterObserver || typeof MutationObserver === 'undefined') return;
-    this.hosterObserver = new MutationObserver(() => {
-      this.scanRoot(document, 'hoster-surface-update');
-    });
-    this.hosterObserver.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['src', 'style', 'class'],
-    });
   }
 
   private removeRootObservation(root: Document | ShadowRoot): void {
@@ -127,8 +113,6 @@ class VideoDiscovery {
       window.clearTimeout(this.lateScanTimer);
       this.lateScanTimer = undefined;
     }
-    this.hosterObserver?.disconnect();
-    this.hosterObserver = undefined;
     for (const root of Array.from(this.observedRoots.keys())) this.removeRootObservation(root);
     destroyAllManagedEnhancers();
     this.initialized = false;
@@ -150,7 +134,6 @@ class VideoDiscovery {
       if (revision !== this.initializationRevision || !settings.extensionEnabled || this.initialized) return;
       this.initialized = true;
       this.observeRoot(document, 'initial-scan');
-      this.installHosterSurfaceObserver();
       this.lateScanTimer = window.setTimeout(this.scanForLatePlayer, 250);
       window.addEventListener('pagehide', this.handlePageHide);
     })().catch(error => {

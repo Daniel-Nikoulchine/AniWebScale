@@ -88,6 +88,10 @@ interface SessionDependencies {
   bridge?: NativeBridge;
 }
 
+const CAPTURE_MEASURE_ATTEMPTS = 6;
+const CAPTURE_MEASURE_INTERVAL_MS = 50;
+const CAPTURE_STABLE_SAMPLES = 3;
+
 export class NativeSession {
   readonly store: NativeSessionStore;
   readonly bridge: NativeBridge;
@@ -96,6 +100,10 @@ export class NativeSession {
   });
   private fullscreenExitSessionId: string | null = null;
   private readonly playbackRequestIds = new Set<string>();
+  private readonly pointerQueues = new Map<string, {
+    inFlight: boolean;
+    pending: { tabId: number; frameId: number; message: unknown } | null;
+  }>();
   private deps: SessionDependencies;
   private readonly recovery: NativeSessionRecovery;
 
@@ -309,10 +317,21 @@ export class NativeSession {
     request: NativeFallbackRequest,
     session: NativeSessionRecord,
   ): Promise<ReturnType<typeof calculateVideoCaptureRegion> | undefined> {
-    await new Promise<void>(resolve => setTimeout(resolve, 250));
-    const captureMeasurement = asObjectReply<PopupMeasurement>(await this.deps.sendToFrame(
-      session.tabId, session.frameId,
-      nativeMeasureFullscreenMessage({ sessionId: session.sessionId, videoId: session.videoId })).catch(error => { log.debug('[NativeSession] Fullscreen measurement failed', error); return null; }));
+    let captureMeasurement: PopupMeasurement | null = null;
+    let previousLayout: string | null = null;
+    let stableSamples = 0;
+    for (let attempt = 0; attempt < CAPTURE_MEASURE_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, CAPTURE_MEASURE_INTERVAL_MS));
+      captureMeasurement = asObjectReply<PopupMeasurement>(await this.deps.sendToFrame(
+        session.tabId, session.frameId,
+        nativeMeasureFullscreenMessage({ sessionId: session.sessionId, videoId: session.videoId })).catch(error => { log.debug('[NativeSession] Fullscreen measurement failed', error); return null; }));
+      const layout = captureMeasurement?.ok && captureMeasurement.videoRect
+        ? JSON.stringify(captureMeasurement)
+        : null;
+      stableSamples = layout !== null && layout === previousLayout ? stableSamples + 1 : 1;
+      previousLayout = layout;
+      if (layout !== null && stableSamples >= CAPTURE_STABLE_SAMPLES) break;
+    }
     if (!captureMeasurement?.ok || !captureMeasurement.videoRect) {
       throw new Error('Player fullscreen ended before native capture could start.');
     }
@@ -402,7 +421,13 @@ export class NativeSession {
           const targets = session.frameId === 0
             ? [0]
             : [session.frameId, 0];
-          await Promise.all(targets.map(frameId => this.deps.sendToFrame(session.tabId, frameId, message).catch(error => { log.debug('[NativeSession] Broadcast message failed', error); })));
+          const coalesce = event.type === 'pointer' && event.event === 'move';
+          if (coalesce) {
+            for (const frameId of targets) this.queuePointerMove(session.tabId, frameId, message);
+          } else {
+            for (const frameId of targets) this.clearPendingPointer(session.tabId, frameId);
+            await Promise.all(targets.map(frameId => this.deps.sendToFrame(session.tabId, frameId, message).catch(error => { log.debug('[NativeSession] Broadcast message failed', error); })));
+          }
         }
       }
       return;
@@ -466,6 +491,39 @@ export class NativeSession {
     } finally {
       if (this.fullscreenExitSessionId === session.sessionId) this.fullscreenExitSessionId = null;
     }
+  }
+
+  private pointerKey(tabId: number, frameId: number): string {
+    return `${tabId}:${frameId}`;
+  }
+
+  private clearPendingPointer(tabId: number, frameId: number): void {
+    const state = this.pointerQueues.get(this.pointerKey(tabId, frameId));
+    if (state) state.pending = null;
+  }
+
+  private queuePointerMove(tabId: number, frameId: number, message: unknown): void {
+    const key = this.pointerKey(tabId, frameId);
+    let state = this.pointerQueues.get(key);
+    if (!state) {
+      state = { inFlight: false, pending: null };
+      this.pointerQueues.set(key, state);
+    }
+    state.pending = { tabId, frameId, message };
+    if (state.inFlight) return;
+    state.inFlight = true;
+    void (async () => {
+      try {
+        while (state.pending) {
+          const { tabId: targetTab, frameId: targetFrame, message: next } = state.pending;
+          state.pending = null;
+          await this.deps.sendToFrame(targetTab, targetFrame, next)
+            .catch(error => { log.debug('[NativeSession] Broadcast message failed', error); });
+        }
+      } finally {
+        state.inFlight = false;
+      }
+    })();
   }
 
   private async sendSessionEvent(session: NativeSessionRecord, event: NativeEvent): Promise<void> {
@@ -538,6 +596,7 @@ export class NativeSession {
     }
     this.bridge.disconnect();
     this.playbackRequestIds.clear();
+    for (const state of this.pointerQueues.values()) state.pending = null;
     await this.store.persistSession(null);
     const currentEnhancement = await this.store.loadActiveEnhancement();
     if (currentEnhancement?.tabId === session.tabId

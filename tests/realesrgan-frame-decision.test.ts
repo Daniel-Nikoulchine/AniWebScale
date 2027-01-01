@@ -115,7 +115,10 @@ describe('still-frame hold gate', () => {
     const state = { stillTracker, hashBytes: bytes, geometryKey: key, firstResultLanded: false };
     expect(shouldHoldPresentedResult(state)).toBe(false);
     expect(shouldHoldPresentedResult(state)).toBe(false);
-    expect(shouldHoldPresentedResult({ ...state, firstResultLanded: true })).toBe(true);
+    const landed = { ...state, firstResultLanded: true };
+    expect(shouldHoldPresentedResult(landed)).toBe(false);
+    expect(shouldHoldPresentedResult(landed)).toBe(false);
+    expect(shouldHoldPresentedResult(landed)).toBe(true);
   });
 
   it('resets the run when the geometry key changes (crop change)', () => {

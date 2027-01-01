@@ -15,6 +15,10 @@ export class RealEsrganFrameJobRunner<TCapture, TResult> {
 
   constructor(private readonly scheduler: RealEsrganFrameScheduler) {}
 
+  public canProcess(frame: number, depth = 1): boolean {
+    return this.scheduler.shouldProcess(frame, Math.max(1, Math.floor(depth)));
+  }
+
   public submit(job: RealEsrganFrameJob<TCapture, TResult>, depth = 1): boolean {
     if (!this.tryAdmit(job.frame, depth)) return false;
     void this.execute(job);

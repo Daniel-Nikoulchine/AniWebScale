@@ -16,3 +16,17 @@ describe('pipeline-loader RealESRGAN degradation', () => {
     await expect(loadPipelineConstructor('NoSuchKernel')).resolves.toBeNull();
   });
 });
+
+describe('pipeline-loader RealESRGAN chunk failure', () => {
+  it('loads the runtime again after a failed first attempt', async () => {
+    vi.resetModules();
+    const createProductionBroker = vi.fn()
+      .mockImplementationOnce(() => { throw new Error('chunk failed'); })
+      .mockReturnValue({ resolveRunner: async () => null, markRunnerDead: () => undefined });
+    vi.doMock('../src/core/realesrgan-runner-broker', () => ({ createProductionBroker }));
+    const { loadPipelineConstructor } = await import('../src/core/pipeline-loader');
+    await expect(loadPipelineConstructor('RealEsrganX4')).rejects.toThrow('chunk failed');
+    await expect(loadPipelineConstructor('RealEsrganX4')).resolves.toBeTypeOf('function');
+    vi.doUnmock('../src/core/realesrgan-runner-broker');
+  });
+});

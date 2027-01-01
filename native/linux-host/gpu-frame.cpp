@@ -10,6 +10,20 @@
 namespace aniwebscale {
 
 #if NCNN_VULKAN
+namespace {
+class FrameOutputAllocator final : public ncnn::Allocator {
+public:
+    explicit FrameOutputAllocator(std::vector<unsigned char>& target) : target_(target) {}
+    void* fastMalloc(size_t size) override {
+        target_.resize(size);
+        return target_.data();
+    }
+    void fastFree(void*) override {}
+
+private:
+    std::vector<unsigned char>& target_;
+};
+}
 bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
                    int iw, int ih, int fw, int fh,
                    bool allow_srvgg, bool want_srvgg,
@@ -155,10 +169,11 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
 #if NCNN_BENCHMARK
     if (timed) cmd.record_write_timestamp(first + 1);
 #endif
+    FrameOutputAllocator frame_allocator(frame_out);
+    ncnn::Option download_opt = topt;
+    download_opt.blob_allocator = &frame_allocator;
     ncnn::Mat dst;
-    frame_out.resize(alignedFrameBytes((size_t)pw * ph * 4));
-    dst = ncnn::Mat(pw, ph, frame_out.data(), (size_t)4, 1);
-    cmd.record_clone(out_rgba_gpu, dst, topt);
+    cmd.record_clone(out_rgba_gpu, dst, download_opt);
     if (cmd.submit_and_wait() != 0) {
         if (srvggAttempted) runtime.srvgg()->invalidateGpuWeights();
         outcome.error = "gpu submit failed";
@@ -166,7 +181,7 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
         return false;
     }
     outcome.out_w = dst.w; outcome.out_h = dst.h;
-    if (!dst.data || outcome.out_w <= 0 || outcome.out_h <= 0
+    if (dst.data != frame_out.data() || outcome.out_w <= 0 || outcome.out_h <= 0
         || outcome.out_w != pw || outcome.out_h != ph) {
         outcome.error = !dst.data ? "gpu download failed" : "gpu postproc size mismatch";
         set_stage("submit");
@@ -174,7 +189,6 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     }
     size_t need = (size_t)outcome.out_w * outcome.out_h * 4;
     frame_out.resize(need);
-    if (frame_out.data() != dst.data) memcpy(frame_out.data(), dst.data, need);
     if (anime) {
         outcome.update = {anime->commit(original, width, height), region.left, region.top,
                           region.right - region.left, region.bottom - region.top};

@@ -83,6 +83,7 @@ function installEmbeddedPlayerObserver(): void {
       || !document.documentElement) return;
 
   let rescanTimer: ReturnType<typeof setTimeout> | undefined;
+  let scheduledScan: ReturnType<typeof setTimeout> | undefined;
   let rescansLeft = LATE_LAYOUT_RESCAN_LIMIT;
 
   const scan = (): void => {
@@ -120,10 +121,39 @@ function installEmbeddedPlayerObserver(): void {
     });
   }
 
-  const observer = new MutationObserver(() => {
+  const containsIframe = (node: Node): boolean => {
+    if (node.nodeType !== 1) return false;
+    const element = node as Element;
+    if (typeof element.tagName === 'string' && element.tagName === 'IFRAME') return true;
+    return typeof element.querySelector === 'function' && element.querySelector('iframe') !== null;
+  };
+
+  const isRelevantMutation = (record: MutationRecord): boolean => {
+    if (record.type === 'childList') {
+      for (const node of Array.from(record.addedNodes)) {
+        if (containsIframe(node)) return true;
+      }
+      return false;
+    }
+    if (record.type === 'attributes') {
+      return containsIframe(record.target);
+    }
+    return false;
+  };
+
+  const scheduleScan = (records?: MutationRecord[]): void => {
+    if (records && !records.some(isRelevantMutation)) return;
     rescansLeft = LATE_LAYOUT_RESCAN_LIMIT;
-    scan();
-    watchIframes();
+    if (scheduledScan !== undefined) return;
+    scheduledScan = setTimeout(() => {
+      scheduledScan = undefined;
+      scan();
+      watchIframes();
+    }, 0);
+  };
+
+  const observer = new MutationObserver(records => {
+    scheduleScan(records);
   });
   observer.observe(document.documentElement, {
     childList: true,
@@ -131,8 +161,10 @@ function installEmbeddedPlayerObserver(): void {
     attributes: true,
     attributeFilter: ['src', 'style', 'class'],
   });
-  scan();
-  watchIframes();
+  const hasIframe = typeof document.querySelector === 'function'
+    ? document.querySelector('iframe') !== null
+    : document.querySelectorAll('iframe').length > 0;
+  if (hasIframe) scheduleScan();
 }
 
 export function installIframeSiteAccessProbe(): void {

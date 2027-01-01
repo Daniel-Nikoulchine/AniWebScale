@@ -24,13 +24,29 @@ export class FrameStatsRecorder {
 
   constructor(private readonly deps: FrameStatsDeps) {}
 
+  public recordSubmission(cpuMs: number): void {
+    if (this.smoothedRenderMs === 0) this.smoothedRenderMs = cpuMs;
+    this.renderedSinceSample += 1;
+    this.maybeEmit();
+  }
+
+  public recordGpuCompletion(renderMs: number): void {
+    this.smoothedRenderMs = this.smoothedRenderMs === 0
+      ? renderMs
+      : this.smoothedRenderMs * 0.8 + renderMs * 0.2;
+    this.maybeEmit();
+  }
+
   public record(renderMs: number): void {
-    const now = performance.now();
     this.smoothedRenderMs = this.smoothedRenderMs === 0
       ? renderMs
       : this.smoothedRenderMs * 0.8 + renderMs * 0.2;
     this.renderedSinceSample += 1;
+    this.maybeEmit();
+  }
 
+  private maybeEmit(): void {
+    const now = performance.now();
     if (now - this.lastStatsEmit >= 500) {
       const elapsed = Math.max(1, now - this.statsWindowStarted);
       const presentationFps = this.renderedSinceSample * 1000 / elapsed;

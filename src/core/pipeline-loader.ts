@@ -1,35 +1,38 @@
 import { createGeneratedPipelineClass } from '../shared/anime4k-pipelines';
 import { REALESRGAN_CLASS_TO_MODEL_FILE } from '../shared/realesrgan-models';
 import { startPixelsWasmLoad } from '../shared/pixels-wasm';
-import { createRealEsrganPipelineClass } from './realesrgan-pipeline';
-import { createProductionBroker, type RealEsrganInferenceRunner } from './realesrgan-runner-broker';
-import { loadRealEsrganModelAssets, type RealEsrganModelAssets } from './realesrgan-model-assets';
+import type { RealEsrganInferenceRunner } from './realesrgan-runner-broker';
+import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganRunnerBinding } from './realesrgan-pipeline';
 import type { GeneratedKernelSet, PipelineConstructor } from './pipeline-types';
 import { log } from '../utils/logger';
 
 type ModuleLoader = () => Promise<Record<string, unknown>>;
 type ConstructorLoader = (device?: GPUDevice) => Promise<PipelineConstructor>;
+type ModelShard = { kernels: GeneratedKernelSet; softOutput?: string };
 
 const vendorLoaders: Record<string, ModuleLoader> = {
   CNNM: () => import('anime4k-webgpu/quality-m'),
   CNNSoftM: () => import('anime4k-webgpu/quality-m'),
   CNNx2M: () => import('anime4k-webgpu/quality-m'),
-  CNNVL: () => import('anime4k-webgpu/quality-vl'),
-  CNNSoftVL: () => import('anime4k-webgpu/quality-vl'),
-  CNNx2VL: () => import('anime4k-webgpu/quality-vl'),
+  CNNVL: () => import(/* webpackChunkName: "anime4k-cnn-vl" */ 'anime4k-webgpu/cnn-vl'),
+  CNNSoftVL: () => import(/* webpackChunkName: "anime4k-cnn-soft-vl" */ 'anime4k-webgpu/cnn-soft-vl'),
+  CNNx2VL: () => import(/* webpackChunkName: "anime4k-cnnx2-vl" */ 'anime4k-webgpu/cnnx2-vl'),
   DenoiseCNNx2VL: () => import(
-    'anime4k-webgpu/quality-vl'
+    /* webpackChunkName: "anime4k-denoise-cnnx2-vl" */ 'anime4k-webgpu/denoise-cnnx2-vl'
   ),
-  CNNUL: () => import('anime4k-webgpu/quality-ul'),
-  CNNx2UL: () => import('anime4k-webgpu/quality-ul'),
+  CNNUL: () => import(/* webpackChunkName: "anime4k-cnn-ul" */ 'anime4k-webgpu/cnn-ul'),
+  CNNx2UL: () => import(/* webpackChunkName: "anime4k-cnnx2-ul" */ 'anime4k-webgpu/cnnx2-ul'),
 };
 
 function generatedLoader(
   className: 'CNNSoftUL' | 'DenoiseCNNx2M' | 'DenoiseCNNx2UL',
-  loadModel: () => Promise<{ default: GeneratedKernelSet }>,
+  loadModel: () => Promise<{ default: ModelShard }>,
 ): ConstructorLoader {
-  return async () => createGeneratedPipelineClass(className, (await loadModel()).default);
+  return async () => {
+    const shard = (await loadModel()).default;
+    return createGeneratedPipelineClass(className, shard.kernels, shard.softOutput);
+  };
 }
 
 const localLoaders: Record<string, ConstructorLoader> = {
@@ -49,18 +52,39 @@ const localLoaders: Record<string, ConstructorLoader> = {
 type PipelineLoader = (className: string, device?: GPUDevice) => Promise<PipelineConstructor | null>;
 
 function createPipelineLoader(): PipelineLoader {
-  const broker = createProductionBroker();
   const modelAssetsCache = new Map<string, Promise<RealEsrganModelAssets>>();
   const constructorCache = new Map<string, PipelineConstructor>();
+  let realEsrganModules: Promise<{
+    pipeline: typeof import('./realesrgan-pipeline');
+    broker: ReturnType<typeof import('./realesrgan-runner-broker').createProductionBroker>;
+    assets: typeof import('./realesrgan-model-assets');
+  }> | null = null;
+
+  function loadRealEsrganModules() {
+    realEsrganModules ??= Promise.all([
+      import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-pipeline'),
+      import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-runner-broker'),
+      import(/* webpackChunkName: "realesrgan-runtime" */ './realesrgan-model-assets'),
+    ]).then(([pipeline, broker, assets]) => ({
+      pipeline,
+      broker: broker.createProductionBroker(),
+      assets,
+    })).catch(error => {
+      realEsrganModules = null;
+      throw error;
+    });
+    return realEsrganModules;
+  }
 
   function realEsrganLoader(className: string): ConstructorLoader {
     return async device => {
       void startPixelsWasmLoad();
+      const modules = await loadRealEsrganModules();
       let assets: RealEsrganModelAssets | null = null;
       try {
         let modelAssets = modelAssetsCache.get(className);
         if (!modelAssets) {
-          modelAssets = Promise.resolve().then(() => loadRealEsrganModelAssets(className, {
+          modelAssets = Promise.resolve().then(() => modules.assets.loadRealEsrganModelAssets(className, {
             resolveUrl: path => chrome.runtime.getURL(path),
           }));
           void modelAssets.catch(() => modelAssetsCache.delete(className));
@@ -73,7 +97,7 @@ function createPipelineLoader(): PipelineLoader {
       let runner: RealEsrganInferenceRunner | null = null;
       if (assets) {
         try {
-          runner = await broker.resolveRunner(device);
+          runner = await modules.broker.resolveRunner(device);
         } catch (error) {
           log.warn('[RealESRGAN] runner resolution failed; pipeline runs without a runner', error);
         }
@@ -82,10 +106,10 @@ function createPipelineLoader(): PipelineLoader {
         ? {
           runner,
           modelAssets: assets,
-          onRunnerDead: dead => broker.markRunnerDead(dead),
+          onRunnerDead: dead => modules.broker.markRunnerDead(dead),
         }
         : null;
-      return createRealEsrganPipelineClass(binding);
+      return modules.pipeline.createRealEsrganPipelineClass(binding);
     };
   }
 

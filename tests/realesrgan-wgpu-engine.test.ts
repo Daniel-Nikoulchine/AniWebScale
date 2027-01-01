@@ -35,6 +35,7 @@ function makeFakeDevice(options: { architecture?: string; half: boolean; staging
   };
   const encoder = {
     beginComputePass: vi.fn(() => pass),
+    beginRenderPass: vi.fn(() => ({ setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), end: vi.fn() })),
     copyBufferToBuffer: vi.fn(),
     finish: vi.fn(() => ({})),
   };
@@ -186,6 +187,42 @@ describe('RealEsrganWgpuEngine', () => {
     await engine!.runTexture(second, output, crop, crop);
     await engine!.runTexture(first, output, crop, crop);
     expect(device.createBuffer).not.toHaveBeenCalled();
+    engine!.destroy();
+  });
+
+  it('reuses the previous size config when letterbox crops alternate', async () => {
+    const { device } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const output = { width: 256, height: 256, createView: () => ({}) } as unknown as GPUTexture;
+    const pixels = {} as GPUBuffer;
+    const cropA = { x: 0, y: 0, width: 32, height: 32 };
+    const cropB = { x: 0, y: 0, width: 40, height: 40 };
+    await engine!.runTexture(pixels, output, cropA, cropA);
+    await engine!.runTexture(pixels, output, cropB, cropB);
+    vi.mocked(device.createBuffer).mockClear();
+    await engine!.runTexture(pixels, output, cropA, cropA);
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    engine!.destroy();
+  });
+
+  it('clears letterbox bars again after another region was rendered in between', async () => {
+    const { device, encoder } = makeFakeDevice({ half: true });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    const output = { width: 256, height: 256, createView: () => ({}) } as unknown as GPUTexture;
+    const pixels = {} as GPUBuffer;
+    const letterbox = { x: 0, y: 8, width: 64, height: 48 };
+    const full = { x: 0, y: 0, width: 64, height: 64 };
+    const taller = { x: 0, y: 4, width: 64, height: 56 };
+    const patch = { x: 4, y: 12, width: 8, height: 8 };
+    await engine!.runTexture(pixels, output, letterbox, letterbox);
+    await engine!.runTexture(pixels, output, letterbox, letterbox);
+    expect(encoder.beginRenderPass).toHaveBeenCalledTimes(1);
+    await engine!.runTexture(pixels, output, full, full);
+    await engine!.runTexture(pixels, output, letterbox, letterbox);
+    expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
+    await engine!.runTexture(pixels, output, taller, patch);
+    await engine!.runTexture(pixels, output, letterbox, letterbox);
+    expect(encoder.beginRenderPass).toHaveBeenCalledTimes(3);
     engine!.destroy();
   });
 

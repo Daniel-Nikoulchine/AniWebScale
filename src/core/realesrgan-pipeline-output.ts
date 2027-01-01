@@ -7,6 +7,7 @@ import {
   type TiledInferenceResult,
 } from '../shared/realesrgan-tensor';
 import { RealEsrganGpuComposer } from './realesrgan-compose';
+import { composeRgbaTilesWasm, readyPixelsModule } from '../shared/pixels-wasm';
 import type { PipelineGpuDevice } from './pipeline-types';
 import { FATAL_INFERENCE_FAILURES } from './realesrgan-pipeline-helpers';
 import type { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
@@ -88,6 +89,19 @@ export class RealEsrganPipelineOutput {
           this.composer = null;
         } else {
           log.warn('[RealESRGAN] GPU compose failed for this frame; using CPU composer', error);
+        }
+      }
+    }
+    if (!isSingleFullCoverTile(tiled)
+        && tiled.outWidth === this.outputWidth && tiled.outHeight === this.outputHeight) {
+      const module = readyPixelsModule();
+      if (module) {
+        const rgba = composeRgbaTilesWasm(
+          module, tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow,
+        );
+        if (rgba) {
+          this.writeRgbaResult(rgba, tiled.outWidth, tiled.outHeight);
+          return false;
         }
       }
     }
@@ -181,6 +195,18 @@ export class RealEsrganPipelineOutput {
   }
 
   public writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
+    if (!isSingleFullCoverTile(tiled)) {
+      const module = readyPixelsModule();
+      if (module) {
+        const rgba = composeRgbaTilesWasm(
+          module, tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow,
+        );
+        if (rgba) {
+          this.presentCroppedResult(rgba, tiled.outWidth, tiled.outHeight, crop, 0, 0);
+          return false;
+        }
+      }
+    }
     return this.withCpuComposedTiles(tiled, composed => {
       const tightRowBytes = composed.width * 4;
       const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);

@@ -9,6 +9,11 @@ export interface PixelsWasmModule {
   ) => void;
   acc_output_ptr: () => number;
   acc_output_len: () => number;
+  compose_exec?: (
+    outW: number, outH: number, feather: number, ntiles: number, tileOutW: number, tileOutH: number,
+  ) => void;
+  compose_output_ptr?: () => number;
+  compose_output_len?: () => number;
 }
 
 interface PixelsComposeTile {
@@ -98,6 +103,52 @@ export function __setPixelsModuleForTests(mod: PixelsWasmModule | null): void {
   }
 }
 
+let descriptorScratch = new Uint32Array(0);
+
+function stageComposeTiles(
+  mod: PixelsWasmModule,
+  tiles: ReadonlyArray<PixelsComposeTile>,
+  tileFloats: number,
+): number {
+  const first = tiles[0]!;
+  const totalFloats = tiles.length * tileFloats;
+  const batchOffset = mod.stage_ptr(0, totalFloats * 4);
+  const batchView = new Float32Array(mod.memory.buffer, batchOffset, totalFloats);
+  let batchCursor = 0;
+  for (const tile of tiles) {
+    batchView.set(tile.rgb, batchCursor);
+    batchCursor += tileFloats;
+  }
+  const descriptorCount = tiles.length * 2;
+  if (descriptorScratch.length < descriptorCount) {
+    descriptorScratch = new Uint32Array(descriptorCount * 2);
+  }
+  for (let index = 0; index < tiles.length; index += 1) {
+    const tile = tiles[index]!;
+    descriptorScratch[index * 2] = tile.x * 4;
+    descriptorScratch[index * 2 + 1] = tile.y * 4;
+  }
+  const descOffset = mod.stage_ptr(1, descriptorCount * 4);
+  new Uint32Array(mod.memory.buffer, descOffset, descriptorCount)
+    .set(descriptorScratch.subarray(0, descriptorCount));
+  return first.width * 4;
+}
+
+function validateComposeTiles(
+  tiles: ReadonlyArray<PixelsComposeTile>,
+): { tileOutW: number; tileOutH: number; tileFloats: number } | null {
+  if (tiles.length === 0) return null;
+  const first = tiles[0]!;
+  const tileOutW = first.width * 4;
+  const tileOutH = first.height * 4;
+  const tileFloats = 3 * tileOutW * tileOutH;
+  for (const tile of tiles) {
+    if (tile.width !== first.width || tile.height !== first.height) return null;
+    if (tile.rgb.length !== tileFloats) return null;
+  }
+  return { tileOutW, tileOutH, tileFloats };
+}
+
 export function composePlanarTilesWasm(
   mod: PixelsWasmModule,
   tiles: ReadonlyArray<PixelsComposeTile>,
@@ -112,32 +163,12 @@ export function composePlanarTilesWasm(
     || typeof mod.acc_output_len !== 'function') {
     return false;
   }
-  if (tiles.length === 0) return false;
-  const first = tiles[0]!;
-  const tileOutW = first.width * 4;
-  const tileOutH = first.height * 4;
-  const tileFloats = 3 * tileOutW * tileOutH;
-  for (const tile of tiles) {
-    if (tile.width !== first.width || tile.height !== first.height) return false;
-    if (tile.rgb.length !== tileFloats) return false;
-  }
+  const shape = validateComposeTiles(tiles);
+  if (!shape) return false;
+  const { tileOutW, tileOutH, tileFloats } = shape;
   if (acc.length !== 3 * outW * outH) return false;
   try {
-    const totalFloats = tiles.length * tileFloats;
-    const batchOffset = mod.stage_ptr(0, totalFloats * 4);
-    const batchView = new Float32Array(mod.memory.buffer, batchOffset, totalFloats);
-    let batchCursor = 0;
-    for (const tile of tiles) {
-      batchView.set(tile.rgb, batchCursor);
-      batchCursor += tileFloats;
-    }
-    const descs = new Uint32Array(tiles.length * 2);
-    tiles.forEach((tile, index) => {
-      descs[index * 2] = tile.x * 4;
-      descs[index * 2 + 1] = tile.y * 4;
-    });
-    const descOffset = mod.stage_ptr(1, descs.byteLength);
-    new Uint32Array(mod.memory.buffer, descOffset, descs.length).set(descs);
+    stageComposeTiles(mod, tiles, tileFloats);
     mod.compose_planar_exec(outW, outH, feather, tiles.length, tileOutW, tileOutH);
     if (mod.acc_output_len() !== acc.byteLength) {
       throw new Error(`pixels.wasm compose output ${mod.acc_output_len()}, expected ${acc.byteLength}.`);
@@ -148,5 +179,35 @@ export function composePlanarTilesWasm(
   } catch (error) {
     disablePixelsModule(error);
     return false;
+  }
+}
+
+export function composeRgbaTilesWasm(
+  mod: PixelsWasmModule,
+  tiles: ReadonlyArray<PixelsComposeTile>,
+  outW: number,
+  outH: number,
+  feather: number,
+): Uint8Array<ArrayBuffer> | null {
+  if (typeof mod.stage_ptr !== 'function'
+    || typeof mod.compose_exec !== 'function'
+    || typeof mod.compose_output_ptr !== 'function'
+    || typeof mod.compose_output_len !== 'function') {
+    return null;
+  }
+  const shape = validateComposeTiles(tiles);
+  if (!shape) return null;
+  const { tileOutW, tileOutH, tileFloats } = shape;
+  try {
+    stageComposeTiles(mod, tiles, tileFloats);
+    mod.compose_exec(outW, outH, feather, tiles.length, tileOutW, tileOutH);
+    const expected = outW * outH * 4;
+    if (mod.compose_output_len() !== expected) {
+      throw new Error(`pixels.wasm rgba compose output ${mod.compose_output_len()}, expected ${expected}.`);
+    }
+    return new Uint8Array(mod.memory.buffer, mod.compose_output_ptr(), expected);
+  } catch (error) {
+    disablePixelsModule(error);
+    return null;
   }
 }

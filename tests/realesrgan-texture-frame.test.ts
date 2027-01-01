@@ -4,13 +4,17 @@ import { LETTERBOX_REDETECT_INTERVAL } from '../src/shared/realesrgan-letterbox'
 
 const full = { x: 0, y: 0, width: 193, height: 109 };
 
+const UNIFORM_USAGE = 16;
+
 function frame(denseQueue = false) {
-  vi.stubGlobal('GPUBufferUsage', { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4 });
+  vi.stubGlobal('GPUBufferUsage', { STORAGE: 1, COPY_SRC: 2, COPY_DST: 4, UNIFORM: UNIFORM_USAGE });
   const device = {
     createBuffer: () => ({ destroy: vi.fn() }),
     createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
     createShaderModule: () => ({}),
     createBindGroup: () => ({}),
+    createSampler: () => ({}),
+    queue: { writeBuffer: vi.fn() },
   } as unknown as GPUDevice;
   const source = { ...full, createView: () => ({}) } as unknown as GPUTexture;
   return new RealEsrganTextureFrame(device, source, denseQueue);

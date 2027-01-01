@@ -1,14 +1,98 @@
 #include "tiled-composer.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
+#include <functional>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include "box-downscale.h"
 #include "frame-plan.h"
 #include "gpu-frame.h"
 
 namespace aniwebscale {
+namespace {
+class RowPool {
+public:
+    RowPool() {
+        const unsigned hw = std::thread::hardware_concurrency();
+        count_ = std::max(1, std::min<int>((int)(hw ? hw : 1), 8));
+        if (count_ <= 1) return;
+        workers_.reserve((size_t)count_);
+        for (int index = 0; index < count_; ++index) {
+            workers_.emplace_back([this, index]() { worker(index); });
+        }
+    }
+
+    ~RowPool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+            generation_ += 1;
+        }
+        start_.notify_all();
+        for (auto& worker : workers_) worker.join();
+    }
+
+    void run(int rows, std::function<void(int, int)> job) {
+        if (count_ <= 1 || rows <= 1) {
+            job(0, rows);
+            return;
+        }
+        std::unique_lock<std::mutex> lock(mutex_);
+        job_ = std::move(job);
+        rows_ = rows;
+        remaining_ = count_;
+        generation_ += 1;
+        start_.notify_all();
+        done_.wait(lock, [&]() { return remaining_ == 0; });
+        job_ = nullptr;
+    }
+
+private:
+    void worker(int index) {
+        uint64_t seen = 0;
+        for (;;) {
+            std::function<void(int, int)> job;
+            int rows = 0;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                start_.wait(lock, [&]() { return stop_ || generation_ != seen; });
+                if (stop_) return;
+                seen = generation_;
+                job = job_;
+                rows = rows_;
+            }
+            const int begin = rows * index / count_;
+            const int end = rows * (index + 1) / count_;
+            if (begin < end) job(begin, end);
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                remaining_ -= 1;
+                if (remaining_ == 0) done_.notify_one();
+            }
+        }
+    }
+
+    int count_ = 1;
+    std::vector<std::thread> workers_;
+    std::mutex mutex_;
+    std::condition_variable start_;
+    std::condition_variable done_;
+    std::function<void(int, int)> job_;
+    int rows_ = 0;
+    int remaining_ = 0;
+    uint64_t generation_ = 0;
+    bool stop_ = false;
+};
+
+RowPool& rowPool() {
+    static RowPool pool;
+    return pool;
+}
+}
 
 bool TiledComposer::compose(GpuRuntime& runtime, const unsigned char* rgba,
                             int width, int height, int target_w, int target_h,
@@ -115,27 +199,7 @@ bool TiledComposer::compose(GpuRuntime& runtime, const unsigned char* rgba,
             boxDownscaleRgba8Rows(comp, comp_w, comp_h, small.data(), nw, nh,
                                   ry_begin, ry_end);
         };
-        const unsigned hw_threads = std::thread::hardware_concurrency();
-        const int want_threads = std::max(1, std::min<int>((int)(hw_threads ? hw_threads : 1), 8));
-        const int rows_per_thread = (nh + want_threads - 1) / want_threads;
-        if (want_threads <= 1 || rows_per_thread == 0) {
-            downscale_rows(0, nh);
-        } else {
-            std::vector<std::thread> workers;
-            workers.reserve((size_t)want_threads);
-            bool spawn_failed = false;
-            try {
-                for (int t = 0; t < want_threads; ++t) {
-                    const int a = t * rows_per_thread;
-                    const int b = std::min(nh, a + rows_per_thread);
-                    if (a < b) workers.emplace_back(downscale_rows, a, b);
-                }
-            } catch (...) {
-                spawn_failed = true;
-            }
-            for (auto& worker : workers) worker.join();
-            if (spawn_failed) downscale_rows(0, nh);
-        }
+        rowPool().run(nh, downscale_rows);
         out.swap(small);
         out_w = nw; out_h = nh;
     } else {

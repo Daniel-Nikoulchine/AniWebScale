@@ -21,7 +21,6 @@ export class NativeSessionRecovery {
   async recoverPersistedSession(): Promise<void> {
     const persisted = await this.deps.store.loadPersistedSession();
     if (!persisted) return;
-    await this.deps.store.persistSession(persisted);
     if (!await this.deps.isExtensionEnabled()) {
       await this.deps.stopNativeSession('AniWebScale was disabled.', true);
       return;

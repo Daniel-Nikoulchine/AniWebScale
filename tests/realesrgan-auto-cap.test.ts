@@ -88,6 +88,23 @@ describe('RealEsrganAutoCap', () => {
     expect(cap.effectiveCap).toBe(432);
   });
 
+  it('does not step up while pacing is still behind presentation', () => {
+    const cap = new RealEsrganAutoCap(480);
+    expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 })).toBe(432);
+    expect(cap.onStats({
+      warning: false, inferMs: 10, frameBudgetMs: 41.7, now: 40_000,
+      enhancedFps: 12, presentationFps: 24,
+    })).toBeNull();
+    expect(cap.onStats({
+      warning: false, inferMs: 10, frameBudgetMs: 41.7, now: 60_000,
+      enhancedFps: 22, presentationFps: 24,
+    })).toBeNull();
+    expect(cap.onStats({
+      warning: false, inferMs: 10, frameBudgetMs: 41.7, now: 60_000 + AUTO_CAP_UP_WINDOW_MS + 1,
+      enhancedFps: 23, presentationFps: 24,
+    })).toBe(480);
+  });
+
   it('reset clears the override and retargets the ceiling', () => {
     const cap = new RealEsrganAutoCap(480);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 })).toBe(432);

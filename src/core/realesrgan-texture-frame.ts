@@ -24,6 +24,8 @@ const scanWGSL = `
 @group(0) @binding(1) var<storage, read_write> pixels: array<u32>;
 @group(0) @binding(2) var<storage, read_write> bounds: array<atomic<u32>, ${BOUNDS_WORDS}>;
 @group(0) @binding(3) var<storage, read> previous: array<u32>;
+@group(0) @binding(4) var sourceSampler: sampler;
+@group(0) @binding(5) var<uniform> frameSize: vec2u;
 
 fn displacement(code: u32) -> vec2i {
   if (code == 0u) { return vec2i(0); }
@@ -34,12 +36,13 @@ fn displacement(code: u32) -> vec2i {
 }
 
 fn rgbAt(pos: vec2u) -> u32 {
-  return pack4x8unorm(vec4f(textureLoad(source, pos, 0).rgb, 1.0));
+  let uv = (vec2f(pos) + vec2f(0.5)) / vec2f(frameSize);
+  return pack4x8unorm(vec4f(textureSampleLevel(source, sourceSampler, uv, 0.0).rgb, 1.0));
 }
 
 @compute @workgroup_size(${4 * SEARCH_RADIUS})
 fn search(@builtin(local_invocation_index) lane: u32) {
-  let size = textureDimensions(source);
+  let size = frameSize;
   if (any(size <= vec2u(${2 * SEARCH_RADIUS}u))) { return; }
   let code = ${4 * SEARCH_RADIUS}u - lane;
   let delta = displacement(code);
@@ -58,7 +61,7 @@ fn search(@builtin(local_invocation_index) lane: u32) {
 
 @compute @workgroup_size(16, 4)
 fn pack(@builtin(global_invocation_id) id: vec3u) {
-  let size = textureDimensions(source);
+  let size = frameSize;
   if (all(id.xy < size)) {
     pixels[id.y * size.x + id.x] = rgbAt(id.xy);
   }
@@ -74,7 +77,7 @@ fn includeRect(offset: u32, lo: vec2u, hi: vec2u, size: vec2u) {
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  let size = textureDimensions(source);
+  let size = frameSize;
   let delta = displacement(atomicLoad(&bounds[8]) & 255u);
   var repairStart = size;
   var repairEnd = vec2u(0u);
@@ -128,6 +131,9 @@ function decodeRect(words: Uint32Array, offset: number, width: number, height: n
 export class RealEsrganTextureFrame {
   static readonly readbackBytes = BOUNDS_BYTES;
   private readonly bounds: GPUBuffer;
+  private readonly frameSize: GPUBuffer;
+  private readonly inferenceWidth: number;
+  private readonly inferenceHeight: number;
   private readonly search: GPUComputePipeline;
   private readonly pipeline: GPUComputePipeline;
   private readonly pack: GPUComputePipeline | null;
@@ -147,11 +153,20 @@ export class RealEsrganTextureFrame {
   private remaining = 0;
   private readonly tracker = new LetterboxTracker();
   private presented: ContentRect | null = null;
+  private readonly cells: ContentRect[] = [];
 
-  constructor(device: PipelineGpuDevice, private readonly source: GPUTexture, denseQueue = false) {
+  constructor(
+    device: PipelineGpuDevice,
+    source: GPUTexture,
+    denseQueue = false,
+    inferenceWidth = source.width,
+    inferenceHeight = source.height,
+  ) {
+    this.inferenceWidth = inferenceWidth;
+    this.inferenceHeight = inferenceHeight;
     const history = [0, 1].map(index => device.createBuffer({
       label: `RealESRGAN packed RGB ${index}`,
-      size: source.width * source.height * 4,
+      size: inferenceWidth * inferenceHeight * 4,
       usage: GPUBufferUsage.STORAGE,
     }));
     this.bounds = device.createBuffer({
@@ -159,6 +174,12 @@ export class RealEsrganTextureFrame {
       size: BOUNDS_BYTES,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
     });
+    this.frameSize = device.createBuffer({
+      label: 'RealESRGAN scan frame size',
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.frameSize, 0, new Uint32Array([inferenceWidth, inferenceHeight, 0, 0]));
     const module = device.createShaderModule({ code: scanWGSL });
     this.pack = denseQueue ? device.createComputePipeline({
       label: 'RealESRGAN pack', layout: 'auto', compute: { module, entryPoint: 'pack' },
@@ -170,12 +191,16 @@ export class RealEsrganTextureFrame {
       label: 'RealESRGAN scan', layout: 'auto', compute: { module, entryPoint: 'main' },
     });
     const view = { binding: 0, resource: source.createView() };
+    const sampler = { binding: 4, resource: device.createSampler({ minFilter: 'linear', magFilter: 'linear' }) };
+    const sizeBinding = { binding: 5, resource: { buffer: this.frameSize } };
     this.frames = history.map((pixels, index) => {
       const destination = { binding: 1, resource: { buffer: pixels } };
       const entries = [
         view,
         { binding: 2, resource: { buffer: this.bounds } },
         { binding: 3, resource: { buffer: history[1 - index]! } },
+        sampler,
+        sizeBinding,
       ];
       return {
         pixels,
@@ -184,7 +209,7 @@ export class RealEsrganTextureFrame {
           layout: this.pipeline.getBindGroupLayout(0), entries: [...entries, destination],
         }),
         packGroup: this.pack ? device.createBindGroup({
-          layout: this.pack.getBindGroupLayout(0), entries: [view, destination],
+          layout: this.pack.getBindGroupLayout(0), entries: [view, destination, sampler, sizeBinding],
         }) : null,
       };
     });
@@ -199,7 +224,7 @@ export class RealEsrganTextureFrame {
       const pass = encoder.beginComputePass({ label: 'RealESRGAN pack' });
       pass.setPipeline(this.pack);
       pass.setBindGroup(0, frame.packGroup);
-      pass.dispatchWorkgroups(Math.ceil(this.source.width / 16), Math.ceil(this.source.height / 4));
+      pass.dispatchWorkgroups(Math.ceil(this.inferenceWidth / 16), Math.ceil(this.inferenceHeight / 4));
       pass.end();
       return true;
     }
@@ -210,7 +235,7 @@ export class RealEsrganTextureFrame {
     pass.dispatchWorkgroups(1);
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, frame.group);
-    pass.dispatchWorkgroups(Math.ceil(this.source.width / 32), Math.ceil(this.source.height / 32));
+    pass.dispatchWorkgroups(Math.ceil(this.inferenceWidth / 32), Math.ceil(this.inferenceHeight / 32));
     pass.end();
     encoder.copyBufferToBuffer(this.bounds, 0, staging, 0, BOUNDS_BYTES);
     return false;
@@ -218,7 +243,8 @@ export class RealEsrganTextureFrame {
 
   plan(words: Uint32Array): { crop: ContentRect; changed: TextureUpdate } | null {
     const plan = this.decodePlan(words);
-    const { width, height } = this.source;
+    const width = this.inferenceWidth;
+    const height = this.inferenceHeight;
     const dense = plan && isFullFrame(plan.crop, width, height) && 'x' in plan.changed
       && plan.changed.width * plan.changed.height >= width * height * 0.75;
     this.denseScans = dense ? this.denseScans + 1 : 0;
@@ -227,7 +253,8 @@ export class RealEsrganTextureFrame {
   }
 
   private decodePlan(words: Uint32Array): { crop: ContentRect; changed: TextureUpdate } | null {
-    const { width, height } = this.source;
+    const width = this.inferenceWidth;
+    const height = this.inferenceHeight;
     const content = decodeRect(words, 4, width, height);
     let crop = this.tracker.current(width, height);
     if (content && !rectCovers(crop, content)) {
@@ -250,12 +277,21 @@ export class RealEsrganTextureFrame {
     if (pan && !words[9]) return { crop, changed: pan };
     if (area.width * area.height < 4096 || words.length < BOUNDS_WORDS) return { crop, changed: area };
     const start = pan ? REPAIR_OFFSET : CHANGE_OFFSET;
-    const cells: ContentRect[] = [];
+    let count = 0;
     for (let i = start; i < start + GRID * GRID * 4; i += 4) {
-      const cell = decodeRect(words, i, width, height);
-      if (cell) cells.push(cell);
+      if (!words[i + 2]) continue;
+      const x = width - words[i]!;
+      const y = height - words[i + 1]!;
+      const cell = this.cells[count] ?? { x: 0, y: 0, width: 0, height: 0 };
+      cell.x = x;
+      cell.y = y;
+      cell.width = words[i + 2]! - x;
+      cell.height = words[i + 3]! - y;
+      this.cells[count] = cell;
+      count += 1;
     }
-    return { crop, changed: planRegions(crop, area, cells, pan) };
+    this.cells.length = count;
+    return { crop, changed: planRegions(crop, area, this.cells, pan) };
   }
 
   markPresented(crop: ContentRect | null): void {
@@ -269,5 +305,6 @@ export class RealEsrganTextureFrame {
   destroy(): void {
     for (const frame of this.frames) frame.pixels.destroy();
     this.bounds.destroy();
+    this.frameSize.destroy();
   }
 }

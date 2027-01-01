@@ -76,6 +76,8 @@ export class EnhancerStatsConsumer {
       inferMs: stats.realesrgan?.inferMs ?? null,
       frameBudgetMs: stats.frameBudgetMs ?? null,
       now: performance.now(),
+      enhancedFps: stats.realesrgan?.enhancedFps ?? null,
+      presentationFps: stats.fps,
     });
     if (step !== null) void this.deps.enqueue(() => this.applyAutoCapStep(step));
   }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -305,6 +305,27 @@ function buildExport() {
 
 function main() {
   const check = process.argv.includes('--check');
+  const cachePath = path.join(repositoryRoot, '.generated', 'realesrgan-wgsl-source.sha256');
+  const sourceHash = createHash('sha256');
+  sourceHash.update(readFileSync(modelPath));
+  sourceHash.update(readFileSync(fileURLToPath(import.meta.url)));
+  const currentHash = sourceHash.digest('hex');
+  const outputHash = () => createHash('sha256')
+    .update(readFileSync(weightsPath))
+    .update(readFileSync(metadataPath))
+    .digest('hex');
+  const readCache = () => {
+    try {
+      return readFileSync(cachePath, 'utf8').trim();
+    } catch {
+      return null;
+    }
+  };
+  if (!check && existsSync(weightsPath) && existsSync(metadataPath)
+    && readCache() === `${currentHash} ${outputHash()}`) {
+    console.log('realesrgan-wgsl: cached export is current, skipped.');
+    return;
+  }
   const { binary, metadata } = buildExport();
   if (check) {
     const hashOf = buf => createHash('sha256').update(buf).digest('hex').slice(0, 12);
@@ -321,9 +342,20 @@ function main() {
     console.log('realesrgan-wgsl export is current.');
     return;
   }
-  writeFileSync(weightsPath, binary);
-  writeFileSync(metadataPath, metadata);
-  console.log(`realesrgan-wgsl: wrote ${binary.length} bytes of weights and ${metadata.length} bytes of metadata.`);
+  let changed = false;
+  if (!existsSync(weightsPath) || !readFileSync(weightsPath).equals(binary)) {
+    writeFileSync(weightsPath, binary);
+    changed = true;
+  }
+  if (!existsSync(metadataPath) || readFileSync(metadataPath, 'utf8') !== metadata) {
+    writeFileSync(metadataPath, metadata);
+    changed = true;
+  }
+  mkdirSync(path.dirname(cachePath), { recursive: true });
+  writeFileSync(cachePath, `${currentHash} ${outputHash()}\n`);
+  console.log(changed
+    ? `realesrgan-wgsl: wrote ${binary.length} bytes of weights and ${metadata.length} bytes of metadata.`
+    : 'realesrgan-wgsl: export already current, files unchanged.');
 }
 
 const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

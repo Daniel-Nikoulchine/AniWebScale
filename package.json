@@ -50,9 +50,9 @@
     "bench:ncnn:quick": "cmake --build native/linux-host/build --target aniwebscale-ncnn-benchmark -j4 && native/linux-host/build/aniwebscale-ncnn-benchmark --warmup 2 --samples 10 --output artifacts/ncnn-vulkan-rx6750xt-benchmark.json",
     "bench:ncnn:compare": "cmake --build native/linux-host/build --target aniwebscale-ncnn-benchmark -j4 && native/linux-host/build/aniwebscale-ncnn-benchmark --warmup 2 --samples 10 --compare-cpu --output artifacts/ncnn-vulkan-rx6750xt-benchmark.json",
     "bench:ncnn:int8": "cmake --build native/linux-host/build --target aniwebscale-ncnn-benchmark -j4 && python3 bench/ncnn-int8-ab.py",
-    "bench:js": "vitest bench",
-    "bench:js:save": "cross-env ANIME4K_BENCH_WRITE=1 vitest bench",
-    "bench:js:compare": "cross-env ANIME4K_BENCH_BASELINE=artifacts/bench-baseline vitest bench",
+    "bench:js": "npm run generate:pixels-wasm && vitest bench",
+    "bench:js:save": "npm run generate:pixels-wasm && cross-env ANIME4K_BENCH_WRITE=1 vitest bench bench/compose.bench.ts bench/pipeline.bench.ts bench/pixels-kernels-wasm.bench.ts bench/pixels-wasm.bench.ts bench/tensor.bench.ts",
+    "bench:js:compare": "npm run generate:pixels-wasm && cross-env ANIME4K_BENCH_BASELINE=bench/baselines vitest bench bench/compose.bench.ts bench/pipeline.bench.ts bench/pixels-kernels-wasm.bench.ts bench/pixels-wasm.bench.ts bench/tensor.bench.ts",
     "bench:anime4k:build": "node scripts/prune-anime4k-webgpu.mjs && python3 scripts/generate-anime4k-webgpu-models.py && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright npx webpack --config tests/bench/webpack.config.cjs",
     "bench:anime4k": "npm run bench:anime4k:build && cross-env PLAYWRIGHT_BROWSERS_PATH=.tmp/ms-playwright node tests/bench/run-bench.mjs --profile 720p-1080p --iterations 20 --report artifacts/anime4k-bench-720p-1080p.json"
   },

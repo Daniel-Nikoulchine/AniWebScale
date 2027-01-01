@@ -10,7 +10,6 @@ const allCaps: InferenceInputCaps = {
   hasModelUrl: true,
   rgbaCapable: true,
   workerRgba: false,
-  readbackRgba8: true,
   primed: true,
 };
 
@@ -21,7 +20,7 @@ describe('planInferenceInput', () => {
 
   it('falls back to planar when any single native condition drops', () => {
     const keys: (keyof InferenceInputCaps)[] = [
-      'hasRunner', 'hasModelUrl', 'rgbaCapable', 'readbackRgba8', 'primed',
+      'hasRunner', 'hasModelUrl', 'rgbaCapable', 'primed',
     ];
     for (const key of keys) {
       expect(planInferenceInput({ ...allCaps, [key]: false })).toBe('planar');
@@ -34,7 +33,6 @@ describe('planInferenceInput', () => {
       hasModelUrl: true,
       rgbaCapable: false,
       workerRgba: true,
-      readbackRgba8: false,
       primed: false,
     })).toBe('worker-rgba');
     expect(planInferenceInput({

@@ -125,6 +125,11 @@ module.exports = (env, argv) => {
             'css-loader'
           ],
         },
+        {
+          test: /\.woff2$/,
+          type: 'asset/resource',
+          generator: { filename: 'fonts/[name][ext]' },
+        },
       ],
     },
     resolve: {
@@ -233,6 +238,7 @@ module.exports = (env, argv) => {
         patterns: [
           { from: '*.png', context: 'public/icons', to: 'icons', globOptions: { ignore: ['**/icon400.png'] } },
           { from: '*.webp', context: 'public/preview', to: 'preview' },
+          { from: 'src/ui/fonts/OFL.txt', to: 'fonts' },
           { from: 'public/_locales', to: '_locales' },
           ...modelCopyPatterns,
           { from: 'src/ui/*/*.html', to: '[name][ext]' },

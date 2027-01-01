@@ -80,7 +80,8 @@ SOFTWARE.
 The website uses M PLUS Rounded 1c and M PLUS 2 from the
 [M+ FONTS Project](https://github.com/coz-m/MPLUS_FONTS), licensed under the
 SIL Open Font License, Version 1.1. The license text ships with the fonts in
-`website/public/vendor/mplus/OFL.txt`.
+`website/public/vendor/mplus/OFL.txt`. The extension popup uses M PLUS Rounded 1c
+from `src/ui/fonts/` and ships the same license text as `fonts/OFL.txt`.
 
 ## Marya Morevna Demo footage
 

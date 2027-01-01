@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectVideoDiagnostics } from '../src/ui/options/diagnostics';
+import { queryTabVideos } from '../src/ui/tab-videos';
 
 const snapshot = { presentation: 'webgpu', inference: 'anime4k', mode: 'B', quality: 'M', source: { width: 640, height: 360 }, output: { width: 1920, height: 1080 }, effectiveCap: null, fps: 24, lastError: null };
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -12,14 +12,14 @@ describe('live frame diagnostics', () => {
         return options.frameId === 3 ? { videos: [snapshot] } : { videos: [{ ...snapshot, fps: 'bad' }] };
       } },
     });
-    expect(await collectVideoDiagnostics(7)).toEqual([snapshot]);
+    expect(await queryTabVideos(7)).toEqual({ reachable: true, mainFrameReachable: false, videos: [snapshot] });
   });
 
   it('finishes when a frame stops answering', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('chrome', { webNavigation: { getAllFrames: async () => [{ frameId: 0 }] }, tabs: { sendMessage: () => new Promise(() => {}) } });
-    const pending = collectVideoDiagnostics(7);
+    const pending = queryTabVideos(7);
     await vi.advanceTimersByTimeAsync(1600);
-    expect(await pending).toEqual([]);
+    expect(await pending).toEqual({ reachable: false, mainFrameReachable: false, videos: [] });
   });
 });

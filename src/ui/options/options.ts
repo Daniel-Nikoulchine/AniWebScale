@@ -32,7 +32,8 @@ import {
   setBadge,
   type CapabilityStatus,
 } from './diagnostics';
-import { buildDiagnosticsText, collectVideoDiagnostics } from './diagnostics';
+import { buildDiagnosticsText } from './diagnostics';
+import { queryTabVideos } from '../tab-videos';
 import { parseHttpOrigin } from '../../shared/runtime-messages';
 import type { NativeHostKind } from './diagnostics';
 import { requestNativeMessagingPermission } from '../../native/client';
@@ -314,7 +315,7 @@ async function initOptions(): Promise<void> {
   copyDiagnostics.addEventListener('click', async () => {
     await ensureSystemStatus().catch(() => undefined);
     const selectedTab = diagnosticTabs.find(tab => String(tab.id) === diagnosticsTab.value);
-    const videos = selectedTab?.id !== undefined ? await collectVideoDiagnostics(selectedTab.id) : [];
+    const videos = selectedTab?.id !== undefined ? (await queryTabVideos(selectedTab.id)).videos : [];
     const currentSettings = await getSettings();
     const ok = await copyText(buildDiagnosticsText({
       version: version.textContent ?? chrome.runtime.getManifest().version,

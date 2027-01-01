@@ -6,7 +6,7 @@
     "message": "KI-Skalierung | GPU-intensiv"
   },
   "allowSiteAccess": {
-    "message": "Diese Website erlauben"
+    "message": "Erlauben"
   },
   "allowed": {
     "message": "Erlaubt"
@@ -455,12 +455,6 @@
   "removedSite": {
     "message": "Entfernt: {site}"
   },
-  "removingSiteAccess": {
-    "message": "Website-Zugriff wird entfernt..."
-  },
-  "requestingSiteAccess": {
-    "message": "Website-Zugriff wird angefragt..."
-  },
   "resetConfirm": {
     "message": "Alle Einstellungen auf Standard zurücksetzen?"
   },
@@ -494,9 +488,6 @@
   "settingsSavedApplied": {
     "message": "Einstellungen gespeichert und angewendet."
   },
-  "settingsSavedNotApplied": {
-    "message": "Einstellungen gespeichert, konnten aber nicht angewendet werden."
-  },
   "setupComplete": {
     "message": "Einrichtung abgeschlossen. Dieser Tab kann geschlossen werden."
   },
@@ -506,38 +497,14 @@
   "siteAccessChangeFailed": {
     "message": "Website-Zugriff konnte nicht geändert werden."
   },
-  "siteAccessCheckFailed": {
-    "message": "Website-Zugriff konnte nicht geprüft werden."
-  },
-  "siteAccessGranted": {
-    "message": "Auf {site} erlaubt."
-  },
-  "siteAccessGrantedReload": {
-    "message": "Website-Zugriff erteilt. Lade die Seite neu, um AniWebScale zu aktivieren."
-  },
   "siteAccessMissing": {
-    "message": "Auf {site} noch nicht erlaubt."
+    "message": "Auf {site} noch nicht erlaubt"
   },
   "siteAccessNotGranted": {
     "message": "Website-Zugriff wurde nicht erteilt."
   },
-  "siteAccessReady": {
-    "message": "Website-Zugriff erteilt. AniWebScale ist hier bereit."
-  },
   "siteAccessRemoveFailed": {
     "message": "Website-Zugriff wurde nicht entfernt."
-  },
-  "siteAccessRemoved": {
-    "message": "Website-Zugriff entfernt. Lade die Seite neu, um die Bereinigung abzuschließen."
-  },
-  "siteAccessUnavailable": {
-    "message": "Auf dieser Seite ist kein Website-Zugriff möglich."
-  },
-  "siteAccessUnavailableAction": {
-    "message": "Nicht verfügbar"
-  },
-  "siteAccessViaAllowAll": {
-    "message": "Auf jeder Seite erlaubt."
   },
   "sitePermissions": {
     "message": "Website-Berechtigungen"
@@ -782,20 +749,8 @@
   "realesrganCap1080": {
     "message": "1080p · Hohe Details"
   },
-  "advancedModeQuality": {
-    "message": "Modus und Qualität"
-  },
-  "backToSimpleSelection": {
-    "message": "← Zurück zur einfachen Auswahl"
-  },
-  "enhancementView": {
-    "message": "Ansicht"
-  },
   "enhancementViewAdvanced": {
     "message": "Erweitert"
-  },
-  "enhancementViewSimple": {
-    "message": "Einfach"
   },
   "imageEnhancement": {
     "message": "Bildverbesserung"
@@ -807,7 +762,7 @@
     "message": "Ausgewogen"
   },
   "profileCustomDescription": {
-    "message": "Eigene Einstellung aus Erweitert. Wähle hier ein Profil oder wechsle zu Erweitert, um sie anzupassen."
+    "message": "Eigene Einstellung. Wähle ein Profil oder öffne „Erweitert“, um sie anzupassen."
   },
   "profileStrong": {
     "message": "Stark"
@@ -873,7 +828,7 @@
     "message": "Die Verbesserung startet mit der Vollbildtaste des Players und endet, wenn du das Vollbild verlässt."
   },
   "popupAlt": {
-    "message": "AniWebScale-Popup mit Website-Zugriff, Ansicht und Verbesserungsmodus"
+    "message": "AniWebScale-Popup mit dem Status der aktuellen Website und drei Verbesserungsprofilen"
   },
   "reqTitle": {
     "message": "Läuft es auf<br>deinem PC?"
@@ -994,5 +949,83 @@
   },
   "previewFootageChanges": {
     "message": "zugeschnitten und skaliert"
+  },
+  "popupStatusLabel": {
+    "message": "Status auf dieser Seite"
+  },
+  "popupOffTitle": {
+    "message": "Ausgeschaltet"
+  },
+  "popupOffDetail": {
+    "message": "Schalte AniWebScale oben mit dem Schalter ein."
+  },
+  "popupUnavailableTitle": {
+    "message": "Auf dieser Seite nicht verfügbar"
+  },
+  "popupUnavailableDetail": {
+    "message": "Öffne eine Website mit einem Video."
+  },
+  "popupAllowDetail": {
+    "message": "AniWebScale braucht deine Erlaubnis, um Videos hier zu verbessern."
+  },
+  "popupModeOffTitle": {
+    "message": "Bildverbesserung ist aus"
+  },
+  "popupModeOffDetail": {
+    "message": "Wähle unten ein Profil, um sie einzuschalten."
+  },
+  "popupCheckingTitle": {
+    "message": "{site} wird geprüft..."
+  },
+  "popupCheckingDetail": {
+    "message": "Sucht nach Videos auf dieser Seite."
+  },
+  "popupReloadTitle": {
+    "message": "Lade die Seite neu"
+  },
+  "popupReloadDetail": {
+    "message": "AniWebScale ist hier erlaubt und startet nach dem Neuladen."
+  },
+  "popupReloadAction": {
+    "message": "Seite neu laden"
+  },
+  "popupRunningTitle": {
+    "message": "Läuft gerade: {name}"
+  },
+  "popupStartingTitle": {
+    "message": "Startet..."
+  },
+  "popupStartingDetail": {
+    "message": "Das verbesserte Bild erscheint gleich."
+  },
+  "popupFailedTitle": {
+    "message": "Der letzte Start ist fehlgeschlagen"
+  },
+  "popupReadyTitle": {
+    "message": "Bereit auf {site}"
+  },
+  "popupReadyDetail": {
+    "message": "Schalte das Video in den Vollbildmodus, dann startet die Verbesserung."
+  },
+  "popupNoVideoDetail": {
+    "message": "Noch kein Video gefunden. Starte eins und wechsle ins Vollbild."
+  },
+  "settingsSavedForNextVideo": {
+    "message": "Gespeichert. Gilt ab dem nächsten Video."
+  },
+  "gpuLoadLow": {
+    "message": "Geringe GPU-Last"
+  },
+  "gpuLoadHigh": {
+    "message": "Hohe GPU-Last"
+  },
+  "gpuLoadVeryHigh": {
+    "message": "Sehr hohe GPU-Last"
+  },
+  "popupRemovedTitle": {
+    "message": "Zugriff entfernt"
+  },
+  "popupRemovedDetail": {
+    "message": "AniWebScale bleibt auf dieser Seite aktiv, bis du sie neu lädst."
   }
 }

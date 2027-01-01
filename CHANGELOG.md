@@ -4,6 +4,14 @@
 
 ### Changed
 
+- The popup opens with one status line for the current site: access missing,
+  ready, running, failed or turned off. It explains that enhancement starts in
+  fullscreen and offers the matching action.
+- Allowing a site activates every open tab of that site, even when the popup
+  closes during the browser prompt. A badge marks tabs that need a reload, and
+  the popup keeps a reload button visible after access is removed.
+- Popup and onboarding show the GPU load of each profile and keep the advanced
+  controls in a collapsible section.
 - The comparison preview in onboarding and settings shows freely licensed
   footage from the Marya Morevna Demo, with credit.
 - Anime4K offers six modes instead of nine. A+A, B+B and C+A now run the

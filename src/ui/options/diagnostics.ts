@@ -1,6 +1,6 @@
 import { NATIVE_PROTOCOL_VERSION } from '../../native/protocol';
 import { hasNativeMessagingPermission, NativeMessagingClient, createRequestId } from '../../native/client';
-import { parseVideoDiagnosticsReply, type VideoDiagnostics } from '../../shared/video-diagnostics';
+import type { VideoDiagnostics } from '../../shared/video-diagnostics';
 import type { Anime4KWebExtSettings } from '../../types';
 import { message } from '../i18n';
 import { log } from '../../utils/logger';
@@ -197,24 +197,4 @@ export function buildDiagnosticsText(info: DiagnosticsSnapshot): string {
     }
   }
   return lines.join('\n');
-}
-
-export async function collectVideoDiagnostics(tabId: number): Promise<VideoDiagnostics[]> {
-  const frames = await chrome.webNavigation.getAllFrames({ tabId }).catch(error => { log.debug('[Diagnostics] Frame enumeration failed', error); return null; });
-  const frameIds = frames?.map(frame => frame.frameId) ?? [0];
-  const replies = await Promise.all(frameIds.map(async frameId => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const reply: unknown = await Promise.race([
-        chrome.tabs.sendMessage(tabId, { type: 'ANIME4K_DIAGNOSTICS' }, { frameId }),
-        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
-      ]);
-      return parseVideoDiagnosticsReply(reply);
-    } catch {
-      return [];
-    } finally {
-      clearTimeout(timer);
-    }
-  }));
-  return replies.flat();
 }

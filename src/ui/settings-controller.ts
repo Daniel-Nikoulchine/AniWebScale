@@ -4,6 +4,8 @@ import { normalizeSettingChange } from '../utils/settings';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { applySettings, type SettingsApplyResult, type SettingsUpdate } from '../utils/settings-change';
 
+export type StatusTone = 'info' | 'error';
+
 export interface RenderControlElements {
   mode: HTMLSelectElement;
   quality: HTMLSelectElement;
@@ -81,7 +83,7 @@ interface SettingsControllerOptions {
   collectSettings?: () => SettingsUpdate;
   getLocalSettings?: () => Partial<LocalSettings>;
   onChange?: () => void;
-  showStatus: (text: string) => void;
+  showStatus: (text: string, tone?: StatusTone) => void;
   appliedFor?: (update: SettingsUpdate) => string | undefined;
   messages: () => SettingsStatusMessages;
 }
@@ -109,7 +111,7 @@ export function createSettingsController(options: SettingsControllerOptions): Se
 
     if (result === 'failed') for (const key of submittedKeys) dirtyKeys.add(key);
     const messages = options.messages();
-    if (result === 'failed') options.showStatus(messages.failed);
+    if (result === 'failed') options.showStatus(messages.failed, 'error');
     else if (result === 'saved-not-applied') options.showStatus(messages.savedNotApplied);
     else options.showStatus(options.appliedFor?.(update) ?? messages.applied);
     return result;

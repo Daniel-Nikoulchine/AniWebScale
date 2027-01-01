@@ -3,7 +3,6 @@ import '../common-vars.css';
 import '../form-controls.css';
 import './popup.css';
 import { getSettings } from '../../utils/settings';
-import type { Anime4KWebExtSettings } from '../../types';
 import { subscribeRenderSettings } from '../../utils/settings-change';
 import {
   describeSiteAccess,
@@ -11,32 +10,46 @@ import {
   grantSiteAccess,
   revokeSiteAccess,
 } from '../../site-access';
+import { isProcessingEnabled } from '../../shared/presets';
+import type { Anime4KWebExtSettings, EnhancementMode } from '../../types';
 import { renderEnhancementSelects, renderToggle } from '../enhancement-controls';
 import { createModeUiUpdater } from '../mode-ui';
 import '../theme-manager';
 import { localizeDocument, message, initI18n } from '../i18n';
-import { collectRenderSettings, createSettingsController, syncRenderSettings } from '../settings-controller';
+import { queryTabVideos, type TabVideos } from '../tab-videos';
+import { derivePopupStatus, type PopupSite, type PopupStatus } from './popup-status';
+import { collectRenderSettings, createSettingsController, syncRenderSettings, type StatusTone } from '../settings-controller';
 import { log } from '../../utils/logger';
 import { requestNativeMessagingPermission } from '../../native/client';
 
-interface SiteAccessSnapshot {
+const TAB_REFRESH_INTERVAL_MS = 1000;
+
+interface ActiveSite extends PopupSite {
   tabId: number;
   url: string;
-  access: 'own' | 'broad' | 'none';
   playerPatterns: string[];
 }
 
-async function inspectSiteAccess(): Promise<SiteAccessSnapshot | null> {
+async function inspectActiveTab(known: ActiveSite | null): Promise<{ site: ActiveSite | null; videos: TabVideos | null }> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const status = await describeSiteAccess(tab?.url);
-  if (tab?.id === undefined || !tab.url || !status) return null;
-  const playerPatterns = status.access === 'none' ? await getPlayerFrameOrigins(tab.id) : [];
-  return { tabId: tab.id, url: tab.url, access: status.access, playerPatterns };
+  const url = tab?.url ?? (known && known.tabId === tab?.id ? known.url : undefined);
+  const siteAccess = await describeSiteAccess(url);
+  if (tab?.id === undefined || !url || !siteAccess) return { site: null, videos: null };
+  const { access } = siteAccess;
+  const site: ActiveSite = {
+    tabId: tab.id,
+    url,
+    host: new URL(url).host,
+    access,
+    playerPatterns: access === 'none' ? await getPlayerFrameOrigins(tab.id) : [],
+  };
+  const videos = await queryTabVideos(tab.id);
+  return { site, videos: !videos.reachable && tab.status === 'loading' ? null : videos };
 }
 
 async function initPopup(): Promise<void> {
   const settingsPromise = getSettings();
-  const siteAccessPromise = inspectSiteAccess();
+  const initialInspection = inspectActiveTab(null);
   await initI18n();
   localizeDocument();
 
@@ -55,84 +68,109 @@ async function initPopup(): Promise<void> {
   );
   const openOptions = document.getElementById('open-options') as HTMLButtonElement;
   const status = document.getElementById('status') as HTMLDivElement;
-  const version = document.getElementById('version') as HTMLSpanElement;
-  const siteAccessCard = document.getElementById('site-access-card') as HTMLElement;
-  const siteAccessSummary = document.getElementById('site-access-summary') as HTMLElement;
-  const siteAccessButton = document.getElementById('site-access') as HTMLButtonElement;
+  const statusCard = document.getElementById('status-card') as HTMLElement;
+  const statusTitle = document.getElementById('status-title') as HTMLElement;
+  const statusDetail = document.getElementById('status-detail') as HTMLElement;
+  const statusAction = document.getElementById('status-action') as HTMLButtonElement;
+  const revokeAccess = document.getElementById('revoke-access') as HTMLButtonElement;
+  const enhancementSection = document.getElementById('enhancement-section') as HTMLElement;
   const nativeWarning = document.getElementById('native-warning') as HTMLElement;
 
-
-  let activeSite: SiteAccessSnapshot | null = null;
-
-  const renderSiteAccess = (snapshot: SiteAccessSnapshot | null): void => {
-    if (!snapshot) {
-      activeSite = null;
-      siteAccessCard.dataset.state = 'unavailable';
-      siteAccessSummary.textContent = message('siteAccessUnavailable', 'Site access is unavailable on this page.');
-      siteAccessButton.style.display = '';
-      siteAccessButton.disabled = true;
-      siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
-      return;
-    }
-    activeSite = snapshot;
-    siteAccessCard.dataset.state = snapshot.access === 'none' ? 'missing' : 'granted';
-    siteAccessSummary.textContent = snapshot.access === 'own'
-      ? message('siteAccessGranted', 'Allowed on {site}.', { site: new URL(snapshot.url).host })
-      : snapshot.access === 'broad'
-        ? message('siteAccessViaAllowAll', 'Allowed on every site.')
-        : message('siteAccessMissing', 'Not allowed on {site} yet.', { site: new URL(snapshot.url).host });
-    siteAccessButton.style.display = '';
-    siteAccessButton.textContent = snapshot.access === 'own'
-      ? message('removeSiteAccess', 'Remove access')
-      : snapshot.access === 'broad'
-        ? message('removeAllowAllSiteAccess', 'Remove allow-all access')
-        : message('allowSiteAccess', 'Allow this site');
-    siteAccessButton.disabled = false;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  const showStatus = (text: string, tone: StatusTone = 'info'): void => {
+    status.textContent = text;
+    status.dataset.tone = tone;
+    clearTimeout(statusTimer);
+    if (tone === 'info') statusTimer = setTimeout(() => { status.textContent = ''; }, 3000);
   };
 
-  const refreshSiteAccess = async (): Promise<void> => {
-    renderSiteAccess(await inspectSiteAccess());
+  let activeSite: ActiveSite | null = null;
+  let tabVideos: TabVideos | null = null;
+  let changingAccess = false;
+  let tabInspected = false;
+  let pendingAction: PopupStatus['action'] = null;
+
+  const setText = (element: HTMLElement, text: string): void => {
+    if (element.textContent !== text) element.textContent = text;
   };
 
-  siteAccessButton.addEventListener('click', async () => {
-    if (!activeSite) return;
-    const selected = activeSite;
-    siteAccessButton.disabled = true;
-    status.textContent = selected.access === 'none'
-      ? message('requestingSiteAccess', 'Requesting site access...')
-      : message('removingSiteAccess', 'Removing site access...');
+  const renderStatusCard = (): void => {
+    enhancementSection.inert = !extensionEnabled.checked;
+    if (!tabInspected) return;
+    const current = derivePopupStatus({
+      enabled: extensionEnabled.checked,
+      processing: isProcessingEnabled(mode.value as EnhancementMode),
+      site: activeSite,
+      tab: tabVideos,
+    });
+    pendingAction = current.action;
+    statusCard.dataset.tone = current.tone;
+    setText(statusTitle, current.title);
+    setText(statusDetail, current.detail);
+    statusAction.hidden = current.action === null;
+    statusAction.disabled = changingAccess;
+    setText(statusAction, current.action === 'reload'
+      ? message('popupReloadAction', 'Reload page')
+      : message('allowSiteAccess', 'Allow'));
+    revokeAccess.hidden = !extensionEnabled.checked || !activeSite || activeSite.access === 'none';
+    revokeAccess.disabled = changingAccess;
+    setText(revokeAccess, activeSite?.access === 'broad'
+      ? message('removeAllowAllSiteAccess', 'Remove allow-all access')
+      : message('removeSiteAccess', 'Remove access'));
+  };
+
+  let tabRevision = 0;
+  const refreshTab = async (inspection = inspectActiveTab(activeSite)): Promise<void> => {
+    const revision = ++tabRevision;
+    const inspected = await inspection;
+    if (revision !== tabRevision) return;
+    activeSite = inspected.site;
+    tabVideos = inspected.videos;
+    tabInspected = true;
+    renderStatusCard();
+  };
+
+  const changeSiteAccess = async (change: () => Promise<void>): Promise<void> => {
+    changingAccess = true;
+    renderStatusCard();
     try {
-      if (selected.access === 'none') {
-        const outcome = await grantSiteAccess(
-          { id: selected.tabId, url: selected.url },
-          selected.playerPatterns,
-        );
-        status.textContent = outcome === 'injected'
-          ? message('siteAccessReady', 'Site access granted. AniWebScale is ready here.')
-          : outcome === 'reload-required'
-            ? message('siteAccessGrantedReload', 'Site access granted. Reload the page to activate AniWebScale.')
-            : message('siteAccessNotGranted', 'Site access was not granted.');
-      } else {
-        const changed = await revokeSiteAccess(selected.url);
-        status.textContent = changed
-          ? message('siteAccessRemoved', 'Site access removed. Reload the page to finish cleanup.')
-          : message('siteAccessRemoveFailed', 'Site access was not removed.');
-      }
+      await change();
     } catch (error) {
       log.error('[AniWebScale] Could not change site access:', error);
-      status.textContent = error instanceof Error
-        ? error.message
-        : message('siteAccessChangeFailed', 'Could not change site access.');
+      showStatus(message('siteAccessChangeFailed', 'Could not change site access.'), 'error');
     } finally {
-      await refreshSiteAccess().catch(error => {
-        log.warn('[AniWebScale] Could not refresh site access state:', error);
-        siteAccessButton.disabled = false;
-      });
+      changingAccess = false;
+      renderStatusCard();
+      await refreshTab().catch(error => log.warn('[AniWebScale] Could not refresh site access state:', error));
     }
+  };
+
+  statusAction.addEventListener('click', () => {
+    const selected = activeSite;
+    if (!selected) return;
+    if (pendingAction === 'reload') {
+      tabVideos = null;
+      renderStatusCard();
+      void chrome.tabs.reload(selected.tabId);
+      return;
+    }
+    void changeSiteAccess(async () => {
+      const outcome = await grantSiteAccess({ id: selected.tabId, url: selected.url }, selected.playerPatterns);
+      if (outcome === 'denied') showStatus(message('siteAccessNotGranted', 'Site access was not granted.'), 'error');
+    });
   });
 
-  version.textContent = chrome.runtime.getManifest().version;
-  const updateModeUi = createModeUiUpdater({
+  revokeAccess.addEventListener('click', () => {
+    const selected = activeSite;
+    if (!selected) return;
+    void changeSiteAccess(async () => {
+      if (!await revokeSiteAccess(selected.url)) {
+        showStatus(message('siteAccessRemoveFailed', 'Site access was not removed.'), 'error');
+      }
+    });
+  });
+
+  const updateModeControls = createModeUiUpdater({
     mode,
     quality,
     backend,
@@ -141,6 +179,10 @@ async function initPopup(): Promise<void> {
     nativeWarning,
     mixedView,
   });
+  const updateModeUi = (): void => {
+    updateModeControls();
+    renderStatusCard();
+  };
   enhancementRoot.addEventListener('mixedviewchange', updateModeUi);
 
   function applyPopupSettings(settings: Partial<Anime4KWebExtSettings>): void {
@@ -150,26 +192,17 @@ async function initPopup(): Promise<void> {
     updateModeUi();
   }
 
-  const initialSettings = await settingsPromise;
-  applyPopupSettings(initialSettings);
-  subscribeRenderSettings(settings => {
-    applyPopupSettings(settings);
-  });
-  void siteAccessPromise.then(renderSiteAccess, error => {
-    log.warn('[AniWebScale] Could not inspect site access:', error);
-    siteAccessCard.dataset.state = 'unavailable';
-    siteAccessSummary.textContent = message('siteAccessCheckFailed', 'Site access could not be checked.');
-    siteAccessButton.textContent = message('siteAccessUnavailableAction', 'Unavailable');
-    siteAccessButton.disabled = true;
-  });
+  applyPopupSettings(await settingsPromise);
+  subscribeRenderSettings(applyPopupSettings);
 
-
-  let statusTimer: ReturnType<typeof setTimeout> | undefined;
-  const showStatus = (text: string): void => {
-    status.textContent = text;
-    clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => { status.textContent = ''; }, 3000);
+  const pollTab = async (inspection?: ReturnType<typeof inspectActiveTab>): Promise<void> => {
+    if (!changingAccess) {
+      await refreshTab(inspection).catch(error => log.warn('[AniWebScale] Could not inspect the active tab:', error));
+    }
+    setTimeout(() => { void pollTab(); }, TAB_REFRESH_INTERVAL_MS);
   };
+  void pollTab(initialInspection);
+
   let pendingToggleStatus: string | undefined;
   extensionEnabled.addEventListener('change', () => {
     pendingToggleStatus = extensionEnabled.checked
@@ -193,7 +226,7 @@ async function initPopup(): Promise<void> {
     messages: () => ({
       saving: message('saving', 'Saving...'),
       applied: message('settingsSavedApplied', 'Settings saved and applied.'),
-      savedNotApplied: message('settingsSavedNotApplied', 'Settings saved, but could not be applied.'),
+      savedNotApplied: message('settingsSavedForNextVideo', 'Saved. Applies to the next video.'),
       failed: message('settingsSaveFailed', 'Could not save settings.'),
     }),
   });

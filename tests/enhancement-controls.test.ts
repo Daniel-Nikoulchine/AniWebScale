@@ -140,32 +140,27 @@ describe('enhancement selects', () => {
     expect(settings).toMatchObject({ realesrganCapHeight: 2160 });
   });
 
-  it('renders the mixed view with simple profiles first and advanced controls behind the switch', () => {
+  it('renders the mixed view with simple profiles first and advanced controls behind a disclosure', () => {
     const root = document.createElement('div');
-    const controls = renderEnhancementSelects(root, 'A', { mixedView: true });
+    const controls = renderEnhancementSelects(root, 'A', { mixedView: true, includeStatistics: true });
     const profileButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.mixed-profile-button'));
     expect(profileButtons.map(button => button.textContent)).toEqual(['Balanced', 'Strong', 'AI Max']);
     expect(profileButtons[0].classList.contains('active')).toBe(true);
     expect(profileButtons[0].getAttribute('aria-pressed')).toBe('true');
     expect(profileButtons[1].getAttribute('aria-pressed')).toBe('false');
-    const viewButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-view]'));
-    expect(viewButtons).toHaveLength(2);
-    expect(viewButtons[0].closest('.mixed-view-segments')).not.toBeNull();
-    expect(root.querySelector('.mixed-simple-view')?.classList.contains('mixed-hidden')).toBe(false);
-    expect(root.querySelector('.mixed-advanced-view')?.classList.contains('mixed-hidden')).toBe(true);
-    expect(controls.mode.closest('.mixed-advanced-view')).not.toBeNull();
+    expect(profileButtons.map(button => button.querySelector('.gpu-load')?.getAttribute('aria-label'))).toEqual([
+      'Low GPU load', 'High GPU load', 'Very high GPU load',
+    ]);
+    const advanced = root.querySelector('details')!;
+    expect(advanced.open).toBe(false);
     expect(controls.mixedView?.isAdvanced()).toBe(false);
-    expect(controls.statistics?.closest('.mixed-advanced-view')).not.toBeNull();
-    expect(root.querySelector('.mixed-simple-view')?.contains(controls.statistics as Node)).toBe(false);
+    for (const control of [controls.mode, controls.quality, controls.backend, controls.realesrganCap, controls.statistics]) {
+      expect(advanced.contains(control as Node)).toBe(true);
+    }
+    expect(profileButtons.some(button => advanced.contains(button))).toBe(false);
 
-    root.querySelector<HTMLButtonElement>('[data-view="advanced"]')?.click();
-    expect(root.querySelector('.mixed-simple-view')?.classList.contains('mixed-hidden')).toBe(true);
-    expect(root.querySelector('.mixed-advanced-view')?.classList.contains('mixed-hidden')).toBe(false);
+    advanced.open = true;
     expect(controls.mixedView?.isAdvanced()).toBe(true);
-
-    root.querySelector<HTMLButtonElement>('.mixed-back-button')?.click();
-    expect(root.querySelector('.mixed-simple-view')?.classList.contains('mixed-hidden')).toBe(false);
-    expect(controls.mixedView?.isAdvanced()).toBe(false);
   });
 
   it('selects mixed profiles as fixed mode and quality pairs', () => {
@@ -207,11 +202,11 @@ describe('enhancement selects', () => {
     controls.quality.value = 'UL';
     refresh();
     expect(root.querySelector('.mixed-profile-button.active')).toBeNull();
-    expect(controls.description.textContent).toContain('Custom setting from Advanced.');
+    expect(controls.description.textContent).toContain('Custom setting.');
 
-    root.querySelector<HTMLButtonElement>('[data-view="advanced"]')?.click();
+    root.querySelector('details')!.open = true;
     refresh();
-    expect(controls.description.textContent).not.toContain('Custom setting from Advanced.');
+    expect(controls.description.textContent).not.toContain('Custom setting.');
     expect(controls.description.textContent).toContain('softer Anime4K B chain twice');
   });
 

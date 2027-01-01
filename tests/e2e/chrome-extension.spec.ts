@@ -125,7 +125,7 @@ test.beforeEach(async ({ extensionContext, extensionPage }) => {
   await waitForExtension(extensionContext, extensionPage);
 });
 
-test('injects into same-origin and CORS videos without mutating their sources', async ({ extensionPage: page }) => {
+test('injects into same-origin and CORS videos without mutating their sources or showing idle overlays', async ({ extensionPage: page }) => {
   await expect(page.locator('video[data-anime4k-video-id]')).toHaveCount(3);
   await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(3);
   await expect.poll(() => page.locator('#same-video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(320);
@@ -151,8 +151,8 @@ test('injects into same-origin and CORS videos without mutating their sources', 
     sameAttribute: '/fixture.webm',
     corsAttribute: 'http://127.0.0.1:4174/fixture.webm',
     corsMode: 'anonymous',
-    sameHostDisplay: 'block',
-    corsHostDisplay: 'block',
+    sameHostDisplay: 'none',
+    corsHostDisplay: 'none',
     smallHostDisplay: 'none',
   });
   await expect(page.locator('.anime4k-button')).toHaveCount(0);
@@ -237,7 +237,7 @@ test('presents enhancement modes with readable names and relevant controls', asy
     expect(await mode.locator('option').evaluateAll((options) =>
       options.every((option) => (option as HTMLOptionElement).title.length > 0),
     )).toBe(true);
-    await popup.locator('[data-view="advanced"]').click();
+    await popup.locator('.mixed-advanced > summary').click();
     await expect(popup.locator('#extension-enabled')).toBeChecked();
     await expect(popup.getByText('make every frame sparkle', { exact: true })).toHaveCount(0);
     await expect(popup.locator('.badge')).toHaveCount(0);
@@ -371,7 +371,7 @@ test('global popup toggle immediately disables and re-enables video management',
   const popup = await extensionContext.newPage();
   await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html`);
   const toggle = popup.locator('#extension-enabled');
-  const toggleRow = popup.locator('.status-card label.ui-toggle');
+  const toggleRow = popup.locator('#extension-toggle label.ui-toggle');
   try {
     await expect(toggle).toBeChecked();
     await toggleRow.click();
@@ -389,6 +389,38 @@ test('global popup toggle immediately disables and re-enables video management',
       await expect(popup.locator('#status')).toHaveText('Extension enabled.');
     }
     await popup.close();
+  }
+});
+
+test('popup reports the live state of the video tab and the matching next step', async ({
+  extensionContext,
+  extensionPage: page,
+}) => {
+  await setExtensionSettings(extensionContext, { extensionEnabled: true });
+  await page.goto('/media.html');
+  await expect(page.locator(OVERLAY_SELECTOR)).toHaveCount(3);
+
+  const popup = await extensionContext.newPage();
+  try {
+    await popup.addInitScript(() => {
+      const queryTabs = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = (async () => (await queryTabs({})).filter(tab => tab.url?.endsWith('/media.html'))) as typeof chrome.tabs.query;
+    });
+    await popup.goto(`chrome-extension://${EXTENSION_ID}/popup.html`);
+    const card = popup.locator('#status-card');
+    await expect(card).toHaveAttribute('data-tone', 'ready');
+    await expect(popup.locator('#status-title')).toHaveText(`Ready on ${new URL(page.url()).host}`);
+    await expect(popup.locator('#status-detail')).toContainText('fullscreen');
+    await expect(popup.locator('#status-action')).toBeHidden();
+    await expect(popup.locator('#revoke-access')).toBeVisible();
+
+    await popup.locator('#extension-toggle label.ui-toggle').click();
+    await expect(card).toHaveAttribute('data-tone', 'off');
+    await expect(popup.locator('#enhancement-section')).toHaveAttribute('inert', '');
+    await expect(popup.locator('#revoke-access')).toBeHidden();
+  } finally {
+    await popup.close();
+    await setExtensionSettings(extensionContext, { extensionEnabled: true });
   }
 });
 

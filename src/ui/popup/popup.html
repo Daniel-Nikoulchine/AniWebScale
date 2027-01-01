@@ -15,8 +15,8 @@
         </div>
         <div class="brand-copy">
           <h1>AniWebScale</h1>
-          <span id="version" class="version"></span>
         </div>
+        <div id="extension-toggle" class="power-switch" title="Extension enabled" data-i18n-title="extensionEnabled"></div>
         <button
           id="open-options"
           class="gear-button"
@@ -31,33 +31,18 @@
         </button>
       </header>
 
-      <section class="status-card" aria-label="Extension status">
-        <div id="extension-toggle"></div>
-
-        <div
-          id="site-access-card"
-          class="site-access"
-          data-state="unavailable"
-          aria-labelledby="site-access-title"
-        >
-          <div>
-            <strong id="site-access-title" data-i18n="websiteAccess"
-              >Website access</strong
-            >
-            <small id="site-access-summary"
-              >Checking access for this site...</small
-            >
-          </div>
-          <button id="site-access" class="secondary" type="button" disabled data-i18n="statusChecking">
-            Checking...
-          </button>
+      <section id="status-card" class="status-card" data-tone="neutral" aria-label="Status on this page" data-i18n-aria-label="popupStatusLabel">
+        <div class="status-text" aria-live="polite">
+          <strong id="status-title" data-i18n="statusChecking">Checking...</strong>
+          <p id="status-detail"></p>
         </div>
+        <button id="status-action" class="status-action" type="button" hidden></button>
+        <button id="revoke-access" class="text-button" type="button" hidden></button>
       </section>
 
-      <section class="enhancement-section">
+      <section id="enhancement-section" class="enhancement-section">
         <div id="enhancement-controls"></div>
       </section>
-
 
       <p
         id="native-warning"

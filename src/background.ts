@@ -13,6 +13,7 @@ import {
 } from './site-access';
 import { shouldReopenOnboarding } from './shared/onboarding-gating';
 import { RENDER_SETTING_KEYS } from './utils/settings-change';
+import { activateGrantedTabs } from './background/site-access-activation';
 import { NativeSession } from './background/native-session';
 import { createRealEsrganHttpInfoHandler } from './background/realesrgan-http-info';
 import { log } from './utils/logger';
@@ -275,10 +276,13 @@ chrome.runtime.onInstalled.addListener(details => {
   void syncStartupSiteAccess();
 });
 
-chrome.permissions.onAdded.addListener(() => {
-  void updateSiteAccess().catch(error => {
-    log.warn('[Site access] Could not register scripts for newly granted access.', error);
-  });
+chrome.permissions.onAdded.addListener(permissions => {
+  runBackgroundTask((async () => {
+    await updateSiteAccess().catch(error => {
+      log.warn('[Site access] Could not register scripts for newly granted access.', error);
+    });
+    await activateGrantedTabs(grantedHttpPatterns(permissions.origins));
+  })(), 'activating newly granted tabs');
 });
 
 chrome.permissions.onRemoved.addListener(() => {

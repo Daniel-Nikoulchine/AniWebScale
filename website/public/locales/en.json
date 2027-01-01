@@ -6,7 +6,7 @@
     "message": "AI upscaling | GPU intensive"
   },
   "allowSiteAccess": {
-    "message": "Allow this site"
+    "message": "Allow"
   },
   "allowed": {
     "message": "Allowed"
@@ -455,12 +455,6 @@
   "removedSite": {
     "message": "Removed {site}"
   },
-  "removingSiteAccess": {
-    "message": "Removing site access..."
-  },
-  "requestingSiteAccess": {
-    "message": "Requesting site access..."
-  },
   "resetConfirm": {
     "message": "Reset all settings to defaults?"
   },
@@ -494,9 +488,6 @@
   "settingsSavedApplied": {
     "message": "Settings saved and applied."
   },
-  "settingsSavedNotApplied": {
-    "message": "Settings saved, but could not be applied."
-  },
   "setupComplete": {
     "message": "Setup complete. You can close this tab."
   },
@@ -506,38 +497,14 @@
   "siteAccessChangeFailed": {
     "message": "Could not change site access."
   },
-  "siteAccessCheckFailed": {
-    "message": "Site access could not be checked."
-  },
-  "siteAccessGranted": {
-    "message": "Allowed on {site}."
-  },
-  "siteAccessGrantedReload": {
-    "message": "Site access granted. Reload the page to activate AniWebScale."
-  },
   "siteAccessMissing": {
-    "message": "Not allowed on {site} yet."
+    "message": "Not allowed on {site} yet"
   },
   "siteAccessNotGranted": {
     "message": "Site access was not granted."
   },
-  "siteAccessReady": {
-    "message": "Site access granted. AniWebScale is ready here."
-  },
   "siteAccessRemoveFailed": {
     "message": "Site access was not removed."
-  },
-  "siteAccessRemoved": {
-    "message": "Site access removed. Reload the page to finish cleanup."
-  },
-  "siteAccessUnavailable": {
-    "message": "Site access is unavailable on this page."
-  },
-  "siteAccessUnavailableAction": {
-    "message": "Unavailable"
-  },
-  "siteAccessViaAllowAll": {
-    "message": "Allowed on every site."
   },
   "sitePermissions": {
     "message": "Website permissions"
@@ -782,20 +749,8 @@
   "realesrganCap1080": {
     "message": "1080p · High detail"
   },
-  "advancedModeQuality": {
-    "message": "Mode and quality"
-  },
-  "backToSimpleSelection": {
-    "message": "← Back to simple selection"
-  },
-  "enhancementView": {
-    "message": "View"
-  },
   "enhancementViewAdvanced": {
     "message": "Advanced"
-  },
-  "enhancementViewSimple": {
-    "message": "Simple"
   },
   "imageEnhancement": {
     "message": "Image enhancement"
@@ -807,7 +762,7 @@
     "message": "Balanced"
   },
   "profileCustomDescription": {
-    "message": "Custom setting from Advanced. Pick a profile here, or switch to Advanced to adjust it."
+    "message": "Custom setting. Pick a profile, or open Advanced to adjust it."
   },
   "profileStrong": {
     "message": "Strong"
@@ -873,7 +828,7 @@
     "message": "Enhancement starts with the player's own fullscreen button and stops when you leave."
   },
   "popupAlt": {
-    "message": "AniWebScale popup with site access, view and enhancement mode"
+    "message": "AniWebScale popup with the status of the current site and three enhancement profiles"
   },
   "reqTitle": {
     "message": "Will it run<br>on your PC?"
@@ -994,5 +949,83 @@
   },
   "previewFootageChanges": {
     "message": "cropped and scaled"
+  },
+  "popupStatusLabel": {
+    "message": "Status on this page"
+  },
+  "popupOffTitle": {
+    "message": "Turned off"
+  },
+  "popupOffDetail": {
+    "message": "Turn AniWebScale on with the switch above."
+  },
+  "popupUnavailableTitle": {
+    "message": "Not available on this page"
+  },
+  "popupUnavailableDetail": {
+    "message": "Open a website with a video."
+  },
+  "popupAllowDetail": {
+    "message": "AniWebScale needs your permission to enhance videos here."
+  },
+  "popupModeOffTitle": {
+    "message": "Enhancement is off"
+  },
+  "popupModeOffDetail": {
+    "message": "Pick a profile below to turn it on."
+  },
+  "popupCheckingTitle": {
+    "message": "Checking {site}..."
+  },
+  "popupCheckingDetail": {
+    "message": "Looking for videos on this page."
+  },
+  "popupReloadTitle": {
+    "message": "Reload the page"
+  },
+  "popupReloadDetail": {
+    "message": "AniWebScale is allowed here and starts after a reload."
+  },
+  "popupReloadAction": {
+    "message": "Reload page"
+  },
+  "popupRunningTitle": {
+    "message": "Running now: {name}"
+  },
+  "popupStartingTitle": {
+    "message": "Starting..."
+  },
+  "popupStartingDetail": {
+    "message": "The enhanced picture appears in a moment."
+  },
+  "popupFailedTitle": {
+    "message": "The last start failed"
+  },
+  "popupReadyTitle": {
+    "message": "Ready on {site}"
+  },
+  "popupReadyDetail": {
+    "message": "Switch the video to fullscreen and the enhancement starts."
+  },
+  "popupNoVideoDetail": {
+    "message": "No video found yet. Start one and switch to fullscreen."
+  },
+  "settingsSavedForNextVideo": {
+    "message": "Saved. Applies to the next video."
+  },
+  "gpuLoadLow": {
+    "message": "Low GPU load"
+  },
+  "gpuLoadHigh": {
+    "message": "High GPU load"
+  },
+  "gpuLoadVeryHigh": {
+    "message": "Very high GPU load"
+  },
+  "popupRemovedTitle": {
+    "message": "Access removed"
+  },
+  "popupRemovedDetail": {
+    "message": "AniWebScale stays active on this page until you reload it."
   }
 }

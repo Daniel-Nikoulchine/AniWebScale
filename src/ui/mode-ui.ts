@@ -57,7 +57,7 @@ export function refreshModeUi(elements: ModeUiElements): void {
       && elements.description) {
       elements.description.textContent = message(
         'profileCustomDescription',
-        'Custom setting from Advanced. Pick a profile here, or switch to Advanced to adjust it.',
+        'Custom setting. Pick a profile, or open Advanced to adjust it.',
       );
     }
   }

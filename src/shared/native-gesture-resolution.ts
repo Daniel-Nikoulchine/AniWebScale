@@ -27,7 +27,7 @@ type NativeGestureResolution =
   | { kind: 'suppress-fullscreen-control'; notify: boolean; scrubbing: boolean }
   | { kind: 'synthesize'; fallback: PointerFallbackCommand | null; scrubbing: boolean };
 
-const FULLSCREEN_CONTROL_PATTERN = /fullscreen|full-screen|enter-full|exit-full/i;
+const FULLSCREEN_CONTROL_PATTERN = /fullscreen|full-screen|\b(?:enter|exit)-full/i;
 
 export function resolveNativePointerGesture(
   input: NativeGestureInput,

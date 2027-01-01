@@ -39,4 +39,43 @@ describe('direct native pointer media fallbacks', () => {
     expect(selectPointerMediaFallback({ ...base, descriptor: 'button settings' })).toBeNull();
     expect(selectPointerMediaFallback({ ...base, event: 'move' })).toBeNull();
   });
+
+  it.each([
+    'BUTTON player-settings-button',
+    'BUTTON vjs-playlist-button',
+    'BUTTON playback-rate Playback speed',
+    'DIV display-options',
+    'BUTTON autoplay-toggle',
+    'BUTTON orange-theme',
+    'BUTTON arrangeTracks',
+    'BUTTON seek-forward-10',
+    'BUTTON seekBackward',
+    'SPAN text-muted',
+    'DIV center-full-width',
+  ])('ignores the lookalike control %s', descriptor => {
+    expect(selectPointerMediaFallback({ ...base, descriptor })).toBeNull();
+  });
+
+  it.each([
+    'BUTTON ytp-play-button ytp-button Pause (k)',
+    'BUTTON vjs-play-control',
+    'BUTTON playPauseBtn',
+    'BUTTON playbutton',
+    'BUTTON togglePlay',
+    'DIV playback-surface',
+    'DIV click-overlay',
+  ])('keeps play/pause for %s', descriptor => {
+    expect(selectPointerMediaFallback({ ...base, descriptor })).toEqual({ command: 'playPause' });
+  });
+
+  it.each(['DIV seekbar', 'DIV progressBar', 'INPUT range', 'DIV noUi-slider', 'DIV scrubber'])(
+    'keeps seeking for %s',
+    descriptor => {
+      expect(selectPointerMediaFallback({ ...base, descriptor })).toEqual({ command: 'seekBy', value: 55 });
+    },
+  );
+
+  it.each(['BUTTON unmute', 'BUTTON muteButton', 'BUTTON volume-button'])('keeps muting for %s', descriptor => {
+    expect(selectPointerMediaFallback({ ...base, descriptor })).toEqual({ command: 'toggleMute' });
+  });
 });

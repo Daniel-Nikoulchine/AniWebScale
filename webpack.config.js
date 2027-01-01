@@ -1,6 +1,5 @@
 const path = require('path');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
-const HtmlWebpackPlugin = require('html-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const ExtensionManifestPlugin = require('webpack-extension-manifest-plugin');
 const WebExtensionPlugin = require('webpack-target-webextension');
@@ -188,27 +187,8 @@ module.exports = (env, argv) => {
           { from: 'public/_locales', to: '_locales' },
           { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
           ...modelCopyPatterns,
+          { from: 'src/ui/*/*.html', to: '[name][ext]' },
         ],
-      }),
-      new HtmlWebpackPlugin({
-        filename: 'popup.html',
-        template: './src/ui/popup/popup.html',
-        chunks: ['popup'],
-      }),
-      new HtmlWebpackPlugin({
-        filename: 'options.html',
-        template: './src/ui/options/options.html',
-        chunks: ['options'],
-      }),
-      new HtmlWebpackPlugin({
-        filename: 'onboarding.html',
-        template: './src/ui/onboarding/onboarding.html',
-        chunks: ['onboarding'],
-      }),
-      new HtmlWebpackPlugin({
-        filename: 'grant.html',
-        template: './src/ui/grant/grant.html',
-        chunks: ['grant'],
       }),
       new MiniCssExtractPlugin({
         filename: '[name].css',

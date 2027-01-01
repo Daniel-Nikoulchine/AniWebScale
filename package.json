@@ -59,7 +59,10 @@
   "engines": {
     "node": "^24.0.0 || >=26.0.0"
   },
-  "workspaces": ["scripts/ts-loader"],
+  "workspaces": [
+    "scripts/ts-loader",
+    "scripts/domutils-compat"
+  ],
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
@@ -75,7 +78,6 @@
     "css-loader": "7.1.5",
     "eslint": "10.17.0",
     "globals": "17.15.1",
-    "html-webpack-plugin": "5.6.8",
     "jsdom": "31.3.0",
     "lefthook": "2.3.3",
     "mini-css-extract-plugin": "2.10.2",
@@ -90,5 +92,15 @@
   },
   "dependencies": {
     "anime4k-webgpu": "1.0.0"
+  },
+  "overrides": {
+    "multimatch": {
+      "minimatch": "11.0.33"
+    },
+    "cheerio": {
+      "css-what": "8.1.0",
+      "parse5": "8.1.1",
+      "domutils": "4.1.2-compat.0"
+    }
   }
 }

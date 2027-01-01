@@ -385,9 +385,25 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
   });
 
   function buildPipeline(device: ReturnType<typeof makeFakeDevice>['device']) {
-    const Ctor = createRealEsrganPipelineClass(null);
+    const Ctor = createRealEsrganPipelineClass({ runner: { runFrame: vi.fn() } });
     return new Ctor({ device: device as unknown as GPUDevice, inputTexture: makeTexture(32, 32) });
   }
+
+  it('keeps priming video without allocating or copying staging pixels when no runner is available', () => {
+    const { device, buffers } = makeFakeDevice();
+    const Ctor = createRealEsrganPipelineClass(null);
+    const pipeline = new Ctor({ device: device as unknown as GPUDevice, inputTexture: makeTexture(32, 32) });
+    const copy = vi.fn();
+    const encoder = makeEncoder(copy);
+    for (let i = 0; i < 2; i++) {
+      pipeline.pass(encoder);
+      pipeline.afterSubmit?.();
+    }
+    expect(encoder.beginRenderPass).toHaveBeenCalledTimes(2);
+    expect(copy).not.toHaveBeenCalled();
+    expect(buffers).toHaveLength(0);
+    pipeline.destroy?.();
+  });
 
   it('encodes the readback copy and primes through the fake device', () => {
     const { device } = makeFakeDevice();
@@ -409,7 +425,7 @@ describe('RealEsrganPipeline through the fake GPU port', () => {
     const copy = vi.fn();
     expect(() => pipeline.pass(makeEncoder(copy))).not.toThrow();
     expect(copy).toHaveBeenCalledOnce();
-    expect(buffers.filter(buffer => buffer.label?.includes('staging'))).toHaveLength(8);
+    expect(buffers.filter(buffer => buffer.label?.includes('staging'))).toHaveLength(1);
     pipeline.destroy?.();
   });
 

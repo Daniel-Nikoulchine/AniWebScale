@@ -1,3 +1,5 @@
+import { textureInferenceLimit, type RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
+import type { RealEsrganInferenceRunner } from './realesrgan-runner';
 import { RealEsrganTextureFrame } from './realesrgan-texture-frame';
 import { planReadback, type ReadbackFormat } from '../shared/realesrgan-readback';
 import type { PipelineGpuDevice } from './pipeline-types';
@@ -9,18 +11,25 @@ import {
 import type { RealEsrganReadbackDownscale } from './realesrgan-readback-strategy';
 import { RealEsrganStagingSlots } from './realesrgan-staging-slots';
 
+const MAX_STAGING_BUFFERS = 8;
+
+function stagingBufferCount(runner: RealEsrganInferenceRunner | undefined, textureInference: boolean): number {
+  if (!runner) return 0;
+  const depth = runner.maxInFlight ?? 1;
+  if (textureInference || !Number.isInteger(depth)) return 1;
+  return Math.max(1, Math.min(MAX_STAGING_BUFFERS, depth));
+}
+
 interface RealEsrganPipelineSetupArgs {
   device: PipelineGpuDevice;
   inputTexture: GPUTexture;
   params: { [key: string]: unknown } | undefined;
   targetDimensions: { width: number; height: number } | undefined;
-  supportsTargetDownscale: boolean;
-  stagingBufferCount: number;
-  supportsTextureInference: boolean;
-  maxTextureInferencePixels?: number | undefined;
+  runner: RealEsrganInferenceRunner | undefined;
 }
 
 interface RealEsrganPipelineSetup {
+  readonly capLimit: RealEsrganCapHeight | null;
   readonly readbackFormat: ReadbackFormat;
   readonly inferenceWidth: number;
   readonly inferenceHeight: number;
@@ -43,10 +52,7 @@ export function createRealEsrganPipelineSetup({
   inputTexture,
   params,
   targetDimensions,
-  supportsTargetDownscale,
-  stagingBufferCount,
-  supportsTextureInference,
-  maxTextureInferencePixels,
+  runner,
 }: RealEsrganPipelineSetupArgs): RealEsrganPipelineSetup {
   const inputWidth = inputTexture.width;
   const inputHeight = inputTexture.height;
@@ -56,20 +62,13 @@ export function createRealEsrganPipelineSetup({
   }
   const readbackFormat: ReadbackFormat = inputTexture.format;
 
-  const maxHeight = parseMaxInferenceHeight(params);
-  let inferenceWidth: number;
-  let inferenceHeight: number;
-  if (maxHeight !== null && inputHeight > maxHeight) {
-    inferenceHeight = maxHeight;
-    inferenceWidth = Math.max(1, Math.round(inputWidth * maxHeight / inputHeight));
-  } else {
-    inferenceHeight = inputHeight;
-    inferenceWidth = inputWidth;
-  }
-
-  const textureInference = supportsTextureInference
-    && (maxTextureInferencePixels === undefined
-      || inferenceWidth * inferenceHeight <= maxTextureInferencePixels);
+  const limit = runner?.kind === 'wgpu'
+    ? textureInferenceLimit(inputWidth, inputHeight, runner.maxTexturePixels ?? Infinity, runner.maxFrameDim ?? Infinity)
+    : null;
+  const inferenceHeight = Math.min(inputHeight, parseMaxInferenceHeight(params) ?? inputHeight, limit?.height ?? inputHeight);
+  const inferenceWidth = Math.max(1, Math.round(inputWidth * inferenceHeight / inputHeight));
+  const textureInference = !!runner?.runTexture
+    && (runner.maxTexturePixels === undefined || inferenceWidth * inferenceHeight <= runner.maxTexturePixels);
 
   const fullOutW = inferenceWidth * 4;
   const fullOutH = inferenceHeight * 4;
@@ -79,7 +78,7 @@ export function createRealEsrganPipelineSetup({
   let outputHeight: number;
   let transportTargetWidth: number;
   let transportTargetHeight: number;
-  if (supportsTargetDownscale && targetW > 0 && targetH > 0 && (targetW < fullOutW || targetH < fullOutH)) {
+  if (runner?.kind === 'native' && targetW > 0 && targetH > 0 && (targetW < fullOutW || targetH < fullOutH)) {
     const byWidth = Math.min(targetW, fullOutW);
     const byHeight = Math.round(byWidth * fullOutH / fullOutW);
     if (byHeight <= targetH) {
@@ -122,7 +121,7 @@ export function createRealEsrganPipelineSetup({
   });
   const primePipeline = createPipeline('RealESRGAN output prime', 'rgba8unorm');
   let downscale: RealEsrganReadbackDownscale | null = null;
-  if (!textureInference && (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight)) {
+  if (runner && !textureInference && (inferenceWidth !== inputWidth || inferenceHeight !== inputHeight)) {
     const texture = device.createTexture({
       label: 'RealESRGAN inference downscale',
       size: [inferenceWidth, inferenceHeight, 1],
@@ -139,7 +138,7 @@ export function createRealEsrganPipelineSetup({
   const readbackBytesPerRow = plan.bytesPerRow;
   const readbackByteLength = plan.byteLength;
   const stagingSlots = new RealEsrganStagingSlots(device, {
-    count: textureInference ? 1 : stagingBufferCount,
+    count: stagingBufferCount(runner, textureInference),
     size: textureInference ? RealEsrganTextureFrame.readbackBytes : Math.max(1, plan.byteLength),
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     label: 'RealESRGAN readback staging',
@@ -153,6 +152,7 @@ export function createRealEsrganPipelineSetup({
   });
 
   return {
+    capLimit: limit?.cap ?? null,
     readbackFormat,
     inferenceWidth,
     inferenceHeight,

@@ -13,7 +13,7 @@ import { log } from '../utils/logger';
 const WORKGROUP_X = 16;
 const WORKGROUP_Y = 4;
 const UNIFORM_STRIDE_BYTES = 256;
-export const MAX_INPUT_PIXELS = 1_048_576;
+const MAX_INPUT_PIXELS = 1_048_576;
 const MAX_INPUT_DIM = 2048;
 
 const regionParams = `regions: array<vec4u, ${MAX_REGIONS + 1}>,`;
@@ -282,6 +282,8 @@ interface WgslSrFrameResult {
 }
 
 export class RealEsrganWgpuEngine {
+  public readonly maxInputPixels: number;
+  public readonly maxInputDim: number;
   private readonly transformedWeights = new Map<number, GPUBuffer>();
   private transformedPipeline: {
     full: GPUComputePipeline;
@@ -312,6 +314,10 @@ export class RealEsrganWgpuEngine {
     paramsBuffer: GPUBuffer,
     private readonly half: boolean,
   ) {
+    const featureBytes = 64 * (half ? 2 : 4);
+    const bindingBytes = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
+    this.maxInputPixels = Math.min(MAX_INPUT_PIXELS, Math.floor(bindingBytes / featureBytes));
+    this.maxInputDim = Math.min(MAX_INPUT_DIM, Math.floor((device.limits?.maxTextureDimension2D ?? 8192) / 4));
     this.normalized = device.createBuffer({
       label: 'wgpu-sr normalized bytes',
       size: 256 * 4,
@@ -527,8 +533,8 @@ export class RealEsrganWgpuEngine {
     target: TextureTarget | null,
   ): SizeConfig {
     if (this.destroyed) throw new Error('wgpu-sr engine is destroyed');
-    if (width <= 0 || height <= 0 || width > MAX_INPUT_DIM || height > MAX_INPUT_DIM
-      || width * height > MAX_INPUT_PIXELS) {
+    if (width <= 0 || height <= 0 || width > this.maxInputDim || height > this.maxInputDim
+      || width * height > this.maxInputPixels) {
       throw new Error(`wgpu-sr frame ${width}x${height} exceeds engine limits`);
     }
     const config = this.configFor(width, height, target);
@@ -665,7 +671,7 @@ export class RealEsrganWgpuEngine {
     const paddedPitch = width + 2 + width % 2;
     const paddedSize = paddedPitch * (height + 2 + height % 2);
     const padded = target && this.transformedPipeline && pixels >= PATCH_PIXEL_LIMIT
-      && paddedSize <= MAX_INPUT_PIXELS;
+      && paddedSize <= this.maxInputPixels;
     const featurePitch = padded ? paddedPitch : width;
     const featureSize = padded ? paddedSize : pixels;
     const featA = storage('wgpu-sr feat a', 64 * featureSize * elementBytes);

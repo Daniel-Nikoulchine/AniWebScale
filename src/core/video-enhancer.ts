@@ -561,8 +561,7 @@ export class VideoEnhancer {
     if (!renderer) return;
     try {
       await renderer.updateConfiguration({
-        effects: getEffectsForPreset(newSettings.mode, newSettings.quality,
-          this.effectiveAutoCap ?? newSettings.realesrganCapHeight),
+        effects: getEffectsForPreset(newSettings.mode, newSettings.quality, newSettings.realesrganCapHeight),
         targetDimensions: calculateAutoTargetDimensions(this.video),
       });
     } catch (error) {

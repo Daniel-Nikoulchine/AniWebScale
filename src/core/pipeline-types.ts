@@ -1,4 +1,4 @@
-import type { Dimensions, RealEsrganPhaseStats } from '../types';
+import type { Dimensions, RealEsrganCapHeight, RealEsrganPhaseStats } from '../types';
 
 export type PipelineGpuDevice = Pick<
   GPUDevice,
@@ -18,6 +18,7 @@ export type PipelineGpuDevice = Pick<
 };
 
 export interface Anime4KPipeline {
+  readonly realesrganCapLimit?: RealEsrganCapHeight | null;
   prepare?(): Promise<void>;
   pass(encoder: GPUCommandEncoder): void;
   afterSubmit?(): void;

@@ -183,8 +183,15 @@ earlier. Only the map promise allows access to the bytes. The queue
 check is advisory and never delays a fast map or replaces the timeout.
 
 **WGSL texture updates** — the WGSL runner shares the renderer device.
-Inference above 1,048,576 pixels uses the tiled buffer path instead, because
-the texture engine keeps full-frame feature buffers within that limit.
+Both planar and texture inference have a hard limit of 1,048,576 pixels
+and 2048 pixels per side. Each 64-channel feature buffer must also fit
+the device's storage binding limit, and the 4× output must fit a texture.
+With 128 MiB bindings this allows 1,048,576 fp16 or 524,288 fp32 positions.
+Before allocating textures or staging buffers the pipeline selects the
+highest cap that fits after rounding the scaled width. If even 360p is
+too wide it reduces the height further, keeping the aspect ratio.
+Without an active runner the pipeline continues to draw the source into
+the output texture and skips inference readbacks.
 Two packed RGB buffers alternate as scan destination and previous input.
 The engine caches conversion bindings per buffer and shares the feature
 allocation across both. This avoids copying the full input after each scan
@@ -350,7 +357,9 @@ adapter backpressure stay with their owners (pipeline staging, client).
 **Auto-Cap** — the load control (`src/shared/realesrgan-auto-cap.ts`):
 sustained overload steps the live inference height down the ladder
 (and back up when there is headroom), without changing saved
-settings.
+settings. The active WGSL pipeline supplies an additional ceiling for
+the current source and device. Diagnostics report the lower cap and
+overload steps start there. A native runner retains its own limits.
 
 **Letterbox** — the content detection (`src/shared/realesrgan-letterbox.ts`):
 hysteretically adopted content rectangle, verified per frame against the bars;

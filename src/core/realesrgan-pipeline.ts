@@ -5,7 +5,6 @@ import type { Anime4KPipeline, PipelineConstructor, PipelineGpuDevice } from './
 import type { RealEsrganFrameStrategy } from './realesrgan-frame-strategy';
 import {
   POOL_MAX_TOTAL_BYTES,
-  runnerSupportsTargetDownscale,
   type PipelineDescriptor,
   type RealEsrganRunnerBinding,
 } from './realesrgan-pipeline-helpers';
@@ -19,7 +18,6 @@ import { RealEsrganTextureStrategy } from './realesrgan-texture-strategy';
 
 export type { RealEsrganRunnerBinding };
 
-const STAGING_BUFFER_COUNT = 8;
 const SKIP_LOG_INTERVAL = 60;
 
 type PipelineSetup = ReturnType<typeof createRealEsrganPipelineSetup>;
@@ -47,16 +45,11 @@ export function createRealEsrganPipelineClass(
       this.session = new RealEsrganPipelineSession(binding, { onDeviceContextLost, onFatalInferenceFailure });
       const runner = binding?.runner;
       this.setup = createRealEsrganPipelineSetup({
-        supportsTextureInference: !!runner?.runTexture,
-        maxTextureInferencePixels: runner?.maxTexturePixels,
+        runner,
         device,
         inputTexture,
         params,
         targetDimensions,
-        supportsTargetDownscale: runnerSupportsTargetDownscale(runner),
-        stagingBufferCount: runner?.kind === 'native'
-          ? Math.min(STAGING_BUFFER_COUNT, runner.maxInFlight ?? 1)
-          : STAGING_BUFFER_COUNT,
       });
       this.stagingSlots = this.setup.stagingSlots;
       this.primeView = this.setup.outputTexture.createView();
@@ -64,6 +57,10 @@ export function createRealEsrganPipelineClass(
         ? this.createTextureStrategy(runner?.supportsDenseQueue)
         : this.createReadbackStrategy();
       this.attachRunner();
+    }
+
+    public get realesrganCapLimit() {
+      return this.setup.capLimit;
     }
 
     private createTextureStrategy(denseQueue: boolean | undefined): RealEsrganFrameStrategy {
@@ -116,7 +113,7 @@ export function createRealEsrganPipelineClass(
       runner.onFramePath = path => {
         log.info('[RealESRGAN] runner composition path:', path);
       };
-      log.info(`[RealESRGAN] pipeline runner=${runner.kind ?? 'unknown'} depth=${this.inferenceDepth()} `
+      log.info(`[RealESRGAN] pipeline runner=${runner.kind ?? 'unknown'} depth=${this.stagingSlots.count} `
         + `infer=${inferenceWidth}x${inferenceHeight}`);
     }
 
@@ -130,7 +127,11 @@ export function createRealEsrganPipelineClass(
         strategy.invalidate?.();
         this.skipFrame(leaked.frame, 'queue');
       }
-      if (!session.frameJobs.canProcess(frame, this.inferenceDepth())) {
+      if (!session.runner) {
+        void this.primeOutputTexture(encoder, frame);
+        return;
+      }
+      if (!session.frameJobs.canProcess(frame, this.stagingSlots.count)) {
         this.skipFrame(frame, 'busy');
         return;
       }
@@ -163,7 +164,7 @@ export function createRealEsrganPipelineClass(
       const prime = this.pendingPrime;
       this.pendingPrime = null;
       const submitted = session.frameJobs.submitStagingFrame(
-        frame, claim, released => { stagingSlots.release(released); }, this.inferenceDepth(),
+        frame, claim, released => { stagingSlots.release(released); }, this.stagingSlots.count,
         slot => strategy.process(slot, frame, prime),
       );
       if (!submitted) {
@@ -221,12 +222,6 @@ export function createRealEsrganPipelineClass(
       if (total - this.skipLogAt < SKIP_LOG_INTERVAL) return;
       this.skipLogAt = total;
       log.info(`[RealESRGAN] skipping arrivals: ${total} total (no-slot ${slot}, busy ${busy}, queue ${queue})`);
-    }
-
-    private inferenceDepth(): number {
-      const runnerDepth = this.session.runner?.maxInFlight ?? 1;
-      const depth = Number.isInteger(runnerDepth) ? runnerDepth : 1;
-      return Math.min(this.stagingSlots.count, Math.max(1, depth));
     }
 
     public getPhaseStats(): RealEsrganPhaseStats | null {

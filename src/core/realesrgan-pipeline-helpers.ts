@@ -48,10 +48,6 @@ export function parseMaxInferenceHeight(params: { [key: string]: unknown } | und
   return Math.floor(value);
 }
 
-export function runnerSupportsTargetDownscale(runner: RealEsrganInferenceRunner | null | undefined): boolean {
-  return runner?.kind === 'native';
-}
-
 export interface RealEsrganRunnerBinding {
   runner: RealEsrganInferenceRunner;
   onRunnerDead?: (runner: RealEsrganInferenceRunner) => unknown;

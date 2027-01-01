@@ -7,6 +7,24 @@ export function isRealEsrganCapHeight(value: unknown): value is RealEsrganCapHei
     && (REALESRGAN_CAP_LADDER as readonly number[]).includes(value);
 }
 
+export function textureInferenceLimit(
+  width: number, height: number, maxPixels: number, maxSide: number,
+): { cap: RealEsrganCapHeight; height: number } | null {
+  const fits = (h: number) => {
+    const w = Math.max(1, Math.round(width * h / height));
+    return w <= maxSide && h <= maxSide && w * h <= maxPixels;
+  };
+  if (fits(height)) return null;
+  for (const cap of REALESRGAN_CAP_LADDER) {
+    if (cap < height && fits(cap)) return { cap, height: cap };
+  }
+  const minimumCap = REALESRGAN_CAP_LADDER[REALESRGAN_CAP_LADDER.length - 1]!;
+  let h = Math.min(height, minimumCap) - 1;
+  while (h > 0 && !fits(h)) h--;
+  if (!h) throw new Error('RealESRGAN cannot fit this aspect ratio within the texture limits.');
+  return { cap: minimumCap, height: h };
+}
+
 export const AUTO_CAP_DOWN_COOLDOWN_MS = 5000;
 export const AUTO_CAP_UP_WINDOW_MS = 15000;
 const AUTO_CAP_HEADROOM_RATIO = 0.6;
@@ -51,8 +69,9 @@ export class RealEsrganAutoCap {
     this.headroomSince = null;
   }
 
-  onStats(sample: AutoCapSample): RealEsrganCapHeight | null {
-    const cap = this.effectiveCap;
+  onStats(sample: AutoCapSample, limit: RealEsrganCapHeight | null = null): RealEsrganCapHeight | null {
+    const ceiling = limit !== null && limit < this.userCap ? limit : this.userCap;
+    const cap = this.effectiveCap < ceiling ? this.effectiveCap : ceiling;
     if (sample.warning) {
       this.headroomSince = null;
       const down = nextCapDown(cap);
@@ -69,20 +88,16 @@ export class RealEsrganAutoCap {
       this.headroomSince = null;
       return null;
     }
-    if (this.override === null || this.effectiveCap >= this.userCap) {
+    if (cap >= ceiling) {
       this.headroomSince = null;
       return null;
     }
     if (this.headroomSince === null) this.headroomSince = sample.now;
     if (sample.now - this.headroomSince < AUTO_CAP_UP_WINDOW_MS) return null;
     if (sample.now - this.lastStepAt < AUTO_CAP_DOWN_COOLDOWN_MS) return null;
-    const up = nextCapUp(this.effectiveCap);
+    const up = nextCapUp(cap);
     this.headroomSince = null;
-    if (up === null || up > this.userCap) {
-      this.override = null;
-      this.lastStepAt = sample.now;
-      return this.userCap;
-    }
+    if (up === null || up > ceiling) return null;
     this.override = up;
     this.lastStepAt = sample.now;
     return up;

@@ -90,6 +90,19 @@ describe('EnhancerStatsConsumer stats and auto-cap', () => {
     expect(consumer.effectiveAutoCap).toBe(432);
   });
 
+  it('reports the live renderer ceiling and steps down without lowering the stored preference', async () => {
+    const { consumer, transitions, setSettings, updateConfiguration } = createHarness();
+    const settings = { ...realesrganSettings(), realesrganCapHeight: 1080 as const };
+    setSettings(settings);
+    Object.assign(transitions.renderer!, { realesrganCapLimit: 720 });
+    expect(consumer.effectiveAutoCap).toBe(720);
+    consumer.handleStats(OVERLOAD_STATS);
+    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
+    expect(updateConfiguration.mock.calls[0]![0].effects[0]!.params).toMatchObject({ maxInferenceHeight: 480 });
+    expect(consumer.effectiveAutoCap).toBe(480);
+    expect(settings.realesrganCapHeight).toBe(1080);
+  });
+
   it('does not step when RealESRGAN is not webgpu-active', async () => {
     const { consumer, updateConfiguration } = createHarness({ active: false });
     consumer.handleStats(OVERLOAD_STATS);

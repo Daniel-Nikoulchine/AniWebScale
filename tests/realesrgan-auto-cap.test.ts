@@ -58,6 +58,18 @@ describe('RealEsrganAutoCap', () => {
     expect(cap.effectiveCap).toBe(360);
   });
 
+  it('starts overload recovery from the hardware limit and never steps above it', () => {
+    const cap = new RealEsrganAutoCap(2160);
+    const fast = { warning: false, inferMs: 8, frameBudgetMs: 41.7, now: 10_000 };
+    expect(cap.onStats({ ...fast, warning: true }, 720)).toBe(480);
+    expect(cap.onStats(fast, 720)).toBeNull();
+    expect(cap.onStats({ ...fast, now: 30_000 }, 720)).toBe(720);
+    expect(cap.onStats({ ...fast, now: 40_000 }, 720)).toBeNull();
+    expect(cap.onStats({ ...fast, now: 60_000 }, 720)).toBeNull();
+    expect(cap.onStats({ ...fast, now: 70_000 }, null)).toBeNull();
+    expect(cap.onStats({ ...fast, now: 90_000 }, null)).toBe(1080);
+  });
+
   it('never steps above the user cap', () => {
     const cap = new RealEsrganAutoCap(432);
     expect(cap.onStats({ warning: true, inferMs: 50, frameBudgetMs: 41.7, now: 10_000 })).toBe(405);

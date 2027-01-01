@@ -1,7 +1,7 @@
 import type { TextureUpdate } from '../shared/realesrgan-regions';
 import type { ContentRect } from '../shared/realesrgan-letterbox';
 import { log } from '../utils/logger';
-import { MAX_INPUT_PIXELS, RealEsrganWgpuEngine } from './realesrgan-wgpu-engine';
+import { RealEsrganWgpuEngine } from './realesrgan-wgpu-engine';
 import type { RealEsrganFrameResult, RealEsrganInferenceRunner } from './realesrgan-runner';
 
 const WEIGHTS_PATH = 'models/realesrgan/realesrgan-wgsl-weights.bin';
@@ -15,8 +15,8 @@ interface RealEsrganWgslRunnerOptions {
 export class RealEsrganWgslRunner implements RealEsrganInferenceRunner {
   public readonly kind = 'wgpu' as const;
   public readonly maxInFlight = 1;
-  public readonly maxFrameDim = 2048;
-  public readonly maxTexturePixels = MAX_INPUT_PIXELS;
+  public get maxFrameDim(): number { return this.engine.maxInputDim; }
+  public get maxTexturePixels(): number { return this.engine.maxInputPixels; }
   public onFramePath: ((path: string) => void) | null = null;
 
   private constructor(

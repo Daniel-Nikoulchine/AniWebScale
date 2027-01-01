@@ -128,8 +128,8 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     frame: number,
     prime: Promise<boolean> | null,
   ): Promise<void> {
-    if (this.skipStale(frame)) return;
     const { session, pool } = this.options;
+    if (this.skipStale(frame) || !session.runner) return;
     const drain = new FrameDrain(claim, frame, pool);
     try {
       await this.drain(drain, prime);
@@ -179,7 +179,10 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     const inferStart = performance.now();
     const result = await this.infer(runner, cropped);
     drain.inferMs = performance.now() - inferStart;
-    if (session.destroyed) return;
+    if (session.destroyed || session.runner !== runner) {
+      this.nativeCache.clear();
+      return;
+    }
     drain.stage = 'present';
     this.present(drain, cropped, result);
   }
@@ -206,9 +209,9 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     try {
       drain.stage = 'map';
       await mapStagingBuffer(buffer, queue);
-      if (session.destroyed) return null;
+      if (session.destroyed || !session.runner) return null;
       if (this.skipStale(drain.frame)
-        || (session.runner?.kind === 'native' && !session.frameJobs.beginInference(drain.frame))) {
+        || (session.runner.kind === 'native' && !session.frameJobs.beginInference(drain.frame))) {
         drain.recorded = false;
         return null;
       }

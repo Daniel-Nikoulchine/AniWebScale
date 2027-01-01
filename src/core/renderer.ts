@@ -722,6 +722,10 @@ export class Renderer {
     if (postConfigurationError) throw postConfigurationError;
   }
 
+  public get realesrganCapLimit() {
+    return this.pipelines.find(pipeline => pipeline.realesrganCapLimit != null)?.realesrganCapLimit ?? null;
+  }
+
   public isDestroyed(): boolean {
     return this.destroyed;
   }

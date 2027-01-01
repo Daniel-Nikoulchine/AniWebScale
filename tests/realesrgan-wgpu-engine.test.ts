@@ -330,6 +330,18 @@ describe('RealEsrganWgpuEngine', () => {
     engine!.destroy();
   });
 
+  it('fits fp32 feature planes and the 4x output within the device limits', async () => {
+    const { device, dispatches } = makeFakeDevice({ half: false });
+    Object.assign(device, { limits: { maxStorageBufferBindingSize: 128 * 1024 * 1024, maxTextureDimension2D: 4096 } });
+    const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());
+    expect(engine!.maxInputPixels).toBe(524_288);
+    expect(engine!.maxInputDim).toBe(1024);
+    await expect(engine!.runPlanar(new Float32Array(0), 1024, 513)).rejects.toThrow('exceeds engine limits');
+    await expect(engine!.runPlanar(new Float32Array(0), 1025, 1)).rejects.toThrow('exceeds engine limits');
+    expect(dispatches).toHaveLength(0);
+    engine!.destroy();
+  });
+
   it('rejects frames beyond the engine pixel limit before dispatching', async () => {
     const { device, dispatches } = makeFakeDevice({ half: true });
     const engine = await RealEsrganWgpuEngine.create(device, makeWeightsBuffer());

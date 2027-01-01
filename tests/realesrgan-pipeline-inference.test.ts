@@ -174,6 +174,37 @@ describe('pipeline inference paths', () => {
     expect(session.runner).toBeNull();
   });
 
+  it.each([
+    [1920, 1080, 1080, 1280, 720, 720],
+    [3840, 2160, 2160, 1280, 720, 720],
+    [1920, 1080, 480, 853, 480, 720],
+    [2560, 1080, 1080, 1138, 480, 480],
+    [4096, 512, 720, 2048, 256, 360],
+    [1024, 1024, 1080, 1024, 1024, null],
+  ])('fits %ix%i at cap %i before allocating the output and scan slot', (width, height, cap, w, h, limit) => {
+    const device = makeFakeDevice();
+    const Pipeline = createRealEsrganPipelineClass({ runner: {
+      kind: 'wgpu', maxTexturePixels: 1_048_576, maxFrameDim: 2048, runFrame: vi.fn(), runTexture: vi.fn(),
+    } });
+    const pipeline = new Pipeline({
+      device: device as unknown as GPUDevice, inputTexture: makeTexture(width, height),
+      params: { maxInferenceHeight: cap },
+    });
+    expect(pipeline.getOutputDimensions?.()).toEqual({ width: w * 4, height: h * 4 });
+    expect(pipeline.realesrganCapLimit).toBe(limit);
+    const staging = device.createBuffer.mock.calls.filter(([desc]) => desc.usage & GPUBufferUsage.MAP_READ);
+    expect(staging).toEqual([[expect.objectContaining({ size: RealEsrganTextureFrame.readbackBytes })]]);
+    pipeline.destroy?.();
+  });
+
+  it('leaves native inference above the WebGPU pixel limit at the requested size', () => {
+    const runner = { kind: 'native' as const, maxFrameDim: 4096, runFrame: vi.fn() };
+    const pipeline = buildPipeline({ width: 1920, height: 1080, runner });
+    expect(pipeline.getOutputDimensions()).toEqual({ width: 7680, height: 4320 });
+    expect(pipeline.realesrganCapLimit).toBeNull();
+    pipeline.destroy();
+  });
+
   it('uses the texture path only at or below the runner texture pixel limit', () => {
     const runner = {
       runFrame: vi.fn(async () => RESULT),
@@ -338,6 +369,21 @@ describe('pipeline frame drain', () => {
     expect(pipeline.session.runner).toBeNull();
   });
 
+  it('keeps video moving without readbacks after a runner fails', async () => {
+    const runner = { runFrame: vi.fn(async () => { throw new Error('inference failed'); }) };
+    const pipeline = buildPipeline({ runner });
+    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
+    const encoder = {
+      beginRenderPass: vi.fn(() => ({ setPipeline: vi.fn(), setBindGroup: vi.fn(), draw: vi.fn(), end: vi.fn() })),
+      copyTextureToBuffer: vi.fn(),
+    };
+    pipeline.pass(encoder);
+    pipeline.afterSubmit();
+    expect(encoder.beginRenderPass).toHaveBeenCalledOnce();
+    expect(encoder.copyTextureToBuffer).not.toHaveBeenCalled();
+    pipeline.destroy();
+  });
+
   it('holds an identical native result but refreshes a change outside the stillframe samples', async () => {
     const runFrameRgba = vi.fn(async () => frameResult(256, 128));
     const pipeline = buildPipeline({
@@ -365,14 +411,16 @@ describe('pipeline frame drain', () => {
     expect(runFrame).toHaveBeenCalledWith(WIDTH, HEIGHT, expect.any(Float32Array), 0, 0);
   });
 
-  it('runs no inference without a runner', async () => {
+  it('avoids mapping queued readbacks without a runner', async () => {
     const pipeline = buildPipeline();
     const output = stubOutputWriter(pipeline);
     const handleInferenceError = vi.spyOn(pipeline.session, 'handleInferenceError');
-    await pipeline.strategy.process(makeClaim(pipeline.setup.readbackByteLength), 1, null);
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
+    await pipeline.strategy.process(claim, 1, null);
+    expect(claim.buffer.mapAsync).not.toHaveBeenCalled();
     expect(output.writeRgbaResult).not.toHaveBeenCalled();
     expect(handleInferenceError).not.toHaveBeenCalled();
-    expect(pipeline.getPhaseStats()).toMatchObject({ count: 1, runnerPct: 0 });
+    expect(pipeline.getPhaseStats()).toBeNull();
   });
 
   it.each(['success', 'inference failure', 'map failure'])('returns every frame buffer to the pool after %s', async outcome => {

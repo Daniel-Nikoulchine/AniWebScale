@@ -30,7 +30,11 @@ export class EnhancerStatsConsumer {
   }
 
   get effectiveAutoCap(): RealEsrganCapHeight | null {
-    return this.cap?.effectiveCap ?? null;
+    const limit = this.deps.transitions.renderer?.realesrganCapLimit;
+    const cap = this.cap?.effectiveCap;
+    if (limit == null) return cap ?? null;
+    const requested = cap ?? this.deps.settings()?.realesrganCapHeight;
+    return requested && requested < limit ? requested : limit;
   }
 
   handleStats(stats: RenderStats): void {
@@ -75,7 +79,7 @@ export class EnhancerStatsConsumer {
       now: performance.now(),
       enhancedFps: stats.realesrgan?.enhancedFps ?? null,
       presentationFps: stats.fps,
-    });
+    }, this.deps.transitions.renderer.realesrganCapLimit);
     if (step !== null) void this.deps.transitions.enqueue(() => this.applyAutoCapStep(step));
   }
 
@@ -83,7 +87,7 @@ export class EnhancerStatsConsumer {
     const renderer = this.deps.transitions.renderer;
     const settings = this.deps.settings();
     if (this.deps.isDestroyed() || !renderer || !settings || settings.mode !== 'REALESRGAN') return;
-    if (!this.cap || this.cap.effectiveCap !== cap) return;
+    if (!this.cap || this.effectiveAutoCap !== cap) return;
     const targetDimensions = calculateAutoTargetDimensions(this.deps.video());
     this.deps.sizeCanvas(targetDimensions.width, targetDimensions.height);
     try {
@@ -110,7 +114,7 @@ export class EnhancerStatsConsumer {
     if (!this.deps.sizeCanvas(targetDimensions.width, targetDimensions.height)) return;
     try {
       await renderer.updateConfiguration({
-        effects: getEffectsForPreset(settings.mode, settings.quality, this.effectiveAutoCap ?? settings.realesrganCapHeight),
+        effects: getEffectsForPreset(settings.mode, settings.quality, this.cap?.effectiveCap ?? settings.realesrganCapHeight),
         targetDimensions,
       });
     } catch (error) {

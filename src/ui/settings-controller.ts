@@ -68,6 +68,13 @@ export function syncRenderSettings(
   return changed;
 }
 
+interface SettingsStatusMessages {
+  saving: string;
+  applied: string;
+  savedNotApplied: string;
+  failed: string;
+}
+
 interface SettingsControllerOptions {
   controls: RenderControlElements;
   additionalControls?: HTMLElement[];
@@ -76,34 +83,21 @@ interface SettingsControllerOptions {
   onChange?: () => void;
   showStatus: (text: string) => void;
   appliedFor?: (update: SettingsUpdate) => string | undefined;
-  messages?: {
-    saving?: string;
-    applied?: string;
-    savedNotApplied?: string;
-    failed?: string;
-  };
+  messages: () => SettingsStatusMessages;
 }
 
 interface SettingsController {
   saveNow: () => Promise<SettingsApplyResult>;
 }
 
-const defaultMessages = {
-  saving: 'Saving...',
-  applied: 'Settings saved and applied.',
-  savedNotApplied: 'Settings saved, but could not be applied.',
-  failed: 'Could not save settings.',
-};
-
 export function createSettingsController(options: SettingsControllerOptions): SettingsController {
-  const messages = { ...defaultMessages, ...options.messages };
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   const dirtyKeys = new Set<string>();
 
   async function saveNow(): Promise<SettingsApplyResult> {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    options.showStatus(messages.saving);
+    options.showStatus(options.messages().saving);
     const collected = options.collectSettings?.() ?? collectRenderSettings(options.controls);
     const submittedKeys = new Set(dirtyKeys);
     dirtyKeys.clear();
@@ -114,6 +108,7 @@ export function createSettingsController(options: SettingsControllerOptions): Se
     ).catch(() => 'failed' as const);
 
     if (result === 'failed') for (const key of submittedKeys) dirtyKeys.add(key);
+    const messages = options.messages();
     if (result === 'failed') options.showStatus(messages.failed);
     else if (result === 'saved-not-applied') options.showStatus(messages.savedNotApplied);
     else options.showStatus(options.appliedFor?.(update) ?? messages.applied);

@@ -1,7 +1,7 @@
 import type { EnhancementMode, QualityTier } from '../types';
 import { isWindowsPlatform } from '../shared/backend-selection';
 import { populateModeSelect } from './mode-select';
-import { message } from './i18n';
+import { message, shortLabel } from './i18n';
 
 type EnhancementProfile = 'balanced' | 'strong' | 'ai';
 
@@ -156,6 +156,7 @@ export function renderEnhancementSelects(
     const segments = document.createElement('div');
     segments.className = 'quality-segments';
     segments.setAttribute('role', 'radiogroup');
+    segments.dataset.i18nAriaLabel = 'quality';
     segments.setAttribute('aria-label', message('quality', 'Quality'));
     const selectQuality = (value: string): void => {
       if (quality.disabled) return;
@@ -175,7 +176,8 @@ export function renderEnhancementSelects(
       button.setAttribute('role', 'radio');
       button.setAttribute('aria-checked', 'false');
       button.tabIndex = -1;
-      button.textContent = (message(optionData.key, optionData.fallback).split('·')[0] ?? optionData.fallback).trim();
+      button.dataset.i18nShort = optionData.key;
+      button.textContent = shortLabel(message(optionData.key, optionData.fallback));
       button.addEventListener('click', () => selectQuality(optionData.value));
       segments.append(button);
       return button;
@@ -222,6 +224,7 @@ export function renderEnhancementSelects(
         id: 'statistics',
         titleKey: 'liveStatistics',
         titleFallback: 'Live statistics',
+        descriptionKey: 'liveStatisticsHint',
         descriptionFallback: 'FPS, timing and dropped frames',
         compact: true,
       })
@@ -240,6 +243,7 @@ export function renderEnhancementSelects(
     const viewSegments = document.createElement('div');
     viewSegments.className = 'quality-segments mixed-view-segments';
     viewSegments.setAttribute('role', 'radiogroup');
+    viewSegments.dataset.i18nAriaLabel = 'enhancementView';
     viewSegments.setAttribute('aria-label', message('enhancementView', 'View'));
     const viewButtons = ([
       { view: 'simple', key: 'enhancementViewSimple', fallback: 'Simple' },
@@ -268,6 +272,7 @@ export function renderEnhancementSelects(
     const profileSegments = document.createElement('div');
     profileSegments.className = 'quality-segments mixed-profiles';
     profileSegments.setAttribute('role', 'radiogroup');
+    profileSegments.dataset.i18nAriaLabel = 'imageEnhancement';
     profileSegments.setAttribute('aria-label', message('imageEnhancement', 'Image enhancement'));
     const profileButtons = ([
       { profile: 'balanced', key: 'profileBalanced', fallback: 'Balanced' },

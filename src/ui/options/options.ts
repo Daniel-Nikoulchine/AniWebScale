@@ -22,7 +22,16 @@ import { log } from '../../utils/logger';
 
 import { localizeDocument, message, initI18n, setUiLanguage, getUiLanguage, type UiLanguage } from '../i18n';
 import { createPermissionController } from './permissions';
-import { renderSystemStatus, runWebGpuTestRender, copyText, setBadge, type CapabilityStatus } from './diagnostics';
+import {
+  AVAILABLE_LABEL,
+  CHECKING_LABEL,
+  UNAVAILABLE_LABEL,
+  renderSystemStatus,
+  runWebGpuTestRender,
+  copyText,
+  setBadge,
+  type CapabilityStatus,
+} from './diagnostics';
 import { buildDiagnosticsText, collectVideoDiagnostics } from './diagnostics';
 import { parseHttpOrigin } from '../../shared/runtime-messages';
 import type { NativeHostKind } from './diagnostics';
@@ -77,7 +86,9 @@ async function initOptions(): Promise<void> {
     diagnosticsTab.append(option);
   }
   if (!diagnosticTabs.length) {
-    diagnosticsTab.append(new Option(message('diagnosticsNoTabs', 'No accessible video tab'), ''));
+    const placeholder = new Option(message('diagnosticsNoTabs', 'No accessible video tab'), '');
+    placeholder.dataset.i18n = 'diagnosticsNoTabs';
+    diagnosticsTab.append(placeholder);
     diagnosticsTab.disabled = true;
   }
   const permissionController = createPermissionController(showStatus);
@@ -168,12 +179,12 @@ async function initOptions(): Promise<void> {
     getLocalSettings: () => ({ verboseLogging: verboseLogging.checked }),
     onChange: updateModeUi,
     showStatus,
-    messages: {
+    messages: () => ({
       saving: message('saving', 'Saving...'),
       applied: message('settingsSaved', 'Settings saved.'),
       savedNotApplied: message('optionsSavedNotApplied', 'Settings saved, but could not be applied. Reload the video tab.'),
       failed: message('settingsSaveFailed', 'Could not save settings.'),
-    },
+    }),
   });
 
   updateModeUi();
@@ -280,10 +291,10 @@ async function initOptions(): Promise<void> {
     testRender.disabled = true;
     try {
       const badge = document.getElementById('webgpu-status') as HTMLSpanElement;
-      setBadge(badge, message('statusChecking', 'Checking...'), null);
+      setBadge(badge, CHECKING_LABEL, null);
       const ok = await runWebGpuTestRender();
       webgpuStatus = ok ? 'available' : 'unavailable';
-      setBadge(badge, ok ? message('statusAvailable', 'Available') : message('statusUnavailable', 'Unavailable'), ok);
+      setBadge(badge, ok ? AVAILABLE_LABEL : UNAVAILABLE_LABEL, ok);
       showStatus(ok
         ? message('testRenderPassed', 'Test render succeeded. WebGPU can render here.')
         : message('testRenderFailed', 'Test render failed. WebGPU cannot render on this browser.'));

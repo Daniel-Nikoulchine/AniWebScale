@@ -66,6 +66,10 @@ export function message(
   );
 }
 
+export function shortLabel(label: string): string {
+  return (label.split('·')[0] ?? label).trim();
+}
+
 type LocalizedApplier = (element: HTMLElement, value: string) => void;
 
 const LOCALIZED_ATTRIBUTES: ReadonlyArray<{ attribute: string; apply: LocalizedApplier }> = [
@@ -76,6 +80,7 @@ const LOCALIZED_ATTRIBUTES: ReadonlyArray<{ attribute: string; apply: LocalizedA
       else element.textContent = value;
     },
   },
+  { attribute: 'data-i18n-short', apply: (element, value) => { element.textContent = shortLabel(value); } },
   { attribute: 'data-i18n-title', apply: (element, value) => element.setAttribute('title', value) },
   { attribute: 'data-i18n-placeholder', apply: (element, value) => element.setAttribute('placeholder', value) },
   { attribute: 'data-i18n-aria-label', apply: (element, value) => element.setAttribute('aria-label', value) },

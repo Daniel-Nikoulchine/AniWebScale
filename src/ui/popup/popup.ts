@@ -180,12 +180,12 @@ async function initPopup(): Promise<void> {
       pendingToggleStatus = undefined;
       return text;
     },
-    messages: {
+    messages: () => ({
       saving: message('saving', 'Saving...'),
       applied: message('settingsSavedApplied', 'Settings saved and applied.'),
       savedNotApplied: message('settingsSavedNotApplied', 'Settings saved, but could not be applied.'),
       failed: message('settingsSaveFailed', 'Could not save settings.'),
-    },
+    }),
   });
 
   backend.addEventListener('change', () => {

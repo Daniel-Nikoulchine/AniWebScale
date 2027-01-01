@@ -44,7 +44,7 @@
         <div id="enhancement-controls" class="settings-grid"></div>
 
 
-        <div class="note-card pink-note"><span aria-hidden="true">!</span><p><strong>Streaming video stays black?</strong>Native capture may work after turning browser hardware acceleration off and restarting. WebGPU requires hardware acceleration.</p></div>
+        <div class="note-card pink-note"><span aria-hidden="true">!</span><p><strong data-i18n="streamingBlackTitle">Streaming video stays black?</strong><span data-i18n="streamingBlackDescription">Native capture may work after turning browser hardware acceleration off and restarting. WebGPU requires hardware acceleration.</span></p></div>
       </section>
 
       <section class="feature" id="permissions">
@@ -55,7 +55,7 @@
           <button id="clear-website-sites" class="outline" type="button" data-i18n="clearWebsiteAccess">Clear website access</button>
         </div>
         <div class="perm-group">
-          <h3 data-i18n="nativeRendererPermissions">Native renderer permissions</h3><p class="note">Permission is requested once per site and stored only on this computer.</p>
+          <h3 data-i18n="nativeRendererPermissions">Native renderer permissions</h3><p class="note" data-i18n="nativePermissionDescription">Permission is requested once per site and stored only on this computer.</p>
           <div id="native-sites" class="site-list"></div>
           <button id="clear-native-sites" class="outline" type="button" data-i18n="clearPermissions">Clear all permissions</button>
         </div>
@@ -65,7 +65,7 @@
         <div class="section-heading"><h2 data-i18n="appearance">Appearance</h2></div>
         <div class="perm-group">
           <h3 data-i18n="colorTheme">Color theme</h3>
-          <label class="theme-field"><select id="theme" aria-label="Color theme" data-i18n-aria-label="colorTheme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label class="theme-field"><select id="theme" aria-label="Color theme" data-i18n-aria-label="colorTheme"><option value="auto" data-i18n="themeAuto">Auto</option><option value="light" data-i18n="themeLight">Light</option><option value="dark" data-i18n="themeDark">Dark</option></select></label>
         </div>
         <div class="perm-group">
           <h3 data-i18n="language">Language</h3>
@@ -82,8 +82,8 @@
         <div class="perm-group">
           <h3 data-i18n="systemStatus">System status</h3><p class="note" data-i18n="systemStatusDescription">Current rendering capabilities of this browser.</p>
           <div class="status-rows">
-            <div class="status-row"><span data-i18n="webgpuStatusLabel">WebGPU</span><span id="webgpu-status" class="status-badge checking">Checking...</span></div>
-            <div class="status-row"><span data-i18n="nativeHostStatusLabel">Native renderer</span><span id="native-host-status" class="status-badge checking">Checking...</span></div>
+            <div class="status-row"><span data-i18n="webgpuStatusLabel">WebGPU</span><span id="webgpu-status" class="status-badge checking" data-i18n="statusChecking">Checking...</span></div>
+            <div class="status-row"><span data-i18n="nativeHostStatusLabel">Native renderer</span><span id="native-host-status" class="status-badge checking" data-i18n="statusChecking">Checking...</span></div>
           </div>
           <div class="diagnostics-actions">
             <label class="theme-field"><span data-i18n="diagnosticsTarget">Video tab to diagnose</span><select id="diagnostics-tab"></select></label>

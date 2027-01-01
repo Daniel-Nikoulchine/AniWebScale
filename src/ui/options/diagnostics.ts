@@ -7,8 +7,18 @@ import { log } from '../../utils/logger';
 
 export type CapabilityStatus = 'available' | 'unavailable';
 
-export function setBadge(el: HTMLElement, text: string, ok: boolean | null): void {
-  el.textContent = text;
+interface BadgeLabel {
+  key: string;
+  fallback: string;
+}
+
+export const AVAILABLE_LABEL: BadgeLabel = { key: 'statusAvailable', fallback: 'Available' };
+export const UNAVAILABLE_LABEL: BadgeLabel = { key: 'statusUnavailable', fallback: 'Unavailable' };
+export const CHECKING_LABEL: BadgeLabel = { key: 'statusChecking', fallback: 'Checking...' };
+
+export function setBadge(el: HTMLElement, label: BadgeLabel, ok: boolean | null): void {
+  el.dataset.i18n = label.key;
+  el.textContent = message(label.key, label.fallback);
   el.className = 'status-badge';
   if (ok === true) el.classList.add('available');
   else if (ok === false) el.classList.add('unavailable');
@@ -16,6 +26,12 @@ export function setBadge(el: HTMLElement, text: string, ok: boolean | null): voi
 }
 
 export type NativeHostKind = 'windows-capture' | 'linux-vulkan' | 'unavailable';
+
+const NATIVE_HOST_LABELS: Record<NativeHostKind, BadgeLabel> = {
+  'windows-capture': { key: 'nativeWindowsAvailable', fallback: 'Windows capture available' },
+  'linux-vulkan': { key: 'nativeVulkanAvailable', fallback: 'Linux Vulkan inference available' },
+  unavailable: UNAVAILABLE_LABEL,
+};
 
 async function probeNativeHost(): Promise<NativeHostKind> {
   if (!await hasNativeMessagingPermission()) return 'unavailable';
@@ -53,20 +69,11 @@ export async function renderSystemStatus(): Promise<SystemStatus> {
       webgpuOk = Boolean(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }));
     } catch (error) { log.debug('[Diagnostics] WebGPU adapter probe failed', error); }
   }
-  setBadge(
-    webgpuEl,
-    webgpuOk ? message('statusAvailable', 'Available') : message('statusUnavailable', 'Unavailable'),
-    webgpuOk,
-  );
+  setBadge(webgpuEl, webgpuOk ? AVAILABLE_LABEL : UNAVAILABLE_LABEL, webgpuOk);
 
   const nativeKind = await probeNativeHost();
   const installed = nativeKind !== 'unavailable';
-  const text = nativeKind === 'windows-capture'
-    ? message('nativeWindowsAvailable', 'Windows capture available')
-    : nativeKind === 'linux-vulkan'
-      ? message('nativeVulkanAvailable', 'Linux Vulkan inference available')
-      : message('statusUnavailable', 'Unavailable');
-  setBadge(nativeEl, text, installed);
+  setBadge(nativeEl, NATIVE_HOST_LABELS[nativeKind], installed);
   return {
     webgpu: webgpuOk ? 'available' : 'unavailable',
     native: installed ? 'available' : 'unavailable',

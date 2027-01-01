@@ -318,7 +318,7 @@
     "message": "Anime4K A+A · Stark"
   },
   "modeBDescription": {
-    "message": "Verwendet eine sanftere Wiederherstellung vor der Anime4K-CNN-Skalierung, um Artefakte bei unscharfen oder komprimierten Videos zu reduzieren."
+    "message": "Verwendet eine sanftere Wiederherstellung vor der 2x-Skalierung mit Anime4K CNN, um Artefakte bei unscharfen oder komprimierten Videos zu reduzieren."
   },
   "modeBOption": {
     "message": "Anime4K B · Sanfte Wiederherstellung"
@@ -330,13 +330,13 @@
     "message": "Anime4K B+B · Doppelt sanft"
   },
   "modeCDescription": {
-    "message": "Entrauscht und skaliert in einem Anime4K-CNN-Durchlauf. Besonders geeignet für sichtbar verrauschte Animationen."
+    "message": "Entrauscht und skaliert 2x in einem Anime4K-CNN-Durchlauf. Besonders geeignet für sichtbar verrauschte Animationen."
   },
   "modeCOption": {
     "message": "Anime4K C · Entrauschen"
   },
   "modeCaDescription": {
-    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und kann erneut skalieren."
+    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und kann erneut skalieren, bis zu 4x."
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Entrauschen+Wiederherstellen"
@@ -907,5 +907,29 @@
   },
   "profileAiDescription": {
     "message": "KI-Upscaler, fest 4x. Baut Details aus Quellen mit niedriger Auflösung wieder auf. Sehr schwer für die GPU."
+  },
+  "liveStatisticsHint": {
+    "message": "FPS, Zeitwerte und verworfene Bilder"
+  },
+  "nativePermissionDescription": {
+    "message": "Die Berechtigung wird einmal pro Website abgefragt und nur auf diesem Computer gespeichert."
+  },
+  "themeAuto": {
+    "message": "Automatisch"
+  },
+  "themeLight": {
+    "message": "Hell"
+  },
+  "themeDark": {
+    "message": "Dunkel"
+  },
+  "streamingBlackTitle": {
+    "message": "Streaming-Video bleibt schwarz?"
+  },
+  "streamingBlackDescription": {
+    "message": "Die native Aufnahme funktioniert möglicherweise, wenn du die Hardwarebeschleunigung des Browsers ausschaltest und ihn neu startest. WebGPU benötigt Hardwarebeschleunigung."
+  },
+  "nativeWarningDescription": {
+    "message": "Schalte die Hardwarebeschleunigung in den Browsereinstellungen aus und starte den Browser neu."
   }
 }

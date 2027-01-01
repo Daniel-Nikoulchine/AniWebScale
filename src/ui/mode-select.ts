@@ -82,6 +82,7 @@ export function renderModeDescription(
   description: HTMLElement,
   quality: QualityTier = 'M',
 ): void {
-  const descriptionText = profileDescription(mode, quality) ?? MODE_PRESENTATIONS[mode].description;
-  description.textContent = descriptionText;
+  const presentation = MODE_PRESENTATIONS[mode];
+  description.textContent = profileDescription(mode, quality)
+    ?? message(presentation.descriptionKey, presentation.description);
 }

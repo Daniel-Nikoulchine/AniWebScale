@@ -318,7 +318,7 @@
     "message": "Anime4K A+A · Strong"
   },
   "modeBDescription": {
-    "message": "Uses softer restoration before Anime4K CNN upscaling to reduce ringing on blurry or compressed video."
+    "message": "Softer restoration before Anime4K CNN 2x upscaling reduces ringing on blurry or compressed video."
   },
   "modeBOption": {
     "message": "Anime4K B · Soft restore"
@@ -330,13 +330,13 @@
     "message": "Anime4K B+B · Double soft"
   },
   "modeCDescription": {
-    "message": "Denoises and upscales in one Anime4K CNN pass. Best suited to visibly noisy animation."
+    "message": "Denoises and upscales 2x in one Anime4K CNN pass. Best suited to visibly noisy animation."
   },
   "modeCOption": {
     "message": "Anime4K C · Denoise"
   },
   "modeCaDescription": {
-    "message": "Denoises and upscales first, then restores and can upscale again."
+    "message": "Denoises and upscales first, then restores and can upscale again, up to 4x."
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Denoise+Restore"
@@ -907,5 +907,29 @@
   },
   "profileAiDescription": {
     "message": "AI upscaler, fixed 4x. Rebuilds detail from low-resolution sources. Very heavy on the GPU."
+  },
+  "liveStatisticsHint": {
+    "message": "FPS, timing and dropped frames"
+  },
+  "nativePermissionDescription": {
+    "message": "Permission is requested once per site and stored only on this computer."
+  },
+  "themeAuto": {
+    "message": "Auto"
+  },
+  "themeLight": {
+    "message": "Light"
+  },
+  "themeDark": {
+    "message": "Dark"
+  },
+  "streamingBlackTitle": {
+    "message": "Streaming video stays black?"
+  },
+  "streamingBlackDescription": {
+    "message": "Native capture may work after turning browser hardware acceleration off and restarting. WebGPU requires hardware acceleration."
+  },
+  "nativeWarningDescription": {
+    "message": "Turn off hardware acceleration in your browser settings, then restart the browser."
   }
 }

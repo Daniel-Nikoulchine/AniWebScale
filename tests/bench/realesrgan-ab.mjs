@@ -31,7 +31,7 @@ if (native && video) throw new Error('The decoded video benchmark requires WebGP
 const baselineHost = process.env.REALESRGAN_BASELINE_HOST;
 if (native && !baselineHost) throw new Error('Set REALESRGAN_BASELINE_HOST to the host built from the baseline revision');
 if (native && fp32) throw new Error('Use the native host environment to select native precision');
-const preview = await readFile('public/preview/onepiece-soft.webp');
+const preview = await readFile('public/preview/scene-source.webp');
 const weights = await readFile('models/realesrgan/realesrgan-wgsl-weights.bin');
 await mkdir('.tmp', { recursive: true });
 const path = await mkdtemp(resolve('.tmp/sr-ab-'));

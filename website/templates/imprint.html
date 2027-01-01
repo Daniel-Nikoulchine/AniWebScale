@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffaf3">
+  <title>{{text:imprintPageTitle}}</title>
+  {{include:alternates}}
+  {{include:assets}}
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="simple-shell">
+{{include:simple-header}}
+<main class="simple-main legal-main">
+<header class="legal-hero"><h1>{{text:imprintTitle}}</h1><p>{{text:imprintDate}}</p></header>
+<div class="legal-content">
+<section><h2>{{text:imprintS1Heading}}</h2><address><strong>AniWebScale</strong><br>c/o Korrespont GbR</address></section>
+<section><h2>{{text:imprintS2Heading}}</h2><p><span>{{text:imprintS2Email}}</span><a href="mailto:support@korrespont.com">support@korrespont.com</a></p></section>
+<section><h2>{{text:imprintS3Heading}}</h2><p>{{text:imprintS3Text}}</p></section>
+<section><h2>{{text:imprintS4Heading}}</h2><p>{{text:imprintS4Text}}</p></section>
+</div></main>
+<footer class="simple-footer"><a href="{{base}}/privacy">{{text:footerPrivacy}}</a> · <a href="{{base}}/terms">{{text:footerTerms}}</a> · <a href="{{base}}/support">{{text:footerSupport}}</a></footer>
+</body>
+</html>

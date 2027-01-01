@@ -467,6 +467,12 @@
   "previewCompareLabel": {
     "message": "Original und verbessertes Bild vergleichen"
   },
+  "previewFootage": {
+    "message": "Filmszene:"
+  },
+  "previewFootageChanges": {
+    "message": "zugeschnitten und skaliert"
+  },
   "profileBalancedDescription": {
     "message": "Guter Allrounder für die meisten Anime. Schärft Linien und skaliert 2x. Leicht für die GPU."
   },

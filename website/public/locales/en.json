@@ -51,22 +51,7 @@
     "message": "All website access removed"
   },
   "cmpCaption": {
-    "message": "Real model output — drag the slider"
-  },
-  "cmpItem1": {
-    "message": "Cleaner outlines"
-  },
-  "cmpItem2": {
-    "message": "Smoother color bands"
-  },
-  "cmpItem3": {
-    "message": "Sharper details with AI upscaling"
-  },
-  "cmpText": {
-    "message": "Drag the slider to compare the original frame with a real AI-upscaled render."
-  },
-  "cmpTitle": {
-    "message": "Soft source,<br>crisp render."
+    "message": "Real output of the AI Max model. Drag to compare."
   },
   "colorTheme": {
     "message": "Color theme"
@@ -90,16 +75,13 @@
     "message": "Could not copy diagnostics."
   },
   "dlGithub": {
-    "message": "Follow development on GitHub →"
-  },
-  "dlNote": {
-    "message": "Store listings are being prepared. Download links will appear here as soon as they are live."
+    "message": "Open on GitHub"
   },
   "dlText": {
-    "message": "Install AniWebScale and turn soft animation into crisp, smooth video in a few clicks."
+    "message": "The store listings are being prepared. Until then you can follow development on GitHub or build the extension from source."
   },
   "dlTitle": {
-    "message": "Installed once.<br>Sharper from now on."
+    "message": "Coming soon to<br>Chrome and Firefox."
   },
   "documentationLink": {
     "message": "Documentation and support"
@@ -139,18 +121,6 @@
   },
   "faq2Q": {
     "message": "Which browsers are supported?"
-  },
-  "faq3A": {
-    "message": "A modern WebGPU-capable GPU is required. Recent integrated graphics may run lighter Anime4K presets, but a powerful dedicated GPU is strongly recommended for 1080p-to-4K processing and AI modes. High-resolution 4x modes can require substantial VRAM."
-  },
-  "faq3Q": {
-    "message": "What graphics card do I need?"
-  },
-  "faq4A": {
-    "message": "Crunchyroll, Netflix, Disney+, Prime Video and similar protected services require the Native Windows renderer; WebGPU cannot read protected frames. AniWebScale never bypasses DRM, so individual services may still block capture even with Native enabled."
-  },
-  "faq4Q": {
-    "message": "Does it work with Crunchyroll, Netflix and protected video?"
   },
   "faq5A": {
     "message": "Everything. Anime4K real-time presets, Real-ESRGAN upscaling and the optional Native Windows renderer are all available at no cost. There is no paid tier."
@@ -242,26 +212,20 @@
   "footerTerms": {
     "message": "Terms"
   },
-  "heroArtAria": {
-    "message": "AniWebScale video player with real upscaling preview"
-  },
   "heroCta": {
-    "message": "Add to your browser"
+    "message": "Follow on GitHub"
   },
   "heroLead": {
-    "message": "Sharper line art, cleaner gradients and smoother motion for anime. It happens in real time, in your browser."
+    "message": "Sharper line art and cleaner gradients for anime. In real time, right in your browser."
   },
   "heroSecondary": {
-    "message": "See the difference"
+    "message": "See how it works"
   },
   "heroTitle": {
     "message": "Sharper anime,<br><em>frame by frame.</em>"
   },
   "imprintDate": {
     "message": "Last updated: July 25, 2026"
-  },
-  "imprintKicker": {
-    "message": "LEGAL / IMPRINT"
   },
   "imprintPageTitle": {
     "message": "Imprint – AniWebScale"
@@ -354,7 +318,7 @@
     "message": "Native renderer permissions"
   },
   "navCta": {
-    "message": "Get AniWebScale"
+    "message": "GitHub"
   },
   "navFaq": {
     "message": "FAQ"
@@ -371,35 +335,17 @@
   "noWebsiteSites": {
     "message": "No websites can run AniWebScale yet."
   },
-  "notFoundBack": {
-    "message": "Back home"
-  },
   "notFoundCta": {
     "message": "Return home →"
   },
   "notFoundHeading": {
     "message": "This page slipped<br><em>between the frames.</em>"
   },
-  "notFoundKicker": {
-    "message": "LOST FRAME"
-  },
   "notFoundText": {
     "message": "The link may be outdated, or the page has moved somewhere more magical."
   },
   "notFoundTitle": {
     "message": "Page not found — AniWebScale"
-  },
-  "noticeAria": {
-    "message": "Setup requirements"
-  },
-  "noticeCheck": {
-    "message": "Check requirements & compatibility"
-  },
-  "noticeText": {
-    "message": "Lighter presets may run on recent integrated graphics, but smooth 4K, AI upscaling and DRM-protected services need a powerful dedicated GPU or the Native Windows renderer."
-  },
-  "noticeTitle": {
-    "message": "A modern GPU is required — Native for protected streams."
   },
   "onboardingTitle": {
     "message": "Sharper anime, in real time."
@@ -419,17 +365,11 @@
   "previewEnhanced": {
     "message": "AniWebScale"
   },
-  "previewLabel": {
-    "message": "AniWebScale preview"
-  },
   "previewOriginal": {
     "message": "Original"
   },
   "privacyDate": {
-    "message": "Last updated: July 25, 2026"
-  },
-  "privacyKicker": {
-    "message": "LEGAL / PRIVACY"
+    "message": "Last updated: January 1, 2027"
   },
   "privacyPageTitle": {
     "message": "Privacy – AniWebScale"
@@ -462,7 +402,7 @@
     "message": "5. Cookies and device storage"
   },
   "privacyS5Text": {
-    "message": "The website does not use cookies or marketing trackers. The main page uses the system setting for light or dark design without storing it. Only after an explicit theme selection is the key aniwebscale-theme stored in localStorage to provide the desired setting. The key can be removed via the browser's website data settings."
+    "message": "The website does not use cookies or marketing trackers. By default, the light or dark design follows your system setting, and the language follows your browser setting. Neither is stored. Only when you explicitly choose a design or a language is that choice stored in your browser's localStorage, under the keys aniwebscale-theme and aniwebscale-lang, so that it applies on your next visit. You can remove both keys via the browser's website data settings. The browser check on the home page only runs when you click it. It queries your graphics card locally and neither stores nor transmits the result."
   },
   "privacyS6Heading": {
     "message": "6. Recipients"
@@ -518,24 +458,6 @@
   "removingSiteAccess": {
     "message": "Removing site access..."
   },
-  "repoCaption": {
-    "message": "Real model output"
-  },
-  "repoCaptionStrong": {
-    "message": "RealESR-AnimeVideo-v3 x4 upscaled preview"
-  },
-  "repoFigureAlt": {
-    "message": "Real before-and-after: 450 by 200 anime clip frame upscaled to 1800 by 800 with RealESR-AnimeVideo-v3 — soft bilinear original on the left, AI-enhanced render on the right"
-  },
-  "repoSource": {
-    "message": "Source: project test-fixture clip frame (450×200 center crop, no subtitles)"
-  },
-  "repoText": {
-    "message": "This side-by-side comparison shows a real 450 by 200 source frame upscaled to 1800 by 800 with the RealESR-AnimeVideo-v3 model: soft bilinear original on the left, AI-enhanced render on the right."
-  },
-  "repoTitle": {
-    "message": "Soft on the left,<br>crisp on the right."
-  },
   "requestingSiteAccess": {
     "message": "Requesting site access..."
   },
@@ -552,10 +474,10 @@
     "message": "Saving setup..."
   },
   "sceneEnhanced": {
-    "message": "RealESR x4 · 1800×800"
+    "message": "AI Max · 1920×848"
   },
   "sceneOriginal": {
-    "message": "ORIGINAL · 450×200"
+    "message": "Source · 480×212"
   },
   "settingsHome": {
     "message": "AniWebScale settings home"
@@ -632,14 +554,8 @@
   "statusUnavailable": {
     "message": "Unavailable"
   },
-  "storeAvailableFor": {
-    "message": "AVAILABLE FOR"
-  },
   "storeComingSoon": {
     "message": "Coming soon"
-  },
-  "supportKicker": {
-    "message": "HELP / SUPPORT"
   },
   "supportPageTitle": {
     "message": "Support – AniWebScale"
@@ -676,9 +592,6 @@
   },
   "termsDate": {
     "message": "Last updated: July 25, 2026"
-  },
-  "termsKicker": {
-    "message": "LEGAL / TERMS"
   },
   "termsPageTitle": {
     "message": "Terms – AniWebScale"
@@ -931,5 +844,155 @@
   },
   "nativeWarningDescription": {
     "message": "Turn off hardware acceleration in your browser settings, then restart the browser."
+  },
+  "navHow": {
+    "message": "How it works"
+  },
+  "scenePickerAria": {
+    "message": "Choose a scene"
+  },
+  "howTitle": {
+    "message": "Three steps,<br>then just watch."
+  },
+  "how1Title": {
+    "message": "Allow the site"
+  },
+  "how1Text": {
+    "message": "Open the popup on a video site and grant access. AniWebScale only runs where you let it."
+  },
+  "how2Title": {
+    "message": "Pick a mode"
+  },
+  "how2Text": {
+    "message": "Balanced suits most anime. Strong and AI Max rebuild more detail if your GPU can keep up."
+  },
+  "how3Title": {
+    "message": "Go fullscreen"
+  },
+  "how3Text": {
+    "message": "Enhancement starts with the player's own fullscreen button and stops when you leave."
+  },
+  "popupAlt": {
+    "message": "AniWebScale popup with site access, view and enhancement mode"
+  },
+  "reqTitle": {
+    "message": "Will it run<br>on your PC?"
+  },
+  "reqText": {
+    "message": "It depends on your graphics card and on where you watch."
+  },
+  "req1Title": {
+    "message": "Balanced mode"
+  },
+  "req1Text": {
+    "message": "A GPU with WebGPU support. Recent integrated graphics may be enough."
+  },
+  "req2Title": {
+    "message": "4K output and AI Max"
+  },
+  "req2Text": {
+    "message": "A powerful dedicated GPU, with plenty of VRAM for the 4x modes."
+  },
+  "req3Title": {
+    "message": "Crunchyroll, Netflix, Disney+, Prime Video"
+  },
+  "req3Text": {
+    "message": "The Native Windows renderer, because WebGPU cannot read protected video. Individual services may still block it, as AniWebScale never bypasses DRM."
+  },
+  "metaDescription": {
+    "message": "AniWebScale sharpens and upscales animated video in real time with WebGPU and optional native rendering."
+  },
+  "mainNavAria": {
+    "message": "Main navigation"
+  },
+  "sceneMotion": {
+    "message": "In motion"
+  },
+  "scenePortrait": {
+    "message": "Portrait"
+  },
+  "sceneCloseup": {
+    "message": "Close-up"
+  },
+  "sceneMachine": {
+    "message": "Machine"
+  },
+  "sceneMotionAlt": {
+    "message": "Smiling anime character with orange hair among falling petals"
+  },
+  "scenePortraitAlt": {
+    "message": "Two anime characters in front of a city street at sunset"
+  },
+  "sceneCloseupAlt": {
+    "message": "Close-up of an anime character with purple hair"
+  },
+  "sceneMachineAlt": {
+    "message": "Combat helicopter between high-rise buildings"
+  },
+  "videoPlay": {
+    "message": "Play video"
+  },
+  "videoPause": {
+    "message": "Pause video"
+  },
+  "creditBefore": {
+    "message": "Footage:"
+  },
+  "creditChanges": {
+    "message": "Scaled down to 480×212 as the source, then upscaled with AI Max."
+  },
+  "gpuCheck": {
+    "message": "Check my browser"
+  },
+  "gpuReady": {
+    "message": "WebGPU works here{gpu}. Only a real video shows how fast it runs."
+  },
+  "gpuSoftware": {
+    "message": "WebGPU only runs in software here, which is too slow. Check your graphics driver and hardware acceleration."
+  },
+  "gpuMissing": {
+    "message": "WebGPU is not available here. Update your browser and graphics driver, or try another browser."
+  },
+  "speedTitle": {
+    "message": "How much time a frame takes"
+  },
+  "speedText": {
+    "message": "Anime usually runs at 24 frames per second. That leaves 41.7 ms per frame, shown by the full bar."
+  },
+  "speedMode": {
+    "message": "Mode"
+  },
+  "speedTask": {
+    "message": "Resolution"
+  },
+  "speedTime": {
+    "message": "GPU time per frame"
+  },
+  "speedBalanced": {
+    "message": "1080p to 4K"
+  },
+  "speedStrong": {
+    "message": "1080p to 4K"
+  },
+  "speedAi": {
+    "message": "480p, 4x"
+  },
+  "speedBalancedTime": {
+    "message": "2.3 ms"
+  },
+  "speedStrongTime": {
+    "message": "8.3 ms"
+  },
+  "speedAiTime": {
+    "message": "14.4 ms"
+  },
+  "speedNote": {
+    "message": "Median GPU time in Chromium on a Radeon RX 6750 XT, without decoding and display. AI Max computes at 480p by default. Weaker graphics cards take longer."
+  },
+  "previewFootage": {
+    "message": "Footage:"
+  },
+  "previewFootageChanges": {
+    "message": "cropped and scaled"
   }
 }

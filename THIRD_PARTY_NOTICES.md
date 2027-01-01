@@ -74,3 +74,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## M PLUS fonts
+
+The website uses M PLUS Rounded 1c and M PLUS 2 from the
+[M+ FONTS Project](https://github.com/coz-m/MPLUS_FONTS), licensed under the
+SIL Open Font License, Version 1.1. The license text ships with the fonts in
+`website/public/vendor/mplus/OFL.txt`.
+
+## Marya Morevna Demo footage
+
+The comparison images in `public/preview/` and the comparison images, the
+comparison video and the link preview image in `website/public/assets/` are
+derived from "The Beautiful Queen Marya Morevna:
+Demo" by the [Morevna Project](https://morevnaproject.org/demo). The footage
+without music is licensed under
+[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/),
+as [stated by the authors](https://morevnaproject.org/2013/07/16/license-issues-of-morevna-project-demo/).
+Changes: cropped, scaled down to 480 by 212 pixels and upscaled four times with
+RealESR-AnimeVideo-v3. No audio is included.

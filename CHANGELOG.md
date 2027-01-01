@@ -4,6 +4,8 @@
 
 ### Changed
 
+- The comparison preview in onboarding and settings shows freely licensed
+  footage from the Marya Morevna Demo, with credit.
 - Anime4K offers six modes instead of nine. A+A, B+B and C+A now run the
   former Fast variants, and saved Fast selections are migrated.
 - Frame generation removed end to end: the WebGPU and native renderer

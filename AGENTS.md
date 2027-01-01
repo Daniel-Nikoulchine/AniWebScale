@@ -49,6 +49,8 @@ extension keys into the website catalog.
   weights only through the generator; `npm run check:presets` verifies
   sync
 - `preset-graph.json` via `scripts/generate-preset-graph.mjs`
+- `website/public/*.html`, `website/public/de/` and
+  `website/public/sitemap.xml` via `npm run build:pages` in `website/`
 
 ## Conventions
 

@@ -10,11 +10,11 @@
   "scripts": {
     "dev": "serve public",
     "start": "serve public",
-    "build:client": "esbuild client/site-localize.mjs --bundle --minify --format=iife --outfile=public/site-localize.js",
+    "build:pages": "node scripts/build-pages.mjs",
+    "check:pages": "node scripts/build-pages.mjs --check",
     "check:locales": "node scripts/check-locale-parity.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
     "serve": "14.2.8",
     "wrangler": "4.177.0"
   },

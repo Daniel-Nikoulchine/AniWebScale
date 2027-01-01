@@ -1,6 +1,36 @@
 import './compare-preview.css';
 import { message } from './i18n';
 
+function creditLink(href: string, text: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = text;
+  return link;
+}
+
+function localizedSpan(key: string, fallback: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.dataset.i18n = key;
+  span.textContent = message(key, fallback);
+  return span;
+}
+
+function renderFootageCredit(): HTMLElement {
+  const caption = document.createElement('figcaption');
+  caption.append(
+    localizedSpan('previewFootage', 'Footage:'),
+    ' ',
+    creditLink('https://morevnaproject.org/demo', 'Marya Morevna Demo'),
+    ', Morevna Project, ',
+    creditLink('https://creativecommons.org/licenses/by/3.0/', 'CC BY 3.0'),
+    ', ',
+    localizedSpan('previewFootageChanges', 'cropped and scaled'),
+  );
+  return caption;
+}
+
 export function renderComparePreview(root: HTMLElement): void {
   root.replaceChildren();
 
@@ -12,12 +42,12 @@ export function renderComparePreview(root: HTMLElement): void {
 
   const original = document.createElement('img');
   original.className = 'compare-scene';
-  original.src = 'preview/onepiece-soft.webp';
+  original.src = 'preview/scene-source.webp';
   original.alt = '';
 
   const enhanced = document.createElement('img');
   enhanced.className = 'compare-scene compare-enhanced';
-  enhanced.src = 'preview/onepiece-sharp.webp';
+  enhanced.src = 'preview/scene-upscaled.webp';
   enhanced.alt = '';
 
   const originalLabel = document.createElement('span');
@@ -65,6 +95,6 @@ export function renderComparePreview(root: HTMLElement): void {
   });
 
   stage.append(original, enhanced, originalLabel, enhancedLabel, line, input);
-  figure.append(stage);
+  figure.append(stage, renderFootageCredit());
   root.append(figure);
 }

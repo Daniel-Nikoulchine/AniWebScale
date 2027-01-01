@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffaf3">
+  <title>{{text:notFoundTitle}}</title>
+  <meta name="robots" content="noindex">
+  {{include:assets}}
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body class="simple-shell">
+{{include:simple-header}}
+<main class="simple-main"><section class="status-card"><div class="status-icon not-found">404</div><h1>{{text:notFoundHeading}}</h1><p>{{text:notFoundText}}</p><div class="status-actions"><a class="button button-primary" href="{{home}}">{{text:notFoundCta}}</a></div></section></main>
+<footer class="simple-footer">AniWebScale</footer>
+</body>
+</html>

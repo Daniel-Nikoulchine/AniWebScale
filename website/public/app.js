@@ -1,42 +1,29 @@
 const root = document.documentElement;
-root.classList.add('js');
 const menuButton = document.querySelector('.menu-button');
 const nav = document.querySelector('#site-nav');
-const toast = document.querySelector('.toast');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let toastTimer;
 
-function translate(key, fallback) {
-  return typeof window.aniwebscaleT === 'function' ? window.aniwebscaleT(key, fallback) : fallback;
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch { void 0; }
 }
 
-function showToast(message) {
-  if (!toast) return;
-  toast.textContent = message;
-  toast.classList.add('visible');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('visible'), 5000);
-}
+const themeButton = document.querySelector('.theme-button');
 
-function preferredTheme() {
-  const saved = localStorage.getItem('aniwebscale-theme');
-  if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
-function setTheme(theme, persist = false) {
+function applyTheme(theme) {
   root.dataset.theme = theme;
-  if (persist) localStorage.setItem('aniwebscale-theme', theme);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0d0a17' : '#f6f5f1');
-  document.querySelector('.theme-button')?.setAttribute('aria-label', theme === 'dark'
-    ? translate('switchLightTheme', 'Switch to light theme')
-    : translate('switchDarkTheme', 'Switch to dark theme'));
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#20263a' : '#fffaf3');
+  themeButton?.setAttribute('aria-label', theme === 'dark' ? themeButton.dataset.labelLight : themeButton.dataset.labelDark);
 }
 
-setTheme(preferredTheme());
-window.addEventListener('aniwebscale:localized', () => setTheme(root.dataset.theme));
-document.querySelector('.theme-button')?.addEventListener('click', () => {
-  setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+applyTheme(root.dataset.theme);
+themeButton?.addEventListener('click', () => {
+  const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(theme);
+  remember('aniwebscale-theme', theme);
+});
+
+document.querySelectorAll('[data-language]').forEach(link => {
+  link.addEventListener('click', () => remember('aniwebscale-lang', link.dataset.language));
 });
 
 menuButton?.addEventListener('click', () => {
@@ -51,67 +38,129 @@ nav?.addEventListener('click', event => {
   }
 });
 
-document.querySelector('.gpu-notice a')?.addEventListener('click', () => {
-  for (const id of ['#gpu-requirements', '#protected-video']) document.querySelector(id)?.setAttribute('open', '');
-});
-
-const observer = reduceMotion || !('IntersectionObserver' in window)
-  ? null
-  : new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('visible');
-          observer.unobserve(entry.target);
-        }
-      }
-    }, { threshold: 0.12 });
-document.querySelectorAll('.reveal').forEach(element => observer ? observer.observe(element) : element.classList.add('visible'));
-
+const comparison = document.querySelector('.compare');
 const slider = document.querySelector('#compare-slider');
-slider?.addEventListener('input', () => {
-  const stage = slider.parentElement;
-  const split = Math.round(Number(slider.value) / 5) * 5;
-  for (const name of [...stage.classList]) if (name.startsWith('split-')) stage.classList.remove(name);
-  stage.classList.add(`split-${split}`);
-});
 
-if (slider && !reduceMotion && 'IntersectionObserver' in window) {
-  let hintFinished = false;
-  let hintCancelled = false;
-  const cancelHint = () => { hintCancelled = true; };
-  slider.addEventListener('pointerdown', cancelHint, { once: true });
-  slider.addEventListener('keydown', cancelHint, { once: true });
-  const setSplit = value => {
+function setSplit(value) {
+  slider.parentElement.style.setProperty('--split', `${value}%`);
+  slider.setAttribute('aria-valuetext', `${Math.round(value)} %`);
+}
+
+function playSliderHint() {
+  let cancelled = false;
+  const cancel = () => { cancelled = true; };
+  for (const type of ['pointerdown', 'keydown', 'input']) slider.addEventListener(type, cancel, { once: true });
+  const duration = 1100;
+  const startedAt = performance.now();
+  const frame = now => {
+    if (cancelled) return;
+    const progress = Math.min(1, Math.max(0, (now - startedAt) / duration));
+    const value = 85 - 35 * (1 - Math.pow(1 - progress, 3));
     slider.value = String(value);
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    setSplit(value);
+    if (progress < 1) requestAnimationFrame(frame);
   };
-  const hintObserver = new IntersectionObserver(entries => {
-    if (hintFinished || !entries.some(entry => entry.isIntersecting)) return;
-    hintFinished = true;
-    hintObserver.disconnect();
-    setSplit(20);
-    const startedAt = performance.now();
-    const duration = 900;
-    const frame = now => {
-      if (hintCancelled) { setSplit(50); return; }
-      const progress = Math.min(1, (now - startedAt) / duration);
-      const eased = 1 - Math.pow(1 - progress, 2);
-      setSplit(Math.round(20 + (50 - 20) * eased));
-      if (progress < 1) requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
-  }, { threshold: 0.4 });
-  hintObserver.observe(slider.parentElement);
+  requestAnimationFrame(frame);
 }
 
-const emailLink = document.querySelector('[data-support-email]');
-if (emailLink && !emailLink.getAttribute('href')?.startsWith('mailto:')) {
-  emailLink.href = 'mailto:support@korrespont.com';
-}
-
-document.querySelectorAll('.store-link').forEach(link => {
-  link.addEventListener('click', event => {
+if (comparison && slider) {
+  slider.addEventListener('input', () => setSplit(Number(slider.value)));
+  slider.addEventListener('keydown', event => {
+    const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+    if (!direction) return;
     event.preventDefault();
-    showToast(translate('storeComingSoon', 'Store listing coming soon. The extension is not yet available in the store.'));
+    slider.value = String(Number(slider.value) + direction * 2);
+    setSplit(Number(slider.value));
   });
+  setSplit(Number(slider.value));
+  if (!reduceMotion) playSliderHint();
+
+  const player = createMotionPlayer(comparison);
+  const sceneButtons = comparison.querySelectorAll('[data-scene-button]');
+  sceneButtons.forEach(button => {
+    button.addEventListener('click', () => {
+      comparison.dataset.scene = button.dataset.sceneButton;
+      sceneButtons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+      player.update();
+    });
+  });
+  window.addEventListener('load', () => {
+    comparison.querySelectorAll('img[loading="lazy"]').forEach(image => { image.loading = 'eager'; });
+    if (!reduceMotion && !navigator.connection?.saveData) player.start();
+  });
+}
+
+function createMotionPlayer(container) {
+  const video = container.querySelector('.compare-video');
+  const toggle = container.querySelector('.play-toggle');
+  const canvases = [...container.querySelectorAll('[data-video-half]')];
+  let wanted = false;
+  let onScreen = true;
+  let drawnTime = -1;
+
+  const draw = () => {
+    if (video.paused) return;
+    if (video.readyState >= 2 && video.currentTime !== drawnTime) {
+      drawnTime = video.currentTime;
+      const halfHeight = video.videoHeight / 2;
+      for (const canvas of canvases) {
+        const top = canvas.dataset.videoHalf === 'source' ? 0 : halfHeight;
+        canvas.getContext('2d').drawImage(video, 0, top, video.videoWidth, halfHeight, 0, 0, canvas.width, canvas.height);
+      }
+    }
+    requestAnimationFrame(draw);
+  };
+
+  const showState = () => {
+    toggle.setAttribute('aria-label', wanted ? toggle.dataset.labelPause : toggle.dataset.labelPlay);
+    toggle.classList.toggle('playing', wanted);
+  };
+
+  const update = () => {
+    const shouldPlay = wanted && onScreen && container.dataset.scene === 'motion';
+    if (!shouldPlay) {
+      video.pause();
+    } else if (video.paused) {
+      video.play().then(() => requestAnimationFrame(draw)).catch(error => {
+        if (error.name === 'AbortError') return;
+        wanted = false;
+        showState();
+      });
+    }
+    showState();
+  };
+
+  toggle.addEventListener('click', () => {
+    wanted = !wanted;
+    update();
+  });
+  new IntersectionObserver(entries => {
+    onScreen = entries.at(-1).isIntersecting;
+    update();
+  }).observe(container);
+
+  return {
+    update,
+    start() {
+      wanted = true;
+      update();
+    },
+  };
+}
+
+const gpuButton = document.querySelector('[data-gpu-check]');
+const gpuResult = document.querySelector('[data-gpu-result]');
+
+async function describeWebGpu() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (!adapter) return gpuResult.dataset.missing;
+  if (adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter) return gpuResult.dataset.software;
+  const name = [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(' ');
+  return gpuResult.dataset.ready.replace('{gpu}', name ? ` (${name})` : '');
+}
+
+gpuButton?.addEventListener('click', async () => {
+  gpuButton.disabled = true;
+  gpuResult.textContent = await describeWebGpu();
+  gpuButton.disabled = false;
 });

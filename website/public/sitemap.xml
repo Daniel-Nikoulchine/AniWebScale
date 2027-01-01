@@ -3,32 +3,62 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://aniwebscale.pages.dev/</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/?lang=en"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/"/>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://aniwebscale.pages.dev/de/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/"/>
     <priority>1.0</priority>
   </url>
   <url>
     <loc>https://aniwebscale.pages.dev/support</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/support?lang=en"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/support?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/support"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/support"/>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://aniwebscale.pages.dev/de/support</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/support"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/support"/>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://aniwebscale.pages.dev/privacy</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/privacy?lang=en"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/privacy?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/privacy"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/privacy"/>
+    <priority>0.4</priority>
+  </url>
+  <url>
+    <loc>https://aniwebscale.pages.dev/de/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/privacy"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/privacy"/>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://aniwebscale.pages.dev/terms</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/terms?lang=en"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/terms?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/terms"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/terms"/>
+    <priority>0.4</priority>
+  </url>
+  <url>
+    <loc>https://aniwebscale.pages.dev/de/terms</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/terms"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/terms"/>
     <priority>0.4</priority>
   </url>
   <url>
     <loc>https://aniwebscale.pages.dev/imprint</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/imprint?lang=en"/>
-    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/imprint?lang=de"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/imprint"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/imprint"/>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://aniwebscale.pages.dev/de/imprint</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://aniwebscale.pages.dev/imprint"/>
+    <xhtml:link rel="alternate" hreflang="de" href="https://aniwebscale.pages.dev/de/imprint"/>
     <priority>0.3</priority>
   </url>
 </urlset>

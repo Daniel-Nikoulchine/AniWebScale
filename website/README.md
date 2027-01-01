@@ -16,25 +16,28 @@ npm start
 
 Opens `http://localhost:4242` with the static site. Requires no configuration, environment variables or third-party services.
 
-## i18n
+## Pages and translations
 
-Source files are in `client/`:
+`public/*.html`, `public/de/*.html` and `public/sitemap.xml` are generated and
+committed. Never edit them by hand. Their sources are:
 
-- `client/i18n.mjs` — Translation helper (reads `lang` from URL/search/locale, falls back to `en`)
-- `client/site-localize.mjs` — Applies translations to the DOM and exposes the catalog lookup for `app.js`
-
-`public/site-localize.js` is a generated bundle and is committed so the site can be
-deployed as-is. Rebuild and verify it with:
+- `templates/*.html` — one template per page, shared parts in `templates/partials/`
+- `public/locales/{en,de}.json` — the texts, inserted through `{{text:key}}`
+  and `{{attr:key}}`
 
 ```bash
-npm run build:client
-git diff --exit-code public/site-localize.js   # CI drift gate
-npm run check:locales                          # bidirectional en/de key parity
+npm run build:pages     # regenerate after changing a template or a text
+npm run check:pages     # CI drift gate
+npm run check:locales   # bidirectional en/de key parity
 ```
+
+English lives at `/`, German at `/de/`. `public/entry.js` sends visitors who
+arrive on an English page to the German one if they chose German earlier or
+their browser is set to German. Links inside the site are never redirected.
 
 ## Deployment
 
-Run `npm run build:client` first, then upload `public/` as-is to any static host
+Run `npm run build:pages` first, then upload `public/` as-is to any static host
 (for Cloudflare Pages: `npx wrangler pages deploy` — the pinned wrangler
 devDependency and `wrangler.toml` in this directory drive the deploy). The site
 is committed to Cloudflare Pages but works with any static host.

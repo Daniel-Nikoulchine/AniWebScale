@@ -274,11 +274,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build localization bundle
-        run: npm run build:client
-
-      - name: Verify site-localize bundle is committed
-        run: git diff --exit-code public/site-localize.js
+      - name: Verify generated pages are committed
+        run: npm run check:pages
 
       - name: Locale key parity (en/de)
         run: npm run check:locales

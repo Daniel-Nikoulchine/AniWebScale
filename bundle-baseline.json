@@ -35,8 +35,8 @@
   "dist-chrome/popup.css": 13810,
   "dist-chrome/popup.html": 2611,
   "dist-chrome/popup.js": 52808,
-  "dist-chrome/preview/onepiece-sharp.webp": 37370,
-  "dist-chrome/preview/onepiece-soft.webp": 31392,
+  "dist-chrome/preview/scene-source.webp": 25364,
+  "dist-chrome/preview/scene-upscaled.webp": 37108,
   "dist-firefox/_locales/de/messages.json": 14245,
   "dist-firefox/_locales/en/messages.json": 13006,
   "dist-firefox/background.js": 43251,
@@ -73,6 +73,6 @@
   "dist-firefox/popup.css": 13810,
   "dist-firefox/popup.html": 2611,
   "dist-firefox/popup.js": 52808,
-  "dist-firefox/preview/onepiece-sharp.webp": 37370,
-  "dist-firefox/preview/onepiece-soft.webp": 31392
+  "dist-firefox/preview/scene-source.webp": 25364,
+  "dist-firefox/preview/scene-upscaled.webp": 37108
 }

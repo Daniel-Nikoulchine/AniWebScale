@@ -1,4 +1,6 @@
 .compare-preview { margin: 0 0 18px; }
+.compare-preview figcaption { margin-top: 8px; color: var(--on-surface-variant); font-size: 12px; line-height: 1.5; }
+.compare-preview figcaption a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .compare-stage {
   --split: 50%;
   position: relative;

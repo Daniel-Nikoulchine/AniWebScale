@@ -56,12 +56,6 @@ export default [
     },
   },
   {
-    files: ['website/client/**/*.{js,mjs}'],
-    languageOptions: {
-      globals: browserGlobals,
-    },
-  },
-  {
     files: ['**/*.cjs', 'webpack.config.js'],
     languageOptions: {
       sourceType: 'commonjs',

@@ -467,6 +467,12 @@
   "previewCompareLabel": {
     "message": "Compare original and enhanced frame"
   },
+  "previewFootage": {
+    "message": "Footage:"
+  },
+  "previewFootageChanges": {
+    "message": "cropped and scaled"
+  },
   "profileBalancedDescription": {
     "message": "Good all-rounder for most anime. Sharpens lines and upscales 2x. Light on the GPU."
   },

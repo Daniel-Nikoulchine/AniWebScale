@@ -16,6 +16,7 @@ function configurableRenderer(): any {
   renderer.effects = oldEffects;
   renderer.targetDimensions = { width: 1280, height: 720 };
   renderer.pipelineEffectKey = 'old-key';
+  renderer.pipelines = [];
   renderer.video = { videoWidth: 640, videoHeight: 360 };
   renderer.canvas = { width: 1280, height: 720 };
   renderer.device = { queue: { onSubmittedWorkDone: vi.fn(() => Promise.resolve()) } };
@@ -180,5 +181,24 @@ describe('renderer configuration transactions', () => {
 
     expect(renderer.buildPipelines).not.toHaveBeenCalled();
     expect(renderer.canvas).toEqual({ width: 1920, height: 1080 });
+  });
+
+  it.each([
+    { matches: false, rebuilds: 1 },
+    { matches: true, rebuilds: 0 },
+  ])('rebuilds $rebuilds time(s) when a pipeline reports matchesTarget=$matches', async ({ matches, rebuilds }) => {
+    const renderer = configurableRenderer();
+    const targetDimensions = { width: 1920, height: 1080 };
+    renderer.pipelineEffectKey = scheduledEffectPipelineKey(
+      oldEffects, { width: 640, height: 360 }, targetDimensions,
+    );
+    renderer.pipelines = [{ matchesTarget: () => matches }];
+    renderer.buildPipelines = vi.fn(() => Promise.resolve());
+    renderer.attachPresentationTexture = vi.fn();
+
+    await renderer.applyConfiguration({ effects: oldEffects, targetDimensions });
+
+    expect(renderer.buildPipelines).toHaveBeenCalledTimes(rebuilds);
+    expect(renderer.canvas).toEqual(targetDimensions);
   });
 });

@@ -61,6 +61,7 @@ interface BuildOptions {
   height?: number;
   runner?: RealEsrganInferenceRunner | null;
   onRunnerDead?: (runner: RealEsrganInferenceRunner) => unknown;
+  targetDimensions?: { width: number; height: number };
 }
 
 function buildPipeline(options: BuildOptions = {}): any {
@@ -77,6 +78,7 @@ function buildPipeline(options: BuildOptions = {}): any {
   return new Ctor({
     device: makeFakeDevice() as unknown as GPUDevice,
     inputTexture: makeTexture(width, height),
+    ...(options.targetDimensions ? { targetDimensions: options.targetDimensions } : {}),
   });
 }
 
@@ -127,6 +129,19 @@ function makeTextureStrategy(runner: Partial<RealEsrganInferenceRunner>, texture
 }
 
 describe('pipeline inference paths', () => {
+  it('reports a changed output size for a new target only with the native runner', () => {
+    const targetDimensions = { width: 64, height: 64 };
+    const native = buildPipeline({ runner: { kind: 'native', runFrame: vi.fn() }, targetDimensions });
+    expect(native.getOutputDimensions()).toEqual(targetDimensions);
+    expect(native.matchesTarget(targetDimensions)).toBe(true);
+    expect(native.matchesTarget({ width: 128, height: 128 })).toBe(false);
+
+    const wgpu = buildPipeline({ runner: { kind: 'wgpu', runFrame: vi.fn() }, targetDimensions });
+    expect(wgpu.matchesTarget({ width: 128, height: 128 })).toBe(true);
+    native.destroy();
+    wgpu.destroy();
+  });
+
   it('releases the scan slot after submission but waits for presentation before planning the next update', async () => {
     const crop = { x: 0, y: 0, width: 32, height: 32 };
     let complete!: () => void;

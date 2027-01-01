@@ -30,6 +30,14 @@
 
 ### Fixed
 
+- Leaving fullscreen while an enhancement is still starting now cancels the
+  start and restores the page layout at once.
+- A paused video is redrawn after a lost WebGPU device is recovered and
+  after its source resolution changes.
+- RealESRGAN with the native Vulkan runner follows a changed player size
+  instead of scaling the output of the previous size.
+- Reading diagnostics no longer makes idle videos take part in scroll
+  positioning.
 - Firefox manifest declared `authenticationInfo` and
   `personallyIdentifyingInfo` data collection that never happens; it now
   declares `required: ["none"]` and pins `strict_min_version` 140.0

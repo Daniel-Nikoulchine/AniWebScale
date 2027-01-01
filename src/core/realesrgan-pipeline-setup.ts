@@ -28,15 +28,18 @@ interface RealEsrganPipelineSetupArgs {
   runner: RealEsrganInferenceRunner | undefined;
 }
 
-interface RealEsrganPipelineSetup {
-  readonly capLimit: RealEsrganCapHeight | null;
-  readonly readbackFormat: ReadbackFormat;
-  readonly inferenceWidth: number;
-  readonly inferenceHeight: number;
+interface RealEsrganOutputPlan {
   readonly outputWidth: number;
   readonly outputHeight: number;
   readonly transportTargetWidth: number;
   readonly transportTargetHeight: number;
+}
+
+interface RealEsrganPipelineSetup extends RealEsrganOutputPlan {
+  readonly capLimit: RealEsrganCapHeight | null;
+  readonly readbackFormat: ReadbackFormat;
+  readonly inferenceWidth: number;
+  readonly inferenceHeight: number;
   readonly downscale: RealEsrganReadbackDownscale | null;
   readonly readbackBytesPerRow: number;
   readonly readbackByteLength: number;
@@ -45,6 +48,33 @@ interface RealEsrganPipelineSetup {
   readonly outputTexture: GPUTexture;
   readonly primePipeline: GPURenderPipeline;
   readonly inputBindGroup: GPUBindGroup;
+}
+
+export function planRealEsrganOutput(
+  runnerKind: RealEsrganInferenceRunner['kind'],
+  inferenceWidth: number,
+  inferenceHeight: number,
+  targetDimensions: { width: number; height: number } | undefined,
+): RealEsrganOutputPlan {
+  const fullWidth = inferenceWidth * 4;
+  const fullHeight = inferenceHeight * 4;
+  const targetWidth = Math.floor(targetDimensions?.width ?? 0);
+  const targetHeight = Math.floor(targetDimensions?.height ?? 0);
+  if (runnerKind !== 'native' || targetWidth <= 0 || targetHeight <= 0
+      || (targetWidth >= fullWidth && targetHeight >= fullHeight)) {
+    return {
+      outputWidth: fullWidth, outputHeight: fullHeight, transportTargetWidth: 0, transportTargetHeight: 0,
+    };
+  }
+  let width = Math.min(targetWidth, fullWidth);
+  let height = Math.round(width * fullHeight / fullWidth);
+  if (height > targetHeight) {
+    height = Math.min(targetHeight, fullHeight);
+    width = Math.round(height * fullWidth / fullHeight);
+  }
+  return {
+    outputWidth: width, outputHeight: height, transportTargetWidth: width, transportTargetHeight: height,
+  };
 }
 
 export function createRealEsrganPipelineSetup({
@@ -70,32 +100,7 @@ export function createRealEsrganPipelineSetup({
   const textureInference = !!runner?.runTexture
     && (runner.maxTexturePixels === undefined || inferenceWidth * inferenceHeight <= runner.maxTexturePixels);
 
-  const fullOutW = inferenceWidth * 4;
-  const fullOutH = inferenceHeight * 4;
-  const targetW = Math.floor(targetDimensions?.width ?? 0);
-  const targetH = Math.floor(targetDimensions?.height ?? 0);
-  let outputWidth: number;
-  let outputHeight: number;
-  let transportTargetWidth: number;
-  let transportTargetHeight: number;
-  if (runner?.kind === 'native' && targetW > 0 && targetH > 0 && (targetW < fullOutW || targetH < fullOutH)) {
-    const byWidth = Math.min(targetW, fullOutW);
-    const byHeight = Math.round(byWidth * fullOutH / fullOutW);
-    if (byHeight <= targetH) {
-      outputWidth = byWidth;
-      outputHeight = byHeight;
-    } else {
-      outputHeight = Math.min(targetH, fullOutH);
-      outputWidth = Math.round(outputHeight * fullOutW / fullOutH);
-    }
-    transportTargetWidth = outputWidth;
-    transportTargetHeight = outputHeight;
-  } else {
-    outputWidth = fullOutW;
-    outputHeight = fullOutH;
-    transportTargetWidth = 0;
-    transportTargetHeight = 0;
-  }
+  const output = planRealEsrganOutput(runner?.kind, inferenceWidth, inferenceHeight, targetDimensions);
 
   const inputLayout = device.createBindGroupLayout({
     entries: [
@@ -146,7 +151,7 @@ export function createRealEsrganPipelineSetup({
 
   const outputTexture = device.createTexture({
     label: 'RealESRGAN output',
-    size: [outputWidth, outputHeight, 1],
+    size: [output.outputWidth, output.outputHeight, 1],
     format: 'rgba8unorm',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
   });
@@ -156,10 +161,7 @@ export function createRealEsrganPipelineSetup({
     readbackFormat,
     inferenceWidth,
     inferenceHeight,
-    outputWidth,
-    outputHeight,
-    transportTargetWidth,
-    transportTargetHeight,
+    ...output,
     downscale,
     readbackBytesPerRow,
     readbackByteLength,

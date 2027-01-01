@@ -10,7 +10,7 @@ import {
 } from './realesrgan-pipeline-helpers';
 import { RealEsrganPipelineOutput } from './realesrgan-pipeline-output';
 import { RealEsrganPipelineSession } from './realesrgan-pipeline-session';
-import { createRealEsrganPipelineSetup } from './realesrgan-pipeline-setup';
+import { createRealEsrganPipelineSetup, planRealEsrganOutput } from './realesrgan-pipeline-setup';
 import { RealEsrganReadbackStrategy } from './realesrgan-readback-strategy';
 import type { RealEsrganStagingSlots } from './realesrgan-staging-slots';
 import { RealEsrganTextureFrame } from './realesrgan-texture-frame';
@@ -234,6 +234,12 @@ export function createRealEsrganPipelineClass(
 
     public getOutputDimensions(): { width: number; height: number } {
       return { width: this.setup.outputWidth, height: this.setup.outputHeight };
+    }
+
+    public matchesTarget(targetDimensions: { width: number; height: number }): boolean {
+      const { inferenceWidth, inferenceHeight, outputWidth, outputHeight } = this.setup;
+      const next = planRealEsrganOutput(binding?.runner.kind, inferenceWidth, inferenceHeight, targetDimensions);
+      return next.outputWidth === outputWidth && next.outputHeight === outputHeight;
     }
 
     public getSkippedFrames(): number {

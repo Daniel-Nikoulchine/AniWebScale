@@ -401,13 +401,18 @@ export class Renderer {
     }
   }
 
+  private isSourceTextureStale(): boolean {
+    return this.video.videoWidth !== this.videoFrameTexture.width
+      || this.video.videoHeight !== this.videoFrameTexture.height
+      || this.sourceFormatStale;
+  }
+
   private async processFrame(): Promise<boolean> {
     if (this.destroyed || this.rebuilding || this.video.readyState < this.video.HAVE_CURRENT_DATA) return false;
-    if (this.video.videoWidth !== this.videoFrameTexture.width
-        || this.video.videoHeight !== this.videoFrameTexture.height
-        || this.sourceFormatStale) {
+    if (this.isSourceTextureStale()) {
       await this.rebuildForSourceResize();
-      return false;
+      if (this.destroyed || this.isSourceTextureStale()
+          || this.video.readyState < this.video.HAVE_CURRENT_DATA) return false;
     }
 
     const started = performance.now();
@@ -550,6 +555,17 @@ export class Renderer {
     }
   }
 
+  private async renderCurrentFrame(): Promise<void> {
+    this.frameProcessing = true;
+    try {
+      await this.processFrame();
+    } finally {
+      this.frameProcessing = false;
+    }
+    const followUpMetadata = this.takePendingFrame();
+    if (followUpMetadata && !this.destroyed) await this.drainFrames(followUpMetadata);
+  }
+
   private takePendingFrame(): VideoFrameCallbackMetadata | null {
     if (!this.pendingFrame || !this.latestMetadata) return null;
     const metadata = this.latestMetadata;
@@ -648,7 +664,8 @@ export class Renderer {
       { width: this.video.videoWidth, height: this.video.videoHeight },
       options.targetDimensions,
     );
-    const needsPipelineRebuild = nextPipelineEffectKey !== this.pipelineEffectKey;
+    const needsPipelineRebuild = nextPipelineEffectKey !== this.pipelineEffectKey
+      || this.pipelines.some(pipeline => pipeline.matchesTarget?.(options.targetDimensions) === false);
     const dimensionsChanged = this.targetDimensions.width !== options.targetDimensions.width
       || this.targetDimensions.height !== options.targetDimensions.height;
     return {
@@ -700,19 +717,14 @@ export class Renderer {
         if (pendingMetadata) {
           await this.drainFrames(pendingMetadata);
         } else {
-          this.frameProcessing = true;
           try {
-            await this.processFrame();
+            await this.renderCurrentFrame();
           } catch (error) {
             this.destroy();
             postConfigurationError = new RendererRuntimeError('Rendering the updated configuration failed.', {
               cause: error as Error,
             });
-          } finally {
-            this.frameProcessing = false;
           }
-          const followUpMetadata = this.takePendingFrame();
-          if (followUpMetadata && !this.destroyed) await this.drainFrames(followUpMetadata);
         }
       } else if (pendingMetadata && !this.destroyed) {
         await this.drainFrames(pendingMetadata);
@@ -789,6 +801,8 @@ export class Renderer {
       await this.initializePresentation();
       await this.commitPipelineGeneration();
       this.lastRecoveredGeneration = generation;
+      this.rebuilding = false;
+      await this.renderCurrentFrame();
       this.startFrameCallbacks();
     } catch (error) {
       this.onError?.(new RendererRuntimeError('WebGPU device recovery failed.', { cause: error as Error }));

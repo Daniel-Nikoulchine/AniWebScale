@@ -97,6 +97,36 @@ describe('VideoEnhancer lifecycle', () => {
       expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
     });
 
+    it('leaves the fullscreen layout at once when fullscreen ends during the start', async () => {
+      const { enhancer, video, renderer, finish } = await startWithPendingRenderer();
+      env.layout.exit.mockClear();
+
+      env.leaveFullscreen(video);
+      await env.flush();
+
+      expect(env.layout.exit).toHaveBeenCalled();
+      expect(presentation(enhancer)).toBe('idle');
+
+      finish();
+      await env.flush();
+      expect(renderer.destroyed).toBe(true);
+      expect(presentation(enhancer)).toBe('idle');
+    });
+
+    it('starts again when fullscreen is re-entered before the abandoned start finishes', async () => {
+      const { enhancer, video, renderer, finish } = await startWithPendingRenderer();
+      env.leaveFullscreen(video);
+      await env.flush();
+      env.enterFullscreen(video);
+      await env.flush();
+
+      finish();
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('webgpu'));
+
+      expect(renderer.destroyed).toBe(true);
+      expect(env.createRenderer).toHaveBeenCalledTimes(2);
+    });
+
     it('stops a pending native start and its late session', async () => {
       const { enhancer, video, response } = await startWithPendingNative();
 

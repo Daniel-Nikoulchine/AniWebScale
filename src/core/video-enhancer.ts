@@ -734,8 +734,20 @@ export class VideoEnhancer {
     if (this.reconcileDebounceTimer) window.clearTimeout(this.reconcileDebounceTimer);
     this.reconcileDebounceTimer = window.setTimeout(() => {
       this.reconcileDebounceTimer = undefined;
+      if (this.hasAbandonedStart()) {
+        void this.stopEnhancement();
+        return;
+      }
       void this.transitions.enqueue(() => this.reconcileFullscreen(revision));
     }, delay);
+  }
+
+  private hasAbandonedStart(): boolean {
+    return this.automaticSession
+      && this.transitions.isPending
+      && this.video.isConnected
+      && !fullscreenContext.hasContext(this.video)
+      && !fullscreenContext.hasPlayerSignal(this.video);
   }
 
   private clearReconcileDebounce(): void {

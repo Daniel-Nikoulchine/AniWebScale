@@ -138,6 +138,18 @@ describe('OverlayManager canvas lifecycle', () => {
     expect(video.style.opacity).toBe('');
   });
 
+  it('stays idle on scroll after its canvas size was inspected', () => {
+    const video = makeVideo({ width: 640, height: 360 });
+    document.body.appendChild(video);
+    const manager = trackOverlay(video);
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+
+    expect(manager.canvasSize()).toEqual({ width: 0, height: 0 });
+    window.dispatchEvent(new Event('scroll'));
+
+    expect(requestFrame).not.toHaveBeenCalled();
+  });
+
   it('replaces the previous manager for the same video id', () => {
     const video = makeVideo({ width: 640, height: 360 });
     video.dataset.anime4kVideoId = 'duplicate-video';

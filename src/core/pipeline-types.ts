@@ -24,6 +24,7 @@ export interface Anime4KPipeline {
   afterSubmit?(): void;
   getOutputTexture(): GPUTexture;
   getOutputDimensions?(): { width: number; height: number };
+  matchesTarget?(targetDimensions: Dimensions): boolean;
   destroy?(): void;
   getPhaseStats?(): RealEsrganPhaseStats | null;
   getSkippedFrames?(): number;

@@ -264,8 +264,7 @@ export class OverlayManager {
   }
 
   public canvasSize(): { width: number; height: number } {
-    const canvas = this.getCanvas();
-    return { width: canvas.width, height: canvas.height };
+    return { width: this.canvas?.width ?? 0, height: this.canvas?.height ?? 0 };
   }
 
   public get isCanvasVisible(): boolean {

@@ -56,11 +56,9 @@ public:
 #if NCNN_VULKAN
     const AnimeVideoHidden* hidden() const { return hidden_.get(); }
     AnimeVideoOutput* animevideo() const { return animevideo_.get(); }
-    ncnn::Pipeline* postproc() const { return postproc_; }
-    ncnn::Pipeline* preproc() const { return preproc_; }
-    ncnn::Pipeline* postproc_f32() const { return postproc_f32_; }
-    ncnn::Pipeline* preproc_f32() const { return preproc_f32_; }
-    ncnn::Pipeline* preproc_down2() const { return preproc_down2_; }
+    ncnn::Pipeline* postproc() const { return postproc_.get(); }
+    ncnn::Pipeline* preproc() const { return preproc_.get(); }
+    ncnn::Pipeline* preproc_down2() const { return preproc_down2_.get(); }
 #endif
 
     SrvggVulkan* ensure_srvgg();
@@ -78,11 +76,9 @@ private:
 #if NCNN_VULKAN
     std::unique_ptr<AnimeVideoHidden> hidden_;
     std::unique_ptr<AnimeVideoOutput> animevideo_;
-    ncnn::Pipeline* postproc_ = nullptr;
-    ncnn::Pipeline* preproc_ = nullptr;
-    ncnn::Pipeline* postproc_f32_ = nullptr;
-    ncnn::Pipeline* preproc_f32_ = nullptr;
-    ncnn::Pipeline* preproc_down2_ = nullptr;
+    std::unique_ptr<ncnn::Pipeline> postproc_;
+    std::unique_ptr<ncnn::Pipeline> preproc_;
+    std::unique_ptr<ncnn::Pipeline> preproc_down2_;
 #endif
     SrvggVulkan* srvgg_ = nullptr;
     std::string srvgg_models_dir_;

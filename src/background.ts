@@ -237,12 +237,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || changeInfo.url) {
-    runBackgroundTask(nativeSession.handleTabNavigated(tabId), 'handling tab navigation');
+    runBackgroundTask(nativeSession.handleSourceTabChange(tabId, 'navigated'), 'handling tab navigation');
   }
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
-  runBackgroundTask(nativeSession.handleTabRemoved(tabId), 'handling tab close');
+  runBackgroundTask(nativeSession.handleSourceTabChange(tabId, 'closed'), 'handling tab close');
 });
 
 chrome.windows.onRemoved.addListener(windowId => {

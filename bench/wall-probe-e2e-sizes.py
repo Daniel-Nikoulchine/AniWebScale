@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
+import os
 import statistics
 import subprocess
 import sys
 import time
 sys.path.insert(0, "tests")
-import importlib.util
-spec = importlib.util.spec_from_file_location(
-    "t", "tests/host-target-downscale.py")
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
-import os
+from host_helpers import framed, host_binary, http_upscale, make_frame, read_framed
+
 BUDGET_MS = float(os.environ.get("WALL_BUDGET_MS", "66.7"))
 N = 10
 
@@ -23,28 +20,28 @@ SIZES = [
 
 
 def bench(port, token, frame, w, h, tw, th):
-    m.http_upscale(port, token, frame, w, h, tw, th)
+    http_upscale(port, token, frame, w, h, tw, th)
     times = []
     for _ in range(N):
         t0 = time.perf_counter()
-        m.http_upscale(port, token, frame, w, h, tw, th)
+        http_upscale(port, token, frame, w, h, tw, th)
         times.append((time.perf_counter() - t0) * 1000)
     return statistics.median(times)
 
 
 def main():
-    proc = subprocess.Popen([m.HOST], stdin=subprocess.PIPE,
+    proc = subprocess.Popen([host_binary()], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
-        m.framed(proc, {"type": "hello", "protocolVersion": 3,
+        framed(proc, {"type": "hello", "protocolVersion": 3,
                         "requestId": "wall-probe"})
-        hello = m.read_framed(proc.stdout)
+        hello = read_framed(proc.stdout)
         port, token = int(hello["httpPort"]), hello["httpToken"]
         print(f"host on 127.0.0.1:{port}, budget {BUDGET_MS:.1f}ms "
               f"({1000.0 / BUDGET_MS:.1f} fps)")
         worst = 0.0
         for (w, h, tw, th, label) in SIZES:
-            frame = m.make_frame(w, h)
+            frame = make_frame(w, h)
             med = bench(port, token, frame, w, h, tw, th)
             worst = max(worst, med)
             print(f"{label:22s} {w}x{h} -> {tw}x{th}: "

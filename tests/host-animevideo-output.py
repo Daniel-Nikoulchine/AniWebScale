@@ -2,14 +2,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import urllib.request
 
 import numpy as np
 
+from host_helpers import framed, make_frame, read_framed
 
-helpers = runpy.run_path(str(Path(__file__).with_name("host-target-downscale.py")))
 binary = Path("native/linux-host/build/aniwebscale-ncnn-host")
 baseline = Path(os.environ["REALESRGAN_BASELINE_HOST"])
 
@@ -17,8 +16,8 @@ baseline = Path(os.environ["REALESRGAN_BASELINE_HOST"])
 class Host:
     def __init__(self, path):
         self.process = subprocess.Popen([str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        helpers["framed"](self.process, {"type": "hello", "protocolVersion": 4, "requestId": "verify"})
-        endpoint = helpers["read_framed"](self.process.stdout)
+        framed(self.process, {"type": "hello", "protocolVersion": 4, "requestId": "verify"})
+        endpoint = read_framed(self.process.stdout)
         self.url = f"http://127.0.0.1:{endpoint['httpPort']}/upscale"
         self.token = endpoint["httpToken"]
         self.frame_id = None
@@ -56,7 +55,7 @@ class Host:
 
 
 def frames(width, height):
-    image = np.frombuffer(helpers["make_frame"](width, height), np.uint8).reshape(height, width, 4).copy()
+    image = np.frombuffer(make_frame(width, height), np.uint8).reshape(height, width, 4).copy()
     yield image, "initial"
     image[height // 2:height // 2 + 16, width // 2:width // 2 + 32, 1] ^= 217
     yield image, "center"

@@ -15,10 +15,12 @@
 #include <vector>
 #include <unistd.h>
 
+#include "box-downscale.h"
 #include "net.h"
 #include "gpu.h"
 
 #if NCNN_VULKAN
+#include "frame-pipeline.h"
 #include "realesrgan_spike_postproc.comp.hex.h"
 #include "realesrgan_spike_preproc.comp.hex.h"
 #include "realesrgan_spike_preproc_down2.comp.hex.h"
@@ -212,35 +214,7 @@ static bool run_one_case(const BenchCase& bc, const std::vector<unsigned char>& 
         infer_w = (width + div - 1) / div;
         infer_h = (height + div - 1) / div;
         small_rgba.assign((size_t)infer_w * infer_h * 4, 0);
-        for (int y = 0; y < infer_h; ++y) {
-            const float y0f = (float)y * height / infer_h;
-            const float y1f = (float)(y + 1) * height / infer_h;
-            const int y0 = (int)floorf(y0f), y1 = (int)ceilf(y1f);
-            for (int x = 0; x < infer_w; ++x) {
-                const float x0f = (float)x * width / infer_w;
-                const float x1f = (float)(x + 1) * width / infer_w;
-                const int x0 = (int)floorf(x0f), x1 = (int)ceilf(x1f);
-                float ar = 0, ag = 0, ab = 0, wsum = 0;
-                for (int sy = y0; sy < y1; ++sy) {
-                    const float wy = std::min(y1f, (float)sy + 1) - std::max(y0f, (float)sy);
-                    if (wy <= 0) continue;
-                    for (int sx = x0; sx < x1; ++sx) {
-                        const float wx = std::min(x1f, (float)sx + 1) - std::max(x0f, (float)sx);
-                        if (wx <= 0) continue;
-                        const float wgt = wx * wy;
-                        const unsigned char* px4 = rgba.data() + (((size_t)sy * width) + sx) * 4;
-                        ar += px4[0] * wgt; ag += px4[1] * wgt; ab += px4[2] * wgt;
-                        wsum += wgt;
-                    }
-                }
-                const float inv = 1.0f / std::max(wsum, 1e-6f);
-                unsigned char* d = small_rgba.data() + (((size_t)y * infer_w) + x) * 4;
-                d[0] = (unsigned char)std::min(255.0f, floorf(ar * inv + 0.5f));
-                d[1] = (unsigned char)std::min(255.0f, floorf(ag * inv + 0.5f));
-                d[2] = (unsigned char)std::min(255.0f, floorf(ab * inv + 0.5f));
-                d[3] = 255;
-            }
-        }
+        aniwebscale::boxDownscaleRgba8(rgba.data(), width, height, small_rgba.data(), infer_w, infer_h);
         infer_src = small_rgba.data();
         width = infer_w;
         height = infer_h;
@@ -550,54 +524,17 @@ int main(int argc, char** argv) {
             fprintf(stderr, "[bench] model loaded\n");
 
 #if NCNN_VULKAN
-            ncnn::Pipeline* postproc = nullptr;
-            ncnn::Pipeline* preproc = nullptr;
-            ncnn::Pipeline* preproc_down2 = nullptr;
+            using aniwebscale::createFramePipeline;
+            std::unique_ptr<ncnn::Pipeline> postproc, preproc, preproc_down2;
             if (use_fp16) {
-                postproc = new ncnn::Pipeline(device);
-                postproc->set_optimal_local_size_xyz(32, 32, 1);
-                std::vector<ncnn::vk_specialization_type> specs(1);
-                specs[0].i = 0;
-                if (postproc->create(realesrgan_spike_postproc_comp_data,
-                                     sizeof(realesrgan_spike_postproc_comp_data), specs) != 0) {
-                    fprintf(stderr, "[bench] failed to create postproc pipeline, will use CPU fallback\n");
-                    delete postproc;
-                    postproc = nullptr;
-                } else {
-                    fprintf(stderr, "[bench] GPU postproc ready\n");
-                }
-                preproc = new ncnn::Pipeline(device);
-                preproc->set_optimal_local_size_xyz(32, 32, 1);
-                std::vector<ncnn::vk_specialization_type> pre_specs(1);
-                pre_specs[0].i = 0;
-                if (preproc->create(realesrgan_spike_preproc_comp_data,
-                                     sizeof(realesrgan_spike_preproc_comp_data), pre_specs) != 0) {
-                    fprintf(stderr, "[bench] failed to create preproc pipeline, will use CPU fallback\n");
-                    delete preproc;
-                    preproc = nullptr;
-                } else {
-                    fprintf(stderr, "[bench] GPU preproc ready\n");
-                }
-                preproc_down2 = new ncnn::Pipeline(device);
-                preproc_down2->set_optimal_local_size_xyz(32, 32, 1);
-                std::vector<ncnn::vk_specialization_type> down2_specs(1);
-                down2_specs[0].i = 0;
-                if (preproc_down2->create(realesrgan_spike_preproc_down2_comp_data,
-                                     sizeof(realesrgan_spike_preproc_down2_comp_data), down2_specs) != 0) {
-                    fprintf(stderr, "[bench] failed to create preproc_down2 pipeline, div2 stays on CPU pre\n");
-                    delete preproc_down2;
-                    preproc_down2 = nullptr;
-                } else {
-                    fprintf(stderr, "[bench] GPU preproc_down2 ready\n");
-                }
+                postproc = createFramePipeline(device, realesrgan_spike_postproc_comp_data, "bench", "postproc");
+                preproc = createFramePipeline(device, realesrgan_spike_preproc_comp_data, "bench", "preproc");
+                preproc_down2 = createFramePipeline(device, realesrgan_spike_preproc_down2_comp_data, "bench", "preproc_down2");
             }
+            RunContext ctx{net, device, postproc.get(), preproc.get(), preproc_down2.get(), use_fp16, opts.use_int8};
 #else
-            ncnn::Pipeline* postproc = nullptr;
-            ncnn::Pipeline* preproc = nullptr;
-            ncnn::Pipeline* preproc_down2 = nullptr;
+            RunContext ctx{net, device, nullptr, nullptr, nullptr, use_fp16, opts.use_int8};
 #endif
-
-            RunContext ctx{net, device, postproc, preproc, preproc_down2, use_fp16, opts.use_int8};
 
             auto bench_start = std::chrono::steady_clock::now();
             std::vector<CaseResult> results;
@@ -666,11 +603,11 @@ int main(int argc, char** argv) {
             json << "    \"numThreads\": " << opts.num_threads << ",\n";
             json << "    \"winograd\": " << (!opts.no_winograd ? "true" : "false") << ",\n";
             json << "    \"fp16Arithmetic\": " << (opts.fp16_arith ? "true" : "false") << ",\n";
-            json << "    \"gpuPostproc\": " << (postproc ? "true" : "false") << ",\n";
+            json << "    \"gpuPostproc\": " << (ctx.postproc ? "true" : "false") << ",\n";
             json << "    \"compareCpuFallback\": " << (opts.compare_cpu_fallback ? "true" : "false") << ",\n";
             json << "    \"inferAtTarget\": " << (opts.infer_at_target ? "true" : "false") << ",\n";
             json << "    \"inferDiv\": " << opts.infer_div << ",\n";
-            json << "    \"gpuPreDown2\": " << (preproc_down2 ? "true" : "false") << "\n";
+            json << "    \"gpuPreDown2\": " << (ctx.preproc_down2 ? "true" : "false") << "\n";
             json << "  },\n";
             json << "  \"elapsedSeconds\": " << std::fixed << std::setprecision(6) << elapsed << ",\n";
             json << "  \"cases\": [\n";
@@ -748,11 +685,6 @@ int main(int argc, char** argv) {
 
             bench_exit = std::all_of(results.begin(), results.end(),
                                      [](auto& r){ return r.status == "ok"; }) ? 0 : 1;
-#if NCNN_VULKAN
-            delete postproc;
-            delete preproc;
-            delete preproc_down2;
-#endif
         }
     }
     ncnn::destroy_gpu_instance();

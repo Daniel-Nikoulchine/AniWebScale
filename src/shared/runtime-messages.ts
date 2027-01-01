@@ -387,24 +387,15 @@ export function enhancementReleaseMessage(videoId?: string): EnhancementReleaseR
   return { type: 'ENHANCEMENT_RELEASE', ...(videoId !== undefined ? { videoId } : {}) };
 }
 
-export function nativeStopMessage(ids: { sessionId?: string; videoId?: string } = {}): NativeStopRequest {
+export function nativeStopMessage(ids: Omit<NativeStopRequest, 'type'> = {}): NativeStopRequest {
   return { type: 'NATIVE_STOP', ...ids };
 }
 
-export function nativeUpdateConfigurationMessage(payload: {
-  sessionId?: string;
-  videoId?: string;
-  configuration: NativeConfiguration;
-}): NativeUpdateConfigurationRequest {
+export function nativeUpdateConfigurationMessage(payload: Omit<NativeUpdateConfigurationRequest, 'type'>): NativeUpdateConfigurationRequest {
   return { type: 'NATIVE_UPDATE_CONFIGURATION', ...payload };
 }
 
-export function nativePlaybackStateMessage(state: {
-  sessionId: string;
-  videoId: string;
-  playbackActive: boolean;
-  mediaTime: number;
-}): NativePlaybackStateRequest {
+export function nativePlaybackStateMessage(state: Omit<NativePlaybackStateRequest, 'type'>): NativePlaybackStateRequest {
   return { type: 'NATIVE_PLAYBACK_STATE', ...state };
 }
 
@@ -430,11 +421,7 @@ export function siteAccessIframeRequestMessage(origin: string): SiteAccessIframe
   return { type: 'SITE_ACCESS_IFRAME_REQUEST', origin };
 }
 
-export function siteAccessResultMessage(payload: {
-  origin: string;
-  outcome: 'granted' | 'denied' | 'failed';
-  applied?: boolean;
-}): SiteAccessResultMessage {
+export function siteAccessResultMessage(payload: Omit<SiteAccessResultMessage, 'type'>): SiteAccessResultMessage {
   return { type: 'SITE_ACCESS_RESULT', ...payload };
 }
 
@@ -450,41 +437,23 @@ export function anime4kForceStopMessage(videoId: string): Anime4kForceStopMessag
   return { type: 'ANIME4K_FORCE_STOP', videoId };
 }
 
-export function nativePrepareFullscreenMessage(payload: {
-  sessionId: string;
-  nonce: string;
-  videoId?: string;
-}): NativePrepareFullscreenMessage {
+export function nativePrepareFullscreenMessage(payload: Omit<NativePrepareFullscreenMessage, 'type'>): NativePrepareFullscreenMessage {
   return { type: 'NATIVE_PREPARE_FULLSCREEN', ...payload };
 }
 
-export function nativeMeasureFullscreenMessage(payload: {
-  sessionId?: string;
-  videoId?: string;
-} = {}): NativeMeasureFullscreenMessage {
+export function nativeMeasureFullscreenMessage(payload: Omit<NativeMeasureFullscreenMessage, 'type'> = {}): NativeMeasureFullscreenMessage {
   return { type: 'NATIVE_MEASURE_FULLSCREEN', ...payload };
 }
 
-export function nativeSetTitleNonceMessage(payload: {
-  sessionId: string;
-  nonce: string;
-}): NativeSetTitleNonceMessage {
+export function nativeSetTitleNonceMessage(payload: Omit<NativeSetTitleNonceMessage, 'type'>): NativeSetTitleNonceMessage {
   return { type: 'NATIVE_SET_TITLE_NONCE', ...payload };
 }
 
-export function nativeRestoreSessionMessage(payload: {
-  sessionId?: string;
-  nonce?: string;
-  originalTitle?: string;
-} = {}): NativeRestoreSessionMessage {
+export function nativeRestoreSessionMessage(payload: Omit<NativeRestoreSessionMessage, 'type'> = {}): NativeRestoreSessionMessage {
   return { type: 'NATIVE_RESTORE_SESSION', ...payload };
 }
 
-export function nativeRestoreTitleMessage(payload: {
-  sessionId?: string;
-  nonce?: string;
-  originalTitle?: string;
-} = {}): NativeRestoreTitleMessage {
+export function nativeRestoreTitleMessage(payload: Omit<NativeRestoreTitleMessage, 'type'> = {}): NativeRestoreTitleMessage {
   return { type: 'NATIVE_RESTORE_TITLE', ...payload };
 }
 

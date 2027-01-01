@@ -106,18 +106,20 @@ export class FusedConv2d extends FusedConvPipelineBase {
   }
 }
 
-export class FusedFinalDepthConv2d extends FusedConvPipelineBase {
-  readonly outputTexture: GPUTexture;
+export class FusedDepthPipeline extends FusedConvPipelineBase {
+  private readonly outputTexture: GPUTexture;
 
   constructor(options: {
     device: GPUDevice;
     inputTextures: GPUTexture[];
     originTexture: GPUTexture;
-    shaderWGSL: string;
-    name?: string;
+    shaderWGSL?: string;
+    name: string;
   }) {
-    const name = options.name ?? 'fused final depth conv2d';
-    const inputTextures = [...options.inputTextures];
+    const { name, inputTextures, shaderWGSL } = options;
+    if (shaderWGSL === undefined && inputTextures.length !== 3) {
+      throw new Error('Depth overlay requires three difference textures');
+    }
     const width = inputTextures[0]!.width;
     const height = inputTextures[0]!.height;
     const outputTexture = options.device.createTexture({
@@ -148,11 +150,12 @@ export class FusedFinalDepthConv2d extends FusedConvPipelineBase {
     const { pipeline, bindGroup } = createFusedComputePipeline({
       device: options.device,
       name,
-      code: options.shaderWGSL,
+      code: shaderWGSL ?? FUSED_DEPTH_OVERLAY_WGSL,
       layoutEntries: entries,
       bindEntries,
     });
-    super(pipeline, bindGroup, width, height);
+    const dispatchSize = shaderWGSL === undefined ? outputTexture : inputTextures[0]!;
+    super(pipeline, bindGroup, dispatchSize.width, dispatchSize.height);
     this.outputTexture = outputTexture;
   }
 
@@ -190,61 +193,3 @@ fn computeMain(@builtin(global_invocation_id) pixel: vec3u) {
   textureStore(tex_out, pixel.xy, origin + diff);
 }
 `;
-
-export class FusedDepthOverlay extends FusedConvPipelineBase {
-  private readonly outputTexture: GPUTexture;
-
-  constructor(options: {
-    device: GPUDevice;
-    diffTextures: GPUTexture[];
-    originTexture: GPUTexture;
-    name?: string;
-  }) {
-    const name = options.name ?? 'fused depth overlay';
-    if (options.diffTextures.length !== 3) throw new Error('FusedDepthOverlay: expect 3 diff textures');
-    const width = options.diffTextures[0]!.width * 2;
-    const height = options.diffTextures[0]!.height * 2;
-    const outputTexture = options.device.createTexture({
-      label: `${name} output`,
-      size: [width, height, 1],
-      format: 'rgba16float',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
-    });
-    const sampler = options.device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    const { pipeline, bindGroup } = createFusedComputePipeline({
-      device: options.device,
-      name,
-      code: FUSED_DEPTH_OVERLAY_WGSL,
-      layoutEntries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: {} },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: {} },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: {} },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, sampler: {} },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: {} },
-        {
-          binding: 5,
-          visibility: GPUShaderStage.COMPUTE,
-          storageTexture: { access: 'write-only', format: 'rgba16float' },
-        },
-      ],
-      bindEntries: [
-        { binding: 0, resource: options.diffTextures[0]!.createView() },
-        { binding: 1, resource: options.diffTextures[1]!.createView() },
-        { binding: 2, resource: options.diffTextures[2]!.createView() },
-        { binding: 3, resource: sampler },
-        { binding: 4, resource: options.originTexture.createView() },
-        { binding: 5, resource: outputTexture.createView() },
-      ],
-    });
-    super(pipeline, bindGroup, width, height);
-    this.outputTexture = outputTexture;
-  }
-
-  getOutputTexture(): GPUTexture {
-    return this.outputTexture;
-  }
-
-  destroy(): void {
-    this.outputTexture.destroy();
-  }
-}

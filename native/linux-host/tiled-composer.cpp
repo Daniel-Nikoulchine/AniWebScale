@@ -107,55 +107,16 @@ bool TiledComposer::compose(GpuRuntime& runtime, const unsigned char* rgba,
         && (target_w < out_w || target_h < out_h);
     const int tile_ds_factor = planTileDownscaleFactor(
         width, height, target_w, target_h, out_w, out_h, TILE, PAD, scale);
-    if (tile_ds_factor > 0) {
-        set_stage("tile");
-        const int f = tile_ds_factor;
-        const int ds_w = out_w / f, ds_h = out_h / f;
-        if (out.size() != (size_t)ds_w * ds_h * 4) out.resize((size_t)ds_w * ds_h * 4);
-        unsigned char* ds_dst = out.data();
-        for (int ty = 0; ty < height; ty += TILE) {
-            for (int tx = 0; tx < width; tx += TILE) {
-                int cx0 = tx, cy0 = ty;
-                int cx1 = std::min(tx + TILE, width), cy1 = std::min(ty + TILE, height);
-                int ex0 = std::max(0, cx0 - PAD), ey0 = std::max(0, cy0 - PAD);
-                int ex1 = std::min(width, cx1 + PAD), ey1 = std::min(height, cy1 + PAD);
-                int ew = ex1 - ex0, eh = ey1 - ey0;
-                const size_t tile_need = (size_t)ew * eh * 4;
-                const size_t tile_alloc = alignedFrameBytes(tile_need);
-                if (tile_input_.size() < tile_alloc) tile_input_.resize(tile_alloc);
-                unsigned char* tile = tile_input_.data();
-                for (int y = 0; y < eh; ++y) {
-                    memcpy(tile + (size_t)y * ew * 4,
-                           rgba + ((size_t)(ey0 + y) * width + ex0) * 4,
-                           (size_t)ew * 4);
-                }
-                const int dtw = (ew * scale) / f, dth = (eh * scale) / f;
-                GpuFrameOutcome outcome;
-                if (!run_gpu_frame(runtime, tile, ew, eh, dtw, dth,
-                                   false, wantSrvgg, false, 0, 0, tile_downscaled_, outcome)) {
-                    err_msg = outcome.error.empty() ? "tile failed" : outcome.error;
-                    set_stage("tile");
-                    return false;
-                }
-                const int tw = outcome.out_w;
-                const int gx0 = (cx0 * scale) / f, gy0 = (cy0 * scale) / f;
-                const int ox = ((cx0 - ex0) * scale) / f, oy = ((cy0 - ey0) * scale) / f;
-                const int cw = ((cx1 - cx0) * scale) / f, ch = ((cy1 - cy0) * scale) / f;
-                const unsigned char* src = tile_downscaled_.data();
-                for (int y = 0; y < ch; ++y) {
-                    memcpy(ds_dst + (((size_t)(gy0 + y) * ds_w) + gx0) * 4,
-                           src + ((size_t)(oy + y) * tw + ox) * 4,
-                           (size_t)cw * 4);
-                }
-            }
-        }
-        out_w = ds_w; out_h = ds_h;
-        return true;
-    }
-    const int comp_w = out_w, comp_h = out_h;
-    const size_t comp_bytes = (size_t)out_w * out_h * 4;
-    if (tiled_output_.size() != comp_bytes) tiled_output_.resize(comp_bytes);
-    unsigned char* comp = tiled_output_.data();
+    const bool scale_tiles = tile_ds_factor > 0;
+    if (scale_tiles) set_stage("tile");
+    const auto scaled = [=](int pixels) {
+        return scale_tiles ? pixels * scale / tile_ds_factor : pixels * scale;
+    };
+    const int comp_w = scaled(width), comp_h = scaled(height);
+    auto& canvas = scale_tiles ? out : tiled_output_;
+    auto& tile_result = scale_tiles ? tile_downscaled_ : tile_output_;
+    canvas.resize((size_t)comp_w * comp_h * 4);
+    unsigned char* comp = canvas.data();
     for (int ty = 0; ty < height; ty += TILE) {
         for (int tx = 0; tx < width; tx += TILE) {
             int cx0 = tx, cy0 = ty;
@@ -173,25 +134,30 @@ bool TiledComposer::compose(GpuRuntime& runtime, const unsigned char* rgba,
                        (size_t)ew * 4);
             }
             GpuFrameOutcome outcome;
-            if (!run_gpu_frame(runtime, tile, ew, eh, 0, 0,
-                               false, wantSrvgg, false, 0, 0, tile_output_, outcome)) {
+            const int target_tile_w = scale_tiles ? scaled(ew) : 0;
+            const int target_tile_h = scale_tiles ? scaled(eh) : 0;
+            if (!run_gpu_frame(runtime, tile, ew, eh, target_tile_w, target_tile_h,
+                               false, wantSrvgg, false, 0, 0, tile_result, outcome)) {
                 err_msg = outcome.error.empty() ? "tile failed" : outcome.error;
                 set_stage("tile");
                 return false;
             }
             const int tw = outcome.out_w;
-            int owx0 = (cx0 - ex0) * scale, owy0 = (cy0 - ey0) * scale;
-            int core_w = (cx1 - cx0) * scale, core_h = (cy1 - cy0) * scale;
-            int ox = cx0 * scale, oy = cy0 * scale;
-            const unsigned char* tiled_out = tile_output_.data();
+            const int src_x = scaled(cx0 - ex0), src_y = scaled(cy0 - ey0);
+            const int core_w = scaled(cx1 - cx0), core_h = scaled(cy1 - cy0);
+            const int dst_x = scaled(cx0), dst_y = scaled(cy0);
+            const unsigned char* tiled_out = tile_result.data();
             for (int y = 0; y < core_h; ++y) {
-                memcpy(comp + (((size_t)(oy + y) * out_w) + ox) * 4,
-                       tiled_out + ((size_t)(owy0 + y) * tw + owx0) * 4,
+                memcpy(comp + (((size_t)(dst_y + y) * comp_w) + dst_x) * 4,
+                       tiled_out + ((size_t)(src_y + y) * tw + src_x) * 4,
                        (size_t)core_w * 4);
             }
         }
     }
-    if (downscale) {
+    if (scale_tiles) {
+        out_w = comp_w;
+        out_h = comp_h;
+    } else if (downscale) {
         const int nw = std::min(target_w, comp_w);
         const int nh = std::min(target_h, comp_h);
         std::vector<unsigned char> small((size_t)nw * nh * 4);

@@ -55,96 +55,53 @@ bool write_exact(HANDLE handle, const void* buffer, std::uint32_t size, std::str
   return true;
 }
 
-bool read_exact_overlapped(HANDLE handle, void* buffer, std::uint32_t size, bool& clean_eof, std::string& error) {
-  HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  if (event == nullptr) {
+template <typename Start>
+bool transfer_overlapped(HANDLE handle, std::uint32_t size, bool* clean_eof, std::string& error, Start start) {
+  win32::UniqueHandle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  if (!event) {
     error = "CreateEvent failed: " + win32::last_error_message();
     return false;
   }
-  auto* bytes = static_cast<std::byte*>(buffer);
   std::uint32_t offset = 0;
-  clean_eof = false;
   while (offset < size) {
     OVERLAPPED operation{};
-    operation.hEvent = event;
+    operation.hEvent = event.get();
+    ResetEvent(operation.hEvent);
+    const BOOL started = start(offset, size - offset, &operation);
     DWORD transferred = 0;
-    ResetEvent(event);
-    BOOL started = ReadFile(handle, bytes + offset, size - offset, nullptr, &operation);
-    if (!started) {
+    if ((!started && GetLastError() != ERROR_IO_PENDING) ||
+        !GetOverlappedResult(handle, &operation, &transferred, !started)) {
       const DWORD code = GetLastError();
-      if (code != ERROR_IO_PENDING) {
-        CloseHandle(event);
-        if (offset == 0 && (code == ERROR_BROKEN_PIPE || code == ERROR_HANDLE_EOF)) clean_eof = true;
-        else error = "overlapped ReadFile failed: " + win32::last_error_message(code);
-        return false;
+      if (clean_eof && offset == 0 && (code == ERROR_BROKEN_PIPE || code == ERROR_HANDLE_EOF)) {
+        *clean_eof = true;
+      } else {
+        error = (clean_eof ? "overlapped ReadFile failed: " : "overlapped WriteFile failed: ") +
+                win32::last_error_message(code);
       }
-      if (WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 || !GetOverlappedResult(handle, &operation, &transferred, FALSE)) {
-        const DWORD result = GetLastError();
-        CloseHandle(event);
-        if (offset == 0 && (result == ERROR_BROKEN_PIPE || result == ERROR_HANDLE_EOF)) clean_eof = true;
-        else error = "overlapped read completion failed: " + win32::last_error_message(result);
-        return false;
-      }
-    } else if (!GetOverlappedResult(handle, &operation, &transferred, FALSE)) {
-      const DWORD result = GetLastError();
-      CloseHandle(event);
-      error = "overlapped read result failed: " + win32::last_error_message(result);
       return false;
     }
     if (transferred == 0) {
-      CloseHandle(event);
-      clean_eof = offset == 0;
-      if (!clean_eof) error = "unexpected end of overlapped framed message";
+      if (!clean_eof) error = "overlapped WriteFile wrote zero bytes";
+      else if (offset == 0) *clean_eof = true;
+      else error = "unexpected end of overlapped framed message";
       return false;
     }
     offset += transferred;
   }
-  CloseHandle(event);
   return true;
 }
 
+bool read_exact_overlapped(HANDLE handle, void* buffer, std::uint32_t size, bool& clean_eof, std::string& error) {
+  clean_eof = false;
+  return transfer_overlapped(handle, size, &clean_eof, error, [&](DWORD offset, DWORD count, OVERLAPPED* operation) {
+    return ReadFile(handle, static_cast<std::byte*>(buffer) + offset, count, nullptr, operation);
+  });
+}
+
 bool write_exact_overlapped(HANDLE handle, const void* buffer, std::uint32_t size, std::string& error) {
-  HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  if (event == nullptr) {
-    error = "CreateEvent failed: " + win32::last_error_message();
-    return false;
-  }
-  const auto* bytes = static_cast<const std::byte*>(buffer);
-  std::uint32_t offset = 0;
-  while (offset < size) {
-    OVERLAPPED operation{};
-    operation.hEvent = event;
-    DWORD transferred = 0;
-    ResetEvent(event);
-    BOOL started = WriteFile(handle, bytes + offset, size - offset, nullptr, &operation);
-    if (!started) {
-      const DWORD code = GetLastError();
-      if (code != ERROR_IO_PENDING) {
-        CloseHandle(event);
-        error = "overlapped WriteFile failed: " + win32::last_error_message(code);
-        return false;
-      }
-      if (WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 || !GetOverlappedResult(handle, &operation, &transferred, FALSE)) {
-        const DWORD result = GetLastError();
-        CloseHandle(event);
-        error = "overlapped write completion failed: " + win32::last_error_message(result);
-        return false;
-      }
-    } else if (!GetOverlappedResult(handle, &operation, &transferred, FALSE)) {
-      const DWORD result = GetLastError();
-      CloseHandle(event);
-      error = "overlapped write result failed: " + win32::last_error_message(result);
-      return false;
-    }
-    if (transferred == 0) {
-      CloseHandle(event);
-      error = "overlapped WriteFile wrote zero bytes";
-      return false;
-    }
-    offset += transferred;
-  }
-  CloseHandle(event);
-  return true;
+  return transfer_overlapped(handle, size, nullptr, error, [&](DWORD offset, DWORD count, OVERLAPPED* operation) {
+    return WriteFile(handle, static_cast<const std::byte*>(buffer) + offset, count, nullptr, operation);
+  });
 }
 
 ValidationResult invalid(std::string code, std::string message) {
@@ -251,68 +208,55 @@ bool array_matches(const json::Value* value, bool (*predicate)(std::string_view)
   });
 }
 
+template <auto read_bytes>
+ReadResult read_frame(HANDLE handle, std::string& payload, std::string& error) {
+  payload.clear();
+  error.clear();
+  std::uint32_t length = 0;
+  bool clean_eof = false;
+  if (!read_bytes(handle, &length, sizeof(length), clean_eof, error)) {
+    return clean_eof ? ReadResult::end_of_stream : ReadResult::error;
+  }
+  if (length == 0 || length > kMaximumMessageBytes) {
+    error = "invalid native message length: " + std::to_string(length);
+    return ReadResult::error;
+  }
+  payload.resize(length);
+  if (!read_bytes(handle, payload.data(), length, clean_eof, error)) return ReadResult::error;
+  return ReadResult::message;
+}
+
+template <auto write_bytes>
+bool write_frame(HANDLE handle, std::string_view payload, std::mutex* mutex, std::string& error) {
+  if (payload.empty() || payload.size() > kMaximumMessageBytes || payload.size() > std::numeric_limits<std::uint32_t>::max()) {
+    error = "payload length is outside the native messaging limit";
+    return false;
+  }
+  const auto write = [&]() {
+    const auto length = static_cast<std::uint32_t>(payload.size());
+    return write_bytes(handle, &length, sizeof(length), error) && write_bytes(handle, payload.data(), length, error);
+  };
+  if (mutex == nullptr) return write();
+  const std::scoped_lock lock(*mutex);
+  return write();
+}
+
 }
 
 ReadResult read_framed_message(HANDLE handle, std::string& payload, std::string& error) {
-  payload.clear();
-  error.clear();
-  std::uint32_t length = 0;
-  bool clean_eof = false;
-  if (!read_exact(handle, &length, sizeof(length), clean_eof, error)) {
-    return clean_eof ? ReadResult::end_of_stream : ReadResult::error;
-  }
-  if (length == 0 || length > kMaximumMessageBytes) {
-    error = "invalid native message length: " + std::to_string(length);
-    return ReadResult::error;
-  }
-  payload.resize(length);
-  if (!read_exact(handle, payload.data(), length, clean_eof, error)) return ReadResult::error;
-  return ReadResult::message;
+  return read_frame<read_exact>(handle, payload, error);
 }
 
 bool write_framed_message(HANDLE handle, std::string_view payload, std::mutex* mutex, std::string& error) {
-  if (payload.empty() || payload.size() > kMaximumMessageBytes || payload.size() > std::numeric_limits<std::uint32_t>::max()) {
-    error = "payload length is outside the native messaging limit";
-    return false;
-  }
-  const auto write = [&]() {
-    const auto length = static_cast<std::uint32_t>(payload.size());
-    return write_exact(handle, &length, sizeof(length), error) && write_exact(handle, payload.data(), length, error);
-  };
-  if (mutex == nullptr) return write();
-  const std::scoped_lock lock(*mutex);
-  return write();
+  return write_frame<write_exact>(handle, payload, mutex, error);
 }
 
 ReadResult read_framed_message_overlapped(HANDLE handle, std::string& payload, std::string& error) {
-  payload.clear();
-  error.clear();
-  std::uint32_t length = 0;
-  bool clean_eof = false;
-  if (!read_exact_overlapped(handle, &length, sizeof(length), clean_eof, error)) {
-    return clean_eof ? ReadResult::end_of_stream : ReadResult::error;
-  }
-  if (length == 0 || length > kMaximumMessageBytes) {
-    error = "invalid native message length: " + std::to_string(length);
-    return ReadResult::error;
-  }
-  payload.resize(length);
-  if (!read_exact_overlapped(handle, payload.data(), length, clean_eof, error)) return ReadResult::error;
-  return ReadResult::message;
+  return read_frame<read_exact_overlapped>(handle, payload, error);
 }
 
 bool write_framed_message_overlapped(HANDLE handle, std::string_view payload, std::mutex* mutex, std::string& error) {
-  if (payload.empty() || payload.size() > kMaximumMessageBytes || payload.size() > std::numeric_limits<std::uint32_t>::max()) {
-    error = "payload length is outside the native messaging limit";
-    return false;
-  }
-  const auto write = [&]() {
-    const auto length = static_cast<std::uint32_t>(payload.size());
-    return write_exact_overlapped(handle, &length, sizeof(length), error) && write_exact_overlapped(handle, payload.data(), length, error);
-  };
-  if (mutex == nullptr) return write();
-  const std::scoped_lock lock(*mutex);
-  return write();
+  return write_frame<write_exact_overlapped>(handle, payload, mutex, error);
 }
 
 ValidationResult validate_browser_request(const json::Value& value) {

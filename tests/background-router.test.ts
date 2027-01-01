@@ -29,8 +29,7 @@ const mocks = vi.hoisted(() => {
     refreshStoredConfiguration: vi.fn(defaults.refresh),
     disableForSettings: vi.fn(defaults.disable),
     recoverPersistedSession: vi.fn(async () => undefined),
-    handleTabNavigated: vi.fn(async () => undefined),
-    handleTabRemoved: vi.fn(async () => undefined),
+    handleSourceTabChange: vi.fn(async () => undefined),
     handleWindowRemoved: vi.fn(async () => undefined),
     store: { loadActiveEnhancement: vi.fn(defaults.loadActive) },
   };

@@ -689,24 +689,15 @@ export class NativeSession {
     });
   }
 
-  async handleTabNavigated(tabId: number): Promise<void> {
+  async handleSourceTabChange(tabId: number, change: 'navigated' | 'closed'): Promise<void> {
     await this.runSerialized(async () => {
       const current = await this.store.loadActiveEnhancement();
       if (current?.tabId === tabId) await this.store.persistActiveEnhancement(null);
       const session = this.store.activeSession;
       if (session?.tabId === tabId) {
-        await this.stopNativeSession('The source tab navigated.', true, true, session.sessionId);
-      }
-    });
-  }
-
-  async handleTabRemoved(tabId: number): Promise<void> {
-    await this.runSerialized(async () => {
-      const current = await this.store.loadActiveEnhancement();
-      if (current?.tabId === tabId) await this.store.persistActiveEnhancement(null);
-      const session = this.store.activeSession;
-      if (session?.tabId === tabId) {
-        await this.stopNativeSession('The source tab was closed.', true, false, session.sessionId);
+        const navigated = change === 'navigated';
+        const reason = navigated ? 'The source tab navigated.' : 'The source tab was closed.';
+        await this.stopNativeSession(reason, true, navigated, session.sessionId);
       }
     });
   }

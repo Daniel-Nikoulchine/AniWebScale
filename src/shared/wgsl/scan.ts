@@ -301,15 +301,8 @@ export function preserveAnime4KIntermediateRange(source: string): string {
 }
 
 export function stripOutOfBoundsGuard(source: string): string {
-  const guardPattern = /let dim_out: vec2u = textureDimensions\(\w+\);\s*if \(pixel\.x >= dim_out\.x \|\| pixel\.y >= dim_out\.y\) \{\s*return;\s*\}/g;
-  let result = source;
-  let match: RegExpExecArray | null;
-  guardPattern.lastIndex = 0;
-  while ((match = guardPattern.exec(source)) !== null) {
-    const dimUses = source.match(/\bdim_out\b/g)?.length ?? 0;
-    if (dimUses !== 3) continue;
-    result = result.replace(match[0], '');
-    guardPattern.lastIndex = match.index + 1;
-  }
-  return result;
+  const guardPattern = /let dim_out: vec2u = textureDimensions\(\w+\);\s*if \(pixel\.x >= dim_out\.x \|\| pixel\.y >= dim_out\.y\) \{\s*return;\s*\}/;
+  const guard = guardPattern.exec(source);
+  if (!guard || source.match(/\bdim_out\b/g)?.length !== 3) return source;
+  return source.slice(0, guard.index) + source.slice(guard.index + guard[0].length);
 }

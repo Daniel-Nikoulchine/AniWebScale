@@ -1,3 +1,4 @@
+import { EventScope } from '../shared/event-scope';
 import { log } from '../utils/logger';
 import {
   fullscreenContainsVideo,
@@ -35,7 +36,7 @@ export function electFullscreenCandidate(
 
 class FullscreenContext {
   private readonly listeners = new Set<() => void>();
-  private installed = false;
+  private readonly events = new EventScope();
   private elementCache: Element | null | undefined = undefined;
   private candidateSource: (() => readonly FullscreenCandidate[]) | null = null;
   private readonly change = () => {
@@ -71,45 +72,27 @@ class FullscreenContext {
     return videoFillsOwnViewport(video);
   }
 
-  private installFullscreenChangeListeners(): void {
-    document.addEventListener('fullscreenchange', this.change);
-    document.addEventListener('webkitfullscreenchange', this.change);
-    try {
-      if (window.top && window.top !== window) {
-        window.top.addEventListener('fullscreenchange', this.change);
-        window.top.addEventListener('webkitfullscreenchange', this.change);
-      }
-    } catch (error) { log.debug('[FullscreenContext] Top-frame listener install failed', error); }
-  }
-
-  private uninstallFullscreenChangeListeners(): void {
-    document.removeEventListener('fullscreenchange', this.change);
-    document.removeEventListener('webkitfullscreenchange', this.change);
-    try {
-      if (window.top && window.top !== window) {
-        window.top.removeEventListener('fullscreenchange', this.change);
-        window.top.removeEventListener('webkitfullscreenchange', this.change);
-      }
-    } catch (error) { log.debug('[FullscreenContext] Top-frame listener uninstall failed', error); }
-  }
-
   subscribe(listener: () => void): () => void {
-    this.install();
+    if (this.listeners.size === 0 && typeof document?.addEventListener === 'function') {
+      this.elementCache = getAuthoritativeFullscreenElement();
+      this.listen(document);
+      try {
+        if (window.top && window.top !== window) this.listen(window.top);
+      } catch (error) { log.debug('[FullscreenContext] Top-frame listener install failed', error); }
+    }
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
-        this.uninstallFullscreenChangeListeners();
-        this.installed = false;
+        try { this.events.dispose(); }
+        catch (error) { log.debug('[FullscreenContext] Listener removal failed', error); }
       }
     };
   }
 
-  private install(): void {
-    if (this.installed || typeof document?.addEventListener !== 'function') return;
-    this.installed = true;
-    this.elementCache = getAuthoritativeFullscreenElement();
-    this.installFullscreenChangeListeners();
+  private listen(target: EventTarget): void {
+    this.events.on(target, 'fullscreenchange', this.change);
+    this.events.on(target, 'webkitfullscreenchange', this.change);
   }
 }
 

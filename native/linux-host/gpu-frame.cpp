@@ -57,7 +57,7 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
 #endif
     ncnn::Option topt = opt;
     const size_t act_elemsize = runtime.use_fp16() ? (size_t)2 : (size_t)4;
-    ncnn::Pipeline* postproc = runtime.use_fp16() ? runtime.postproc() : runtime.postproc_f32();
+    ncnn::Pipeline* postproc = runtime.postproc();
     ncnn::VkMat rgba_gpu;
     ncnn::VkMat in_gpu_pre;
     ncnn::Mat tile_rgba_cpu;
@@ -88,7 +88,7 @@ bool run_gpu_frame(GpuRuntime& runtime, const unsigned char* rgba_src,
     cmd.record_clone(tile_rgba_cpu, rgba_gpu, topt);
     in_gpu_pre.create(iw, ih, 3, act_elemsize, 1, runtime.blob_allocator());
     if (!in_gpu_pre.data) { outcome.error = "gpu input alloc failed"; set_stage("upload"); return false; }
-    ncnn::Pipeline* preproc = runtime.use_fp16() ? runtime.preproc() : runtime.preproc_f32();
+    ncnn::Pipeline* preproc = runtime.preproc();
     if (!preproc || !postproc) { outcome.error = "gpu pre/postproc pipeline unavailable"; set_stage("upload"); return false; }
     {
         std::vector<ncnn::VkMat> binds(2);

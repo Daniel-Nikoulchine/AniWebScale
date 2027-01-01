@@ -8,6 +8,7 @@
 #include "srvgg-vulkan.h"
 
 #if NCNN_VULKAN
+#include "frame-pipeline.h"
 #include "animevideo_gemm.comp.hex.h"
 #include "layer/vulkan/convolution_vulkan.h"
 #include "layer/vulkan/padding_vulkan.h"
@@ -176,66 +177,12 @@ bool GpuRuntime::load_models(const UpscaleCoreConfig& cfg) {
                 fprintf(stderr, "[host] fused AnimeVideo output ready\n");
             }
         }
-        postproc_ = new ncnn::Pipeline(device_);
-        postproc_->set_optimal_local_size_xyz(32, 32, 1);
-        std::vector<ncnn::vk_specialization_type> specs(1);
-        specs[0].i = 0;
-        if (postproc_->create(realesrgan_spike_postproc_comp_data, sizeof(realesrgan_spike_postproc_comp_data), specs) != 0) {
-            fprintf(stderr, "[host] failed to create postproc pipeline\n");
-            delete postproc_;
-            postproc_ = nullptr;
-        } else {
-            fprintf(stderr, "[host] GPU postproc ready\n");
-        }
-        preproc_ = new ncnn::Pipeline(device_);
-        preproc_->set_optimal_local_size_xyz(32, 32, 1);
-        std::vector<ncnn::vk_specialization_type> pre_specs(1);
-        pre_specs[0].i = 0;
-        if (preproc_->create(realesrgan_spike_preproc_comp_data, sizeof(realesrgan_spike_preproc_comp_data), pre_specs) != 0) {
-            fprintf(stderr, "[host] failed to create preproc pipeline\n");
-            delete preproc_;
-            preproc_ = nullptr;
-        } else {
-            fprintf(stderr, "[host] GPU preproc ready\n");
-        }
-        preproc_down2_ = new ncnn::Pipeline(device_);
-        preproc_down2_->set_optimal_local_size_xyz(32, 32, 1);
-        std::vector<ncnn::vk_specialization_type> down2_specs(1);
-        down2_specs[0].i = 0;
-        if (preproc_down2_->create(realesrgan_spike_preproc_down2_comp_data,
-                                   sizeof(realesrgan_spike_preproc_down2_comp_data),
-                                   down2_specs) != 0) {
-            fprintf(stderr, "[host] failed to create preproc_down2 pipeline, div2 stays on CPU pre\n");
-            delete preproc_down2_;
-            preproc_down2_ = nullptr;
-        } else {
-            fprintf(stderr, "[host] GPU preproc_down2 ready\n");
-        }
+        postproc_ = createFramePipeline(device_, realesrgan_spike_postproc_comp_data, "host", "postproc");
+        preproc_ = createFramePipeline(device_, realesrgan_spike_preproc_comp_data, "host", "preproc");
+        preproc_down2_ = createFramePipeline(device_, realesrgan_spike_preproc_down2_comp_data, "host", "preproc_down2");
     } else {
-        postproc_f32_ = new ncnn::Pipeline(device_);
-        postproc_f32_->set_optimal_local_size_xyz(32, 32, 1);
-        std::vector<ncnn::vk_specialization_type> specs(1);
-        specs[0].i = 0;
-        if (postproc_f32_->create(realesrgan_spike_postproc_f32_comp_data,
-                                  sizeof(realesrgan_spike_postproc_f32_comp_data), specs) != 0) {
-            fprintf(stderr, "[host] failed to create fp32 postproc pipeline\n");
-            delete postproc_f32_;
-            postproc_f32_ = nullptr;
-        } else {
-            fprintf(stderr, "[host] GPU fp32 postproc ready\n");
-        }
-        preproc_f32_ = new ncnn::Pipeline(device_);
-        preproc_f32_->set_optimal_local_size_xyz(32, 32, 1);
-        std::vector<ncnn::vk_specialization_type> pre_specs(1);
-        pre_specs[0].i = 0;
-        if (preproc_f32_->create(realesrgan_spike_preproc_f32_comp_data,
-                                 sizeof(realesrgan_spike_preproc_f32_comp_data), pre_specs) != 0) {
-            fprintf(stderr, "[host] failed to create fp32 preproc pipeline\n");
-            delete preproc_f32_;
-            preproc_f32_ = nullptr;
-        } else {
-            fprintf(stderr, "[host] GPU fp32 preproc ready\n");
-        }
+        postproc_ = createFramePipeline(device_, realesrgan_spike_postproc_f32_comp_data, "host", "fp32 postproc");
+        preproc_ = createFramePipeline(device_, realesrgan_spike_preproc_f32_comp_data, "host", "fp32 preproc");
     }
 #endif
 
@@ -305,11 +252,9 @@ void GpuRuntime::destroy_pipelines() {
 #if NCNN_VULKAN
     hidden_.reset();
     animevideo_.reset();
-    delete postproc_; postproc_ = nullptr;
-    delete postproc_f32_; postproc_f32_ = nullptr;
-    delete preproc_; preproc_ = nullptr;
-    delete preproc_f32_; preproc_f32_ = nullptr;
-    delete preproc_down2_; preproc_down2_ = nullptr;
+    postproc_.reset();
+    preproc_.reset();
+    preproc_down2_.reset();
 #endif
 }
 

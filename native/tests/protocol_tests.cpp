@@ -3,6 +3,7 @@
 #include "anime4k/geometry.hpp"
 #include "anime4k/json.hpp"
 #include "anime4k/protocol.hpp"
+#include "anime4k/win32_util.hpp"
 
 #include <Windows.h>
 
@@ -157,6 +158,25 @@ void test_framing() {
   CloseHandle(write_handle);
 }
 
+void test_overlapped_framing() {
+  using namespace anime4k::protocol;
+  using anime4k::win32::UniqueHandle;
+  const auto name = R"(\\.\pipe\aniwebscale-test-)" + std::to_string(GetCurrentProcessId());
+  UniqueHandle reader(CreateNamedPipeA(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
+      PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr));
+  UniqueHandle writer(CreateFileA(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
+  expect(reader && writer, "overlapped pipe opens");
+  if (!reader || !writer) return;
+  std::string payload, error;
+  expect(!write_framed_message_overlapped(writer.get(), "", nullptr, error), "empty frames are rejected");
+  expect(write_framed_message_overlapped(writer.get(), "hello", nullptr, error), "overlapped frame writes");
+  expect(read_framed_message_overlapped(reader.get(), payload, error) == ReadResult::message && payload == "hello",
+         "overlapped payload round-trips");
+  writer.reset();
+  expect(read_framed_message_overlapped(reader.get(), payload, error) == ReadResult::end_of_stream,
+         "closing the pipe between frames is clean EOF");
+}
+
 void test_capture_health() {
   expect(anime4k::capture::is_effectively_black(95, 100), "95-percent black probe is classified as black");
   expect(!anime4k::capture::is_effectively_black(94, 100), "probe below black ratio threshold remains visible");
@@ -274,6 +294,7 @@ int main() {
   test_request_validation();
   test_renderer_events();
   test_framing();
+  test_overlapped_framing();
   test_capture_health();
   test_capture_resize_state();
   test_pointer_geometry();

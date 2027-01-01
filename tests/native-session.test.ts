@@ -273,18 +273,21 @@ describe('NativeSession state machine', () => {
       expect(stopSpy).toHaveBeenCalledWith('Stopped by the user.', true);
     });
 
-    it('handleTabRemoved clears the claim and stops only the matching session', async () => {
+    it.each([
+      ['closed', 'The source tab was closed.', false],
+      ['navigated', 'The source tab navigated.', true],
+    ] as const)('clears only the matching claim and session when a tab is %s', async (change, reason, restore) => {
       const machine = createMachine();
       await machine.store.persistSession(sessionRecord());
       await machine.store.persistActiveEnhancement({ tabId: 1, frameId: 0, videoId: 'video-1' });
       const stopSpy = vi.spyOn(machine, 'stopNativeSession').mockResolvedValue(undefined);
 
-      await machine.handleTabRemoved(999);
+      await machine.handleSourceTabChange(999, change);
       expect(stopSpy).not.toHaveBeenCalled();
       expect(await machine.store.loadActiveEnhancement()).not.toBeNull();
 
-      await machine.handleTabRemoved(1);
-      expect(stopSpy).toHaveBeenCalledWith('The source tab was closed.', true, false, 'session-1');
+      await machine.handleSourceTabChange(1, change);
+      expect(stopSpy).toHaveBeenCalledWith(reason, true, restore, 'session-1');
       expect(await machine.store.loadActiveEnhancement()).toBeNull();
     });
 

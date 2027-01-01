@@ -119,145 +119,73 @@ def generate_official_references(ffmpeg: str, work_dir: Path) -> dict[str, str]:
     input_path.write_bytes(make_fixture())
     shader_hashes: dict[str, str] = {}
 
+    def render(output_path: Path, width: int, height: int, hook: Path | None = None) -> None:
+        shader = f"custom_shader_path={ffmpeg_filter_path(hook)}:" if hook else ""
+        filtergraph = (
+            f"hwupload,libplacebo=w={width}:h={height}:format=rgba64le:{shader}"
+            "skip_aa=1:disable_linear=1:disable_builtin=1,hwdownload,format=rgba64le"
+        )
+        run([
+            ffmpeg,
+            "-hide_banner", "-loglevel", "error",
+            "-init_hw_device", "vulkan=anime4k:0",
+            "-filter_hw_device", "anime4k",
+            "-f", "rawvideo", "-pixel_format", "rgba",
+            "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
+            "-i", str(input_path),
+            "-frames:v", "1", "-vf", filtergraph,
+            "-f", "rawvideo", "-y", str(output_path),
+        ])
+        if output_path.stat().st_size != width * height * 8:
+            raise RuntimeError(f"Official output has an invalid size: {output_path.name}")
+
     identity_path = reference_dir / "identity-transport.rgba16unorm"
-    identity_filter = (
-        f"hwupload,libplacebo=w={SOURCE_WIDTH}:h={SOURCE_HEIGHT}:format=rgba64le:"
-        "skip_aa=1:disable_linear=1:disable_builtin=1,hwdownload,format=rgba64le"
-    )
-    run([
-        ffmpeg,
-        "-hide_banner", "-loglevel", "error",
-        "-init_hw_device", "vulkan=anime4k:0",
-        "-filter_hw_device", "anime4k",
-        "-f", "rawvideo", "-pixel_format", "rgba",
-        "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
-        "-i", str(input_path),
-        "-frames:v", "1", "-vf", identity_filter,
-        "-f", "rawvideo", "-y", str(identity_path),
-    ])
+    render(identity_path, SOURCE_WIDTH, SOURCE_HEIGHT)
     expected_identity = b"".join(struct.pack("<H", value * 257) for value in input_path.read_bytes())
     if identity_path.read_bytes() != expected_identity:
         raise RuntimeError("FFmpeg/libplacebo identity transport changed range, transfer, or channel order")
 
-    for mode in MODES:
-        for quality in QUALITIES:
-            preset = presets[(mode, quality)]
-            chunks: list[str] = []
-            for invocation, effect_id in enumerate(preset["effects"]):
-                effect = effects[effect_id]
-                source = shader_root / effect["source"]
-                chunks.append(
-                    f"\n// golden invocation {invocation}: {effect_id}\n"
-                    + source.read_text(encoding="utf-8")
-                    + "\n"
-                )
-            combined = "".join(chunks)
-            key = f"{mode}_{quality}"
-            hook_path = hook_dir / f"{key}.glsl"
-            hook_path.write_text(combined, encoding="utf-8", newline="\n")
-            shader_hashes[key] = hashlib.sha256(combined.encode("utf-8")).hexdigest()
-            output_path = reference_dir / f"{key}.rgba16unorm"
-            filtergraph = (
-                "hwupload,"
-                f"libplacebo=w={TARGET_WIDTH}:h={TARGET_HEIGHT}:format=rgba64le:"
-                f"custom_shader_path={ffmpeg_filter_path(hook_path)}:"
-                "skip_aa=1:disable_linear=1:disable_builtin=1,"
-                "hwdownload,format=rgba64le"
-            )
-            run([
-                ffmpeg,
-                "-hide_banner", "-loglevel", "error",
-                "-init_hw_device", "vulkan=anime4k:0",
-                "-filter_hw_device", "anime4k",
-                "-f", "rawvideo", "-pixel_format", "rgba",
-                "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
-                "-i", str(input_path),
-                "-frames:v", "1", "-vf", filtergraph,
-                "-f", "rawvideo", "-y", str(output_path),
-            ])
-            expected = TARGET_WIDTH * TARGET_HEIGHT * 8
-            if output_path.stat().st_size != expected:
-                raise RuntimeError(f"Official {mode}/{quality} output has an invalid size")
-            print(f"Official GLSL {mode}/{quality}")
-
-    for mode in REPEATED_MODES:
-        for quality in QUALITIES:
-            key = f"{mode}_{quality}"
-            hook_path = hook_dir / f"{key}.glsl"
-            output_path = reference_dir / f"{key}_4x.rgba16unorm"
-            filtergraph = (
-                "hwupload,"
-                f"libplacebo=w={FOUR_X_WIDTH}:h={FOUR_X_HEIGHT}:format=rgba64le:"
-                f"custom_shader_path={ffmpeg_filter_path(hook_path)}:"
-                "skip_aa=1:disable_linear=1:disable_builtin=1,"
-                "hwdownload,format=rgba64le"
-            )
-            run([
-                ffmpeg,
-                "-hide_banner", "-loglevel", "error",
-                "-init_hw_device", "vulkan=anime4k:0",
-                "-filter_hw_device", "anime4k",
-                "-f", "rawvideo", "-pixel_format", "rgba",
-                "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
-                "-i", str(input_path),
-                "-frames:v", "1", "-vf", filtergraph,
-                "-f", "rawvideo", "-y", str(output_path),
-            ])
-            expected = FOUR_X_WIDTH * FOUR_X_HEIGHT * 8
-            if output_path.stat().st_size != expected:
-                raise RuntimeError(f"Official {mode}/{quality} 4x output has an invalid size")
-            shader_hashes[f"{key}_4x"] = shader_hashes[key]
-            print(f"Official GLSL {mode}/{quality} 4x")
-
     auto_downscale_hook = (
         ROOT / "tests" / "golden" / "hooks" / "Anime4K_AutoDownscalePre_x2.glsl"
     ).read_text(encoding="utf-8")
-    for mode in FAST_MODES:
-        for quality in QUALITIES:
-            preset = presets[(mode, quality)]
-            chunks: list[str] = []
-            inserted = False
-            for invocation, effect_id in enumerate(preset["effects"]):
-                effect = effects[effect_id]
-                source = shader_root / effect["source"]
-                chunks.append(
-                    f"\n// golden invocation {invocation}: {effect_id}\n"
-                    + source.read_text(encoding="utf-8")
-                    + "\n"
-                )
-                if not inserted and effect_id.startswith(("upscale_", "denoise_upscale_")):
-                    chunks.append("\n" + auto_downscale_hook + "\n")
-                    inserted = True
-            if not inserted:
-                raise RuntimeError(f"Official {mode}/{quality} has no upscale effect for AutoDownscalePre")
-            combined = "".join(chunks)
-            key = f"{mode}_{quality}"
-            hook_path = hook_dir / f"{key}_adp.glsl"
-            hook_path.write_text(combined, encoding="utf-8", newline="\n")
-            shader_hashes[f"{key}_adp"] = hashlib.sha256(combined.encode("utf-8")).hexdigest()
-            output_path = reference_dir / f"{key}_adp.rgba16unorm"
-            filtergraph = (
-                "hwupload,"
-                f"libplacebo=w={ADP_WIDTH}:h={ADP_HEIGHT}:format=rgba64le:"
-                f"custom_shader_path={ffmpeg_filter_path(hook_path)}:"
-                "skip_aa=1:disable_linear=1:disable_builtin=1,"
-                "hwdownload,format=rgba64le"
+
+    def build_hook(mode: str, quality: str, downscale: bool) -> str:
+        preset = presets[(mode, quality)]
+        chunks: list[str] = []
+        inserted = not downscale
+        for invocation, effect_id in enumerate(preset["effects"]):
+            effect = effects[effect_id]
+            source = shader_root / effect["source"]
+            chunks.append(
+                f"\n// golden invocation {invocation}: {effect_id}\n"
+                + source.read_text(encoding="utf-8")
+                + "\n"
             )
-            run([
-                ffmpeg,
-                "-hide_banner", "-loglevel", "error",
-                "-init_hw_device", "vulkan=anime4k:0",
-                "-filter_hw_device", "anime4k",
-                "-f", "rawvideo", "-pixel_format", "rgba",
-                "-video_size", f"{SOURCE_WIDTH}x{SOURCE_HEIGHT}",
-                "-i", str(input_path),
-                "-frames:v", "1", "-vf", filtergraph,
-                "-f", "rawvideo", "-y", str(output_path),
-            ])
-            expected = ADP_WIDTH * ADP_HEIGHT * 8
-            if output_path.stat().st_size != expected:
-                raise RuntimeError(f"Official {mode}/{quality} adp output has an invalid size")
-            print(f"Official GLSL {mode}/{quality} adp")
+            if not inserted and effect_id.startswith(("upscale_", "denoise_upscale_")):
+                chunks.append("\n" + auto_downscale_hook + "\n")
+                inserted = True
+        if not inserted:
+            raise RuntimeError(f"Official {mode}/{quality} has no upscale effect for AutoDownscalePre")
+        return "".join(chunks)
+
+    for modes, suffix, width, height in (
+        (MODES, "", TARGET_WIDTH, TARGET_HEIGHT),
+        (REPEATED_MODES, "_4x", FOUR_X_WIDTH, FOUR_X_HEIGHT),
+        (FAST_MODES, "_adp", ADP_WIDTH, ADP_HEIGHT),
+    ):
+        for mode in modes:
+            for quality in QUALITIES:
+                key = f"{mode}_{quality}"
+                case = key + suffix
+                hook_key = key if suffix == "_4x" else case
+                hook_path = hook_dir / f"{hook_key}.glsl"
+                if hook_key not in shader_hashes:
+                    combined = build_hook(mode, quality, suffix == "_adp")
+                    hook_path.write_text(combined, encoding="utf-8", newline="\n")
+                    shader_hashes[hook_key] = hashlib.sha256(combined.encode("utf-8")).hexdigest()
+                shader_hashes[case] = shader_hashes[hook_key]
+                render(reference_dir / f"{case}.rgba16unorm", width, height, hook_path)
+                print(f"Official GLSL {mode}/{quality}{suffix.replace('_', ' ')}")
 
     for quality in QUALITIES:
         for single, repeated in (("A", "AA"), ("B", "BB"), ("C", "CA")):

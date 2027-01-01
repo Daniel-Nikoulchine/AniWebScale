@@ -6,17 +6,15 @@ import { formatRealEsrganError, REALESRGAN_ERROR_CODES } from '../shared/realesr
 import { pipelineSettingsChanged } from '../utils/settings-change';
 import { log } from '../utils/logger';
 import { AUTO_TARGET_REFRESH_DELAY_MS } from './video-enhancer-shared';
-import type { Renderer } from './renderer';
+import type { EnhancerTransition } from './enhancer-transition';
 
 interface EnhancerStatsConsumerDeps {
+  transitions: EnhancerTransition;
   settings: () => Anime4KWebExtSettings | null;
-  renderer: () => Renderer | null;
   video: () => HTMLVideoElement;
   isDestroyed: () => boolean;
-  isWebGPUActive: () => boolean;
   setOverlayStats: (stats: RenderStats | null) => void;
   sizeCanvas: (width: number, height: number) => boolean;
-  enqueue: (operation: () => Promise<void>) => Promise<void>;
   onRendererError: (error: Error) => Promise<void>;
 }
 
@@ -29,10 +27,6 @@ export class EnhancerStatsConsumer {
 
   get lastStats(): RenderStats | null {
     return this.stats;
-  }
-
-  set lastStats(value: RenderStats | null) {
-    this.stats = value;
   }
 
   get effectiveAutoCap(): RealEsrganCapHeight | null {
@@ -55,9 +49,12 @@ export class EnhancerStatsConsumer {
   }
 
   scheduleAutoTargetUpdate(): void {
-    if (this.deps.renderer() === null || this.deps.isDestroyed()) return;
+    if (this.deps.transitions.renderer === null || this.deps.isDestroyed()) return;
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
-    this.refreshTimer = window.setTimeout(() => void this.refreshAutoTarget(), AUTO_TARGET_REFRESH_DELAY_MS);
+    this.refreshTimer = window.setTimeout(() => {
+      this.refreshTimer = undefined;
+      void this.deps.transitions.enqueue(() => this.refreshAutoTarget());
+    }, AUTO_TARGET_REFRESH_DELAY_MS);
   }
 
   clearAutoTargetUpdate(): void {
@@ -67,9 +64,9 @@ export class EnhancerStatsConsumer {
     }
   }
 
-  feedAutoCap(stats: RenderStats): void {
+  private feedAutoCap(stats: RenderStats): void {
     const settings = this.deps.settings();
-    if (settings?.mode !== 'REALESRGAN' || this.deps.renderer() === null || !this.deps.isWebGPUActive()) return;
+    if (settings?.mode !== 'REALESRGAN' || this.deps.transitions.renderer === null) return;
     this.cap ??= new RealEsrganAutoCap(settings.realesrganCapHeight);
     const step = this.cap.onStats({
       warning: stats.warning,
@@ -79,11 +76,11 @@ export class EnhancerStatsConsumer {
       enhancedFps: stats.realesrgan?.enhancedFps ?? null,
       presentationFps: stats.fps,
     });
-    if (step !== null) void this.deps.enqueue(() => this.applyAutoCapStep(step));
+    if (step !== null) void this.deps.transitions.enqueue(() => this.applyAutoCapStep(step));
   }
 
-  async applyAutoCapStep(cap: RealEsrganCapHeight): Promise<void> {
-    const renderer = this.deps.renderer();
+  private async applyAutoCapStep(cap: RealEsrganCapHeight): Promise<void> {
+    const renderer = this.deps.transitions.renderer;
     const settings = this.deps.settings();
     if (this.deps.isDestroyed() || !renderer || !settings || settings.mode !== 'REALESRGAN') return;
     if (!this.cap || this.cap.effectiveCap !== cap) return;
@@ -96,7 +93,7 @@ export class EnhancerStatsConsumer {
       });
     } catch (error) {
       this.cap?.reset(settings.realesrganCapHeight, performance.now());
-      if (!this.deps.isDestroyed() && this.deps.renderer() === renderer) {
+      if (!this.deps.isDestroyed() && this.deps.transitions.renderer === renderer) {
         await this.deps.onRendererError(error as Error);
       }
       return;
@@ -105,8 +102,8 @@ export class EnhancerStatsConsumer {
       `RealESRGAN auto-cap -> ${cap}p (sustained ${cap < settings.realesrganCapHeight ? 'overload' : 'headroom'})`));
   }
 
-  async refreshAutoTarget(): Promise<void> {
-    const renderer = this.deps.renderer();
+  private async refreshAutoTarget(): Promise<void> {
+    const renderer = this.deps.transitions.renderer;
     const settings = this.deps.settings();
     if (!renderer || !settings || this.deps.isDestroyed()) return;
     const targetDimensions = calculateAutoTargetDimensions(this.deps.video());
@@ -117,7 +114,7 @@ export class EnhancerStatsConsumer {
         targetDimensions,
       });
     } catch (error) {
-      if (!this.deps.isDestroyed() && this.deps.renderer() === renderer) {
+      if (!this.deps.isDestroyed() && this.deps.transitions.renderer === renderer) {
         await this.deps.onRendererError(error as Error);
       }
     }

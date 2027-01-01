@@ -3,7 +3,6 @@ import { log } from '../utils/logger';
 
 interface EnhancerFirstFrameWatchdogDeps {
   isDestroyed: () => boolean;
-  isNativeActive: () => boolean;
   hasRenderer: () => boolean;
   video: () => HTMLVideoElement;
   isCanvasVisible: () => boolean;
@@ -23,7 +22,6 @@ export class EnhancerFirstFrameWatchdog {
     this.timer = window.setTimeout(() => {
       this.timer = undefined;
       if (this.deps.isDestroyed() || this.fired) return;
-      if (this.deps.isNativeActive()) return;
       if (!this.deps.hasRenderer()) return;
       if (this.deps.video().getAttribute(ANIME4K_APPLIED_ATTR) !== 'true') return;
       if (this.deps.isCanvasVisible()) return;

@@ -23,20 +23,6 @@ export const ENHANCEMENT_MODES: readonly EnhancementMode[] = [
 
 export const DEFAULT_REALESRGAN_CAP_HEIGHT: RealEsrganCapHeight = 480;
 
-export const MODE_TO_ID: Record<EnhancementMode, string> = {
-  OFF: 'disabled',
-  A: 'builtin-mode-a',
-  B: 'builtin-mode-b',
-  C: 'builtin-mode-c',
-  AA: 'builtin-mode-aa',
-  BB: 'builtin-mode-bb',
-  CA: 'builtin-mode-ca',
-  AA_FAST: 'builtin-mode-aa-fast',
-  BB_FAST: 'builtin-mode-bb-fast',
-  CA_FAST: 'builtin-mode-ca-fast',
-  REALESRGAN: 'ai-realesrgan-animevideo-v3-x4',
-};
-
 export function isAnime4KMode(value: unknown): value is Anime4KMode {
   return typeof value === 'string' && ANIME4K_MODES.includes(value as Anime4KMode);
 }

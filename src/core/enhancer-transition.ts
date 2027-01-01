@@ -1,41 +1,51 @@
 import { createAsyncSerializer } from '../shared/async-serializer';
+import type { Renderer } from './renderer';
 
-type BackendPhase = 'idle' | 'starting' | 'webgpu-active' | 'native-active';
+type ActiveBackend =
+  | { kind: 'webgpu'; renderer: Renderer }
+  | { kind: 'native'; sessionId: string };
 
 export class EnhancerTransition {
   private readonly serializer = createAsyncSerializer();
+  private active: ActiveBackend | null = null;
   private revision = 0;
+  private pendingRevision: number | null = null;
   private reconcileRevision = 0;
-  private phase: BackendPhase = 'idle';
-  private destroyedFlag = false;
-  private switchRevision: number | null = null;
-  private switchSessionId: string | null = null;
+  private closed = false;
 
   get isActive(): boolean {
-    return this.phase === 'webgpu-active' || this.phase === 'native-active';
+    return this.active !== null;
   }
 
   get isNativeActive(): boolean {
-    return this.phase === 'native-active';
+    return this.active?.kind === 'native';
   }
 
   get isWebGPUActive(): boolean {
-    return this.phase === 'webgpu-active';
+    return this.active?.kind === 'webgpu';
   }
 
-  get isStarting(): boolean {
-    return this.phase === 'starting';
+  get isPending(): boolean {
+    return this.pendingRevision !== null;
   }
 
-  begin(): number {
+  get renderer(): Renderer | null {
+    return this.active?.kind === 'webgpu' ? this.active.renderer : null;
+  }
+
+  get nativeSessionId(): string | null {
+    return this.active?.kind === 'native' ? this.active.sessionId : null;
+  }
+
+  async supersede(work: (revision: number) => Promise<void>): Promise<void> {
     this.revision += 1;
-    this.phase = 'starting';
-    return this.revision;
-  }
-
-  transition(work: (revision: number) => Promise<void>): Promise<void> {
-    const revision = this.begin();
-    return work(revision);
+    const revision = this.revision;
+    this.pendingRevision = revision;
+    try {
+      await work(revision);
+    } finally {
+      if (this.pendingRevision === revision) this.pendingRevision = null;
+    }
   }
 
   enqueue(operation: () => Promise<void>): Promise<void> {
@@ -43,30 +53,27 @@ export class EnhancerTransition {
   }
 
   isCurrent(revision: number): boolean {
-    return revision === this.revision;
+    return !this.closed && revision === this.revision;
   }
 
-  invalidate(): void {
-    this.revision += 1;
+  activate(backend: ActiveBackend): void {
+    this.active = backend;
+    this.pendingRevision = null;
   }
 
-  destroy(): void {
-    this.destroyedFlag = true;
-    this.phase = 'idle';
+  release(): ActiveBackend | null {
+    const released = this.active;
+    this.active = null;
+    return released;
   }
 
-  markWebGPUActive(): void {
-    if (this.destroyedFlag) return;
-    this.phase = 'webgpu-active';
+  settleIdle(): void {
+    this.pendingRevision = null;
   }
 
-  markNativeActive(): void {
-    if (this.destroyedFlag) return;
-    this.phase = 'native-active';
-  }
-
-  markIdle(): void {
-    this.phase = 'idle';
+  close(): void {
+    this.closed = true;
+    this.pendingRevision = null;
   }
 
   beginReconcile(): number {
@@ -80,25 +87,5 @@ export class EnhancerTransition {
 
   invalidateReconcile(): void {
     this.reconcileRevision += 1;
-  }
-
-  armNativeSwitch(revision: number, sessionId: string | null): void {
-    this.switchRevision = revision;
-    this.switchSessionId = sessionId;
-  }
-
-  isAbandonedSwitchCurrent(): boolean {
-    return this.switchRevision !== null && this.switchRevision === this.revision;
-  }
-
-  abandonsNativeSwitch(sessionId: unknown): boolean {
-    return this.switchSessionId !== null && sessionId === this.switchSessionId;
-  }
-
-  clearNativeSwitch(revision?: number): void {
-    if (revision === undefined || this.switchRevision === revision) {
-      this.switchRevision = null;
-    }
-    this.switchSessionId = null;
   }
 }

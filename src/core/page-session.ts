@@ -10,6 +10,7 @@ import { nativeConsentPrompt } from '../shared/native-consent';
 import { shouldApplySettingsChange } from '../utils/settings-change';
 import { getSettings } from '../utils/settings';
 import { installLogForwarder, installLocalE2ETestBridge } from './e2e-adapter';
+import { fireAndForget } from '../shared/async-serializer';
 import { initDebugLogging, log, setVerboseLogging } from '../utils/logger';
 
 const isolation = new NativeIsolationSession();
@@ -32,7 +33,7 @@ async function handleRuntimeMessage(request: unknown): Promise<unknown> {
       const video = isolation.findVideosDeep().find(candidate => candidate.dataset.anime4kVideoId === message.videoId);
       const enhancer = video ? getEnhancer(video) : undefined;
       if (!enhancer) return { ok: true, alreadyStopped: true };
-      await enhancer.stopEnhancement({ releaseClaim: false });
+      fireAndForget(enhancer.stopEnhancement({ releaseClaim: false }), 'PageSession', 'Force stop');
       return { ok: true };
     }
 

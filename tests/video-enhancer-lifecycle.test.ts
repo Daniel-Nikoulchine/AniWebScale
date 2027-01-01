@@ -1,560 +1,373 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANIME4K_APPLIED_ATTR } from '../src/constants';
-import { Renderer } from '../src/core/renderer';
-import type { RendererOptions } from '../src/core/renderer';
-import { VideoEnhancer } from '../src/core/video-enhancer';
-import { createNativeSessionClient } from '../src/core/native-session-client';
-import { EnhancerTransition } from '../src/core/enhancer-transition';
-import { EventScope } from '../src/shared/event-scope';
-import { DEFAULT_SETTINGS } from '../src/utils/settings';
-import { fullscreenContext } from '../src/core/fullscreen-context';
-import { OverloadTracker } from '../src/core/render-stats';
+import { ANIME4K_APPLIED_ATTR, ANIME4K_FULLSCREEN_AUTO_ATTR } from '../src/constants';
 import { injectE2EOverloadStats } from '../src/core/e2e-adapter';
+import type { Renderer } from '../src/core/renderer';
+import { shouldMarkAutoFullscreen, type VideoEnhancer } from '../src/core/video-enhancer';
+import type { Anime4KWebExtSettings, RenderStats } from '../src/types';
+import { DEFAULT_SETTINGS } from '../src/utils/settings';
+import {
+  createEnhancerEnvironment,
+  deferred,
+  FakeRenderer,
+  FakeVideo,
+  type EnhancerEnvironment,
+} from './enhancer-harness';
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
+function settings(overrides: Partial<Anime4KWebExtSettings> = {}): Anime4KWebExtSettings {
+  return { ...DEFAULT_SETTINGS, ...overrides };
 }
 
-function createBareEnhancer() {
-  const canvas = { width: 0, height: 0 };
-  const video = {
-    HAVE_METADATA: 1,
-    readyState: 1,
-    videoWidth: 640,
-    videoHeight: 360,
-    isConnected: true,
-    mediaKeys: null,
-    paused: false,
-    ended: false,
-    currentTime: 0,
-    dataset: { anime4kVideoId: 'video-1' },
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    setAttribute: vi.fn(),
-    removeAttribute: vi.fn(),
-    getBoundingClientRect: vi.fn(() => ({
-      x: 0,
-      y: 0,
-      width: 640,
-      height: 360,
-    })),
+const WEBGPU = settings({ backend: 'webgpu' });
+const NATIVE = settings({ backend: 'native' });
+const REALESRGAN = settings({ backend: 'webgpu', mode: 'REALESRGAN', realesrganCapHeight: 480 });
+
+function overloadStats(nativePct = 0): RenderStats {
+  return {
+    fps: 24,
+    renderMs: 60,
+    droppedFrames: 0,
+    warning: true,
+    realesrgan: {
+      readbackMs: 5, inferMs: 50, composeMs: 2, runnerPct: 100 - nativePct, gpuComposePct: 0, nativePct,
+      count: 12, enhancedFps: 10,
+    },
+    frameBudgetMs: 1000 / 24,
   };
-  const overlay = {
-    getCanvas: vi.fn(() => canvas),
-    sizeCanvas: vi.fn((width: number, height: number) => {
-      if (canvas.width === width && canvas.height === height) return false;
-      canvas.width = width;
-      canvas.height = height;
-      return true;
-    }),
-    canvasSize: vi.fn(() => ({ width: canvas.width, height: canvas.height })),
-    showCanvas: vi.fn(),
-    hideCanvas: vi.fn(),
-    setStats: vi.fn(),
-    destroy: vi.fn(),
-    detach: vi.fn(),
-    reattach: vi.fn(),
-  };
-  const fullscreenLayout = {
-    enter: vi.fn(),
-    exit: vi.fn(),
-    updateVideo: vi.fn(),
-  };
-  const targetResizeObserver = {
-    observe: vi.fn(),
-    disconnect: vi.fn(),
-  };
-  const enhancer = Object.create(VideoEnhancer.prototype) as any;
-  Object.assign(enhancer, {
-    video,
-    videoId: 'video-1',
-    native: createNativeSessionClient(),
-    renderer: null,
-    transitions: new EnhancerTransition(),
-    currentModeId: null,
-    currentSettings: null,
-    overlay,
-    fullscreenLayout,
-    encryptedDetected: false,
-    destroyed: false,
-    targetResizeObserver,
-    unsubscribeFullscreenContext: () => undefined,
-    autoCap: null,
-    lastStats: null,
-    targetUpdateTimer: undefined,
-    nativeSessionId: null,
-    nativePlaybackTimer: undefined,
-    nativeOverloadTracker: new OverloadTracker(),
-    lastDroppedFrames: 0,
-    automaticSession: false,
-    nativeRetryBlocked: false,
-    reconcileDebounceTimer: undefined,
-    events: new EventScope(),
-    videoEvents: new EventScope(),
-    encryptedHandler: () => undefined,
-    mediaActivityHandler: () => undefined,
-    videoFrameHandler: () => undefined,
-    targetChangeHandler: () => undefined,
-    fullscreenChangeHandler: () => undefined,
-    windowScrollHandler: () => undefined,
-  });
-  return { enhancer, video, overlay, fullscreenLayout, targetResizeObserver };
 }
 
-describe('VideoEnhancer lifecycle transitions', () => {
-  let sendMessage: ReturnType<typeof vi.fn>;
-  let setIntervalSpy: ReturnType<typeof vi.fn>;
-  let clearIntervalSpy: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    sendMessage = vi.fn(async (message: Record<string, unknown>) => (
-      message.type === 'ENHANCEMENT_CLAIM' ? { ok: true } : { ok: true }
-    ));
-    setIntervalSpy = vi.fn(() => 71);
-    clearIntervalSpy = vi.fn();
-    vi.stubGlobal('chrome', { runtime: { sendMessage } });
-    vi.stubGlobal('navigator', { gpu: {} });
-    vi.stubGlobal('location', { hostname: 'example.com' });
-    vi.stubGlobal('window', {
-      devicePixelRatio: 1,
-      screen: { width: 1920, height: 1080 },
-      setInterval: setIntervalSpy,
-      clearInterval: clearIntervalSpy,
-      setTimeout: vi.fn(() => 72),
-      clearTimeout: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    });
-    vi.stubGlobal('document', {
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    });
-    (VideoEnhancer as any).activeEnhancer = null;
+describe('shouldMarkAutoFullscreen', () => {
+  it('requires an enabled processing mode', () => {
+    expect(shouldMarkAutoFullscreen(null)).toBe(false);
+    expect(shouldMarkAutoFullscreen(settings({ mode: 'A' }))).toBe(true);
+    expect(shouldMarkAutoFullscreen(settings({ mode: 'OFF' }))).toBe(false);
   });
+});
 
-  afterEach(() => {
-    (VideoEnhancer as any).activeEnhancer = null;
-    vi.unstubAllGlobals();
-  });
+describe('VideoEnhancer lifecycle', () => {
+  let env: EnhancerEnvironment;
 
-  it('destroys a WebGPU renderer that finishes creating after destroy', async () => {
-    const creation = deferred<Renderer>();
-    const renderer = { destroy: vi.fn() } as unknown as Renderer;
-    let options: RendererOptions | undefined;
-    vi.spyOn(Renderer, 'create').mockImplementation(async createOptions => {
-      options = createOptions;
-      return creation.promise;
-    });
-    const { enhancer, video, overlay } = createBareEnhancer();
+  beforeEach(() => { env = createEnhancerEnvironment(); });
+  afterEach(() => env.dispose());
 
-    const starting = enhancer.startEnhancement({ ...DEFAULT_SETTINGS, backend: 'webgpu' });
-    await vi.waitFor(() => expect(options).toBeDefined());
+  const presentation = (enhancer: VideoEnhancer) => enhancer.getDiagnostics().presentation;
 
-    enhancer.destroy();
-    options?.onFirstFrameRendered?.(video as unknown as HTMLVideoElement);
-    options?.onStats?.({ fps: 60, renderMs: 5, droppedFrames: 0, warning: false });
-    creation.resolve(renderer);
-    await starting;
-
-    expect(renderer.destroy).toHaveBeenCalledOnce();
-    expect(enhancer.renderer).toBeNull();
-    expect(overlay.showCanvas).not.toHaveBeenCalled();
-    expect(overlay.setStats).not.toHaveBeenCalledWith(expect.objectContaining({ fps: 60 }));
-    expect(video.setAttribute).not.toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
-    expect((VideoEnhancer as any).activeEnhancer).toBeNull();
-    expect(setIntervalSpy).not.toHaveBeenCalled();
-  });
-
-  it('stops a pending native start without reviving state after its late response', async () => {
-    const nativeStart = deferred<{ ok: boolean; status: 'started'; sessionId: string }>();
-    sendMessage.mockImplementation(async (message: Record<string, unknown>) => {
-      if (message.type === 'NATIVE_FALLBACK_REQUEST') return nativeStart.promise;
-      return { ok: true };
-    });
-    const { enhancer, video } = createBareEnhancer();
-
-    const starting = enhancer.startEnhancement({ ...DEFAULT_SETTINGS, backend: 'native' });
-    await vi.waitFor(() => {
-      expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'NATIVE_FALLBACK_REQUEST' }));
-    });
-
-    enhancer.transitions.markNativeActive();
-    enhancer.nativePlaybackTimer = 41;
-    (VideoEnhancer as any).activeEnhancer = enhancer;
-    const stopping = enhancer.stopEnhancement();
-
-    expect(enhancer.transitions.isNativeActive).toBe(false);
-    expect(enhancer.nativePlaybackTimer).toBeUndefined();
-    expect(clearIntervalSpy).toHaveBeenCalledWith(41);
-    expect(video.removeAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR);
-    expect((VideoEnhancer as any).activeEnhancer).toBeNull();
-    await stopping;
-
-    nativeStart.resolve({ ok: true, status: 'started', sessionId: 'session-late' });
-    await starting;
-
-    expect(enhancer.transitions.isNativeActive).toBe(false);
-    expect(enhancer.currentModeId).toBeNull();
-    expect(video.setAttribute).not.toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
-    expect(setIntervalSpy).not.toHaveBeenCalled();
-    const stops = sendMessage.mock.calls.filter(([message]) => message.type === 'NATIVE_STOP');
-    expect(stops.filter(([message]) => message.sessionId === 'session-late')).toHaveLength(1);
-    expect(stops.every(([message]) => message.videoId === 'video-1')).toBe(true);
-  });
-
-  it('retargets a renderer that completes after the site replaces its video node', async () => {
-    const creation = deferred<Renderer>();
-    let options: RendererOptions | undefined;
-    const renderer = {
-      destroy: vi.fn(),
-      updateVideoSource: vi.fn(() => Promise.resolve()),
-      updateConfiguration: vi.fn(() => Promise.resolve()),
-      hasRenderedCurrentSource: vi.fn(() => false),
-    } as unknown as Renderer;
-    vi.spyOn(Renderer, 'create').mockImplementation(createOptions => {
-      options = createOptions;
-      return creation.promise;
-    });
-    const { enhancer, video, overlay } = createBareEnhancer();
-    const replacement = {
-      ...video,
-      dataset: { anime4kVideoId: 'video-1' },
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      setAttribute: vi.fn(),
-      removeAttribute: vi.fn(),
-    };
-
-    const starting = enhancer.startEnhancement({ ...DEFAULT_SETTINGS, backend: 'webgpu' });
-    await vi.waitFor(() => expect(options).toBeDefined());
-    options?.onFirstFrameRendered?.(video as unknown as HTMLVideoElement);
-    await enhancer.reattach(replacement);
-    creation.resolve(renderer);
-    await starting;
-
-    expect(renderer.updateVideoSource).toHaveBeenCalledWith(replacement);
-    expect(renderer.destroy).not.toHaveBeenCalled();
-    expect(enhancer.renderer).toBe(renderer);
-    expect(overlay.showCanvas).not.toHaveBeenCalled();
-    options?.onFirstFrameRendered?.(replacement as unknown as HTMLVideoElement);
-    expect(overlay.showCanvas).toHaveBeenCalledOnce();
-    expect(replacement.setAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
-    expect(video.setAttribute).not.toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
-  });
-
-  it('routes replacement-frame failures through the renderer fallback path', async () => {
-    const failure = new Error('replacement import failed');
-    const renderer = {
-      updateVideoSource: vi.fn(() => Promise.reject(failure)),
-      destroy: vi.fn(),
-    };
-    const { enhancer, video } = createBareEnhancer();
-    const replacement = {
-      ...video,
-      dataset: { anime4kVideoId: 'video-1' },
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      setAttribute: vi.fn(),
-      removeAttribute: vi.fn(),
-    };
-    enhancer.renderer = renderer;
-    enhancer.handleRendererError = vi.fn(async () => {
-      enhancer.renderer = null;
-      enhancer.transitions.markNativeActive();
-    });
-
-    await expect(enhancer.reattach(replacement)).resolves.toBeUndefined();
-
-    expect(enhancer.handleRendererError).toHaveBeenCalledWith(failure);
-    expect(replacement.setAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR, 'true');
-  });
-
-  it('rolls back enhancer settings when a live renderer rejects a configuration', async () => {
-    const { enhancer, overlay } = createBareEnhancer();
-    const previousSettings = { ...DEFAULT_SETTINGS, backend: 'webgpu' as const };
-    const renderer = {
-      updateConfiguration: vi.fn(() => Promise.reject(new Error('shader compile failed'))),
-      isDestroyed: vi.fn(() => false),
-      destroy: vi.fn(),
-    };
-    enhancer.renderer = renderer;
-    enhancer.currentSettings = previousSettings;
-    enhancer.currentModeId = 'previous-mode';
-
-    await expect(enhancer.updateSettings({
-      ...previousSettings,
-      mode: 'B',
-    })).rejects.toThrow('shader compile failed');
-
-    expect(enhancer.currentSettings).toBe(previousSettings);
-    expect(enhancer.currentModeId).toBe('previous-mode');
-    expect(enhancer.renderer).toBe(renderer);
-    expect(overlay.hideCanvas).not.toHaveBeenCalled();
-  });
-
-  it('clears a renderer that failed after replacing its GPU resources', async () => {
-    const { enhancer, video, overlay } = createBareEnhancer();
-    const previousSettings = { ...DEFAULT_SETTINGS, backend: 'webgpu' as const };
-    const renderer = {
-      updateConfiguration: vi.fn(() => Promise.reject(new Error('history allocation failed'))),
-      isDestroyed: vi.fn(() => true),
-      destroy: vi.fn(),
-    };
-    enhancer.renderer = renderer;
-    enhancer.currentSettings = previousSettings;
-    enhancer.currentModeId = 'previous-mode';
-    (VideoEnhancer as any).activeEnhancer = enhancer;
-
-    await expect(enhancer.updateSettings({
-      ...previousSettings,
-      mode: 'B',
-    })).rejects.toThrow('history allocation failed');
-
-    expect(enhancer.renderer).toBeNull();
-    expect(renderer.destroy).toHaveBeenCalledOnce();
-    expect(overlay.hideCanvas).toHaveBeenCalledOnce();
-    expect(video.removeAttribute).toHaveBeenCalledWith(ANIME4K_APPLIED_ATTR);
-    expect((VideoEnhancer as any).activeEnhancer).toBeNull();
-  });
-
-  it('serializes overlapping settings updates for one enhancer', async () => {
-    const firstUpdate = deferred<void>();
-    const { enhancer } = createBareEnhancer();
-    const previousSettings = { ...DEFAULT_SETTINGS, backend: 'webgpu' as const };
-    const renderer = {
-      updateConfiguration: vi.fn()
-        .mockImplementationOnce(() => firstUpdate.promise)
-        .mockResolvedValueOnce(undefined),
-      isDestroyed: vi.fn(() => false),
-      destroy: vi.fn(),
-    };
-    enhancer.renderer = renderer;
-    enhancer.currentSettings = previousSettings;
-
-    const first = enhancer.updateSettings({ ...previousSettings, mode: 'B' });
-    const second = enhancer.updateSettings({ ...previousSettings, mode: 'C' });
-    await vi.waitFor(() => expect(renderer.updateConfiguration).toHaveBeenCalledTimes(1));
-
-    firstUpdate.resolve();
-    await first;
-    await second;
-
-    expect(renderer.updateConfiguration).toHaveBeenCalledTimes(2);
-    expect(enhancer.currentSettings.mode).toBe('C');
-  });
-
-  it('disposes video listeners on destroy so detached nodes cannot retain the enhancer', () => {
-    const { enhancer } = createBareEnhancer();
-    const dispose = vi.spyOn(enhancer.videoEvents, 'dispose');
-
-    enhancer.destroy();
-
-    expect(dispose).toHaveBeenCalledOnce();
-  });
-
-  it('does not stop a detached (stashed) video on fullscreen reconcile', async () => {
-    const { enhancer, video } = createBareEnhancer();
-    enhancer.renderer = { destroy: vi.fn() } as unknown as Renderer;
-    enhancer.currentSettings = { ...DEFAULT_SETTINGS };
-    (video as unknown as Record<string, unknown>).isConnected = false;
-    const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
-
-    await enhancer.reconcileFullscreen(enhancer.transitions.beginReconcile());
-
-    expect(stop).not.toHaveBeenCalled();
-  });
-
-  it('cancels a pending fullscreen reconcile on explicit stop', async () => {
-    const { enhancer } = createBareEnhancer();
-    const clearTimeout = window.clearTimeout as unknown as ReturnType<typeof vi.fn>;
-
-    enhancer.scheduleReconcile(90);
-    expect(enhancer.reconcileDebounceTimer).toBe(72);
-    const tokenBeforeStop = enhancer.transitions.beginReconcile();
-
-    await enhancer.stopEnhancement();
-
-    expect(clearTimeout).toHaveBeenCalledWith(72);
-    expect(enhancer.reconcileDebounceTimer).toBeUndefined();
-    expect(enhancer.transitions.isReconcileCurrent(tokenBeforeStop)).toBe(false);
-  });
-
-  it('exits the fullscreen layout when an automatic start commits no backend', async () => {
-    const { enhancer, video, fullscreenLayout } = createBareEnhancer();
-    enhancer.currentSettings = { ...DEFAULT_SETTINGS };
-    enhancer.startEnhancement = vi.fn(async () => undefined);
-    const preferred = vi.spyOn(fullscreenContext, 'preferredVideo')
-      .mockReturnValue(video as unknown as HTMLVideoElement);
-    const hasContext = vi.spyOn(fullscreenContext, 'hasContext').mockReturnValue(true);
-    try {
-      await enhancer.reconcileFullscreen(enhancer.transitions.beginReconcile());
-    } finally {
-      hasContext.mockRestore();
-      preferred.mockRestore();
-    }
-
-    expect(fullscreenLayout.enter).toHaveBeenCalledOnce();
-    expect(fullscreenLayout.exit).toHaveBeenCalled();
-    expect(enhancer.automaticSession).toBe(false);
-  });
-
-  function createRealesrganEnhancer(capHeight: 480 | 432 | 405 = 480) {
-    const { enhancer, video, overlay } = createBareEnhancer();
-    const updateConfiguration = vi.fn(
-      async (_config: { effects: Array<{ params?: unknown }> }) => undefined,
-    );
-    const renderer = {
-      updateConfiguration,
-      destroy: vi.fn(),
-      isDestroyed: () => false,
-    };
-    enhancer.renderer = renderer;
-    enhancer.transitions.markWebGPUActive();
-    enhancer.currentSettings = { ...DEFAULT_SETTINGS, mode: 'REALESRGAN', realesrganCapHeight: capHeight };
-    return { enhancer, video, overlay, updateConfiguration };
+  async function startWebGPU(initial = WEBGPU) {
+    env.store(initial);
+    const created = env.create();
+    env.enterFullscreen(created.video);
+    await vi.waitFor(() => expect(created.video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(true));
+    return { ...created, renderer: env.renderers[0]! };
   }
 
-  function overloadStats() {
-    return {
-      fps: 24,
-      renderMs: 60,
-      droppedFrames: 0,
-      warning: true,
-      realesrgan: {
-        readbackMs: 5, inferMs: 50, composeMs: 2, runnerPct: 100, gpuComposePct: 0, nativePct: 0,
-        count: 12, enhancedFps: 10,
-      },
-      frameBudgetMs: 1000 / 24,
-    };
+  async function startWithPendingRenderer() {
+    env.store(WEBGPU);
+    const creation = deferred<Renderer>();
+    env.createRenderer.mockImplementationOnce(() => creation.promise);
+    const created = env.create();
+    env.enterFullscreen(created.video);
+    await vi.waitFor(() => expect(env.createRenderer).toHaveBeenCalledOnce());
+    const renderer = new FakeRenderer(env.createRenderer.mock.calls[0]![0]);
+    return { ...created, renderer, finish: () => creation.resolve(renderer as unknown as Renderer) };
   }
 
-  it('steps the live cap 480 -> 432 on sustained overload without touching stored settings', async () => {
-    const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
-    enhancer.handleStats(overloadStats());
-    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
-    const effects = updateConfiguration.mock.calls[0]![0].effects;
-    expect(effects[0]!.params).toMatchObject({ maxInferenceHeight: 432 });
-    expect(enhancer.effectiveAutoCap).toBe(432);
-    expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
-  });
+  async function startWithPendingNative() {
+    env.store(NATIVE);
+    const response = deferred<unknown>();
+    env.respond('NATIVE_FALLBACK_REQUEST', () => response.promise);
+    const created = env.create();
+    env.enterFullscreen(created.video);
+    await vi.waitFor(() => expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(1));
+    return { ...created, response };
+  }
 
-  it('toggles statistics without reconfiguring the renderer or resetting auto-cap', async () => {
-    const { enhancer, updateConfiguration, overlay } = createRealesrganEnhancer();
-    enhancer.handleStats(overloadStats());
-    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
+  describe('starting', () => {
+    it('destroys a renderer that finishes creating after destroy', async () => {
+      const { enhancer, video, overlay, renderer, finish } = await startWithPendingRenderer();
 
-    await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: true });
-    expect(updateConfiguration).toHaveBeenCalledOnce();
-    expect(enhancer.effectiveAutoCap).toBe(432);
-    expect(overlay.setStats).toHaveBeenLastCalledWith(overloadStats());
-    await enhancer.updateSettings({ ...enhancer.currentSettings, statsEnabled: false });
-    expect(overlay.setStats).toHaveBeenLastCalledWith(null);
-    expect(updateConfiguration).toHaveBeenCalledOnce();
-  });
+      enhancer.destroy();
+      renderer.options.onFirstFrameRendered?.(video.element);
+      renderer.options.onStats?.(overloadStats());
+      finish();
+      await env.flush();
 
-  it('reports the live Vulkan inference path and effective cap with statistics hidden', async () => {
-    const { enhancer, updateConfiguration } = createRealesrganEnhancer();
-    const stats = overloadStats();
-    stats.realesrgan.nativePct = 100;
-    enhancer.handleStats(stats);
-    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
-    expect(enhancer.getDiagnostics()).toEqual({
-      presentation: 'webgpu', inference: 'native-vulkan', mode: 'REALESRGAN', quality: 'M',
-      source: { width: 640, height: 360 }, output: { width: 640, height: 360 },
-      effectiveCap: 432, fps: 24, lastError: null,
+      expect(renderer.destroyed).toBe(true);
+      expect(presentation(enhancer)).toBe('idle');
+      expect(overlay.isCanvasVisible).toBe(false);
+      expect(enhancer.getDiagnostics().fps).toBeNull();
+      expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
+    });
+
+    it('stops a pending native start and its late session', async () => {
+      const { enhancer, video, response } = await startWithPendingNative();
+
+      await enhancer.stopEnhancement();
+      response.resolve({ ok: true, status: 'started', sessionId: 'session-late' });
+      await env.flush();
+
+      expect(presentation(enhancer)).toBe('idle');
+      expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
+      expect(env.sent('NATIVE_STOP').filter(message => message.sessionId === 'session-late')).toHaveLength(1);
+      expect(env.sent('NATIVE_PLAYBACK_STATE')).toHaveLength(0);
+    });
+
+    it('keeps a pending native start when playback turns out to be protected', async () => {
+      const { enhancer, video, response } = await startWithPendingNative();
+
+      video.dispatchEvent(new Event('encrypted'));
+      await env.flush();
+      response.resolve({ ok: true, status: 'started', sessionId: 'session-1' });
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('native-windows'));
+
+      expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(1);
+      expect(env.sent('NATIVE_STOP')).toHaveLength(0);
+    });
+
+    it('retargets a renderer that completes after the site replaces its video', async () => {
+      const { enhancer, video, overlay, renderer, finish } = await startWithPendingRenderer();
+      renderer.renderedCurrentSource = false;
+      const replacement = new FakeVideo();
+      env.replaceFullscreenVideo(video, replacement);
+
+      await enhancer.reattach(replacement.element);
+      finish();
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('webgpu'));
+
+      expect(renderer.updateVideoSource).toHaveBeenCalledWith(replacement.element);
+      renderer.options.onFirstFrameRendered?.(video.element);
+      expect(overlay.isCanvasVisible).toBe(false);
+      renderer.options.onFirstFrameRendered?.(replacement.element);
+      expect(overlay.isCanvasVisible).toBe(true);
+      expect(replacement.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(true);
+      expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
+    });
+
+    it('leaves the fullscreen layout when no backend could be started', async () => {
+      env.store(WEBGPU);
+      env.createRenderer.mockRejectedValue(new Error('No WebGPU adapter was found.'));
+      const { enhancer, video } = env.create();
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(enhancer.getDiagnostics().lastError).toBe('No WebGPU adapter was found.'));
+
+      expect(presentation(enhancer)).toBe('idle');
+      expect(env.layout.enter).toHaveBeenCalled();
+      expect(env.layout.exit.mock.invocationCallOrder.at(-1)!)
+        .toBeGreaterThan(env.layout.enter.mock.invocationCallOrder.at(-1)!);
     });
   });
 
-  it('does not step twice inside the cooldown and ignores non-REALESRGAN modes', async () => {
-    const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
-    enhancer.handleStats(overloadStats());
-    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
-    enhancer.handleStats(overloadStats());
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(updateConfiguration).toHaveBeenCalledOnce();
+  describe('settings', () => {
+    it('rolls back when a live renderer rejects a configuration', async () => {
+      const { enhancer, overlay, renderer } = await startWebGPU();
+      renderer.updateConfiguration.mockRejectedValueOnce(new Error('shader compile failed'));
 
-    enhancer.currentSettings = { ...DEFAULT_SETTINGS, mode: 'A' };
-    enhancer.handleStats(overloadStats());
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(updateConfiguration).toHaveBeenCalledOnce();
+      await expect(enhancer.updateSettings(settings({ backend: 'webgpu', mode: 'B' })))
+        .rejects.toThrow('shader compile failed');
+
+      expect(enhancer.getDiagnostics()).toMatchObject({ presentation: 'webgpu', mode: 'A' });
+      expect(renderer.destroyed).toBe(false);
+      expect(overlay.isCanvasVisible).toBe(true);
+    });
+
+    it('stops when the renderer was lost while applying a configuration', async () => {
+      const { enhancer, video, overlay, renderer } = await startWebGPU();
+      renderer.updateConfiguration.mockImplementationOnce(async () => {
+        renderer.destroyed = true;
+        throw new Error('history allocation failed');
+      });
+
+      await expect(enhancer.updateSettings(settings({ backend: 'webgpu', mode: 'B' })))
+        .rejects.toThrow('history allocation failed');
+
+      expect(presentation(enhancer)).toBe('idle');
+      expect(overlay.isCanvasVisible).toBe(false);
+      expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
+    });
+
+    it('applies overlapping updates one after the other', async () => {
+      const { enhancer, renderer } = await startWebGPU();
+      const firstUpdate = deferred<void>();
+      renderer.updateConfiguration.mockImplementationOnce(() => firstUpdate.promise);
+
+      const first = enhancer.updateSettings(settings({ backend: 'webgpu', mode: 'B' }));
+      const second = enhancer.updateSettings(settings({ backend: 'webgpu', mode: 'C' }));
+      await env.flush();
+      expect(renderer.updateConfiguration).toHaveBeenCalledOnce();
+
+      firstUpdate.resolve();
+      await Promise.all([first, second]);
+      expect(renderer.updateConfiguration).toHaveBeenCalledTimes(2);
+      expect(enhancer.getDiagnostics().mode).toBe('C');
+    });
   });
 
-  it('injectE2EOverloadStats feeds one synthetic sample and reports the cap', async () => {
-    const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
-    if (!__ANIME4K_E2E__) {
-      expect(injectE2EOverloadStats(enhancer)).toBeNull();
-      expect(enhancer.effectiveAutoCap).toBeNull();
-      expect(enhancer.currentSettings.realesrganCapHeight).toBe(480);
-      expect(updateConfiguration).not.toHaveBeenCalled();
-      return;
+  describe('fullscreen reconcile', () => {
+    it('marks the video for auto fullscreen until it is destroyed', async () => {
+      const { enhancer, video } = env.create();
+      await env.flush();
+      expect(video.getAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR)).toBe('true');
+
+      enhancer.destroy();
+      expect(video.hasAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR)).toBe(false);
+    });
+
+    it('does not stop a detached video waiting for its replacement', async () => {
+      const { enhancer, video, renderer } = await startWebGPU();
+      video.isConnected = false;
+      env.leaveFullscreen(video);
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(presentation(enhancer)).toBe('webgpu');
+      expect(renderer.destroyed).toBe(false);
+    });
+
+    it('cancels a scheduled start on explicit stop', async () => {
+      const { enhancer, video } = env.create();
+      await env.flush();
+      env.enterFullscreen(video);
+      await enhancer.stopEnhancement();
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(env.createRenderer).not.toHaveBeenCalled();
+      expect(presentation(enhancer)).toBe('idle');
+    });
+
+    it('does not restart after protected capture was blocked until fullscreen ends', async () => {
+      env.store(NATIVE);
+      const { enhancer, video } = env.create();
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('native-windows'));
+
+      env.emitNative({ type: 'error', sessionId: 'session-1', code: 'protected_capture_blocked', message: 'blocked' });
+      env.enterFullscreen(video);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(1);
+
+      env.leaveFullscreen(video);
+      await vi.advanceTimersByTimeAsync(500);
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(2));
+    });
+
+    it('starts a fresh native session after a back-forward cache restore', async () => {
+      env.store(NATIVE);
+      const { enhancer, video } = env.create();
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('native-windows'));
+
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      await vi.waitFor(() => expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(2));
+
+      expect(env.sent('NATIVE_STOP')).toEqual([expect.objectContaining({ sessionId: 'session-1' })]);
+    });
+  });
+
+  it('reacts to nothing after destroy', async () => {
+    const { enhancer, video } = await startWebGPU();
+    enhancer.destroy();
+    await env.flush();
+    const sentBefore = env.messages.length;
+
+    env.enterFullscreen(video);
+    video.dispatchEvent(new Event('encrypted'));
+    window.dispatchEvent(new Event('resize'));
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(env.messages).toHaveLength(sentBefore);
+    expect(env.renderers).toHaveLength(1);
+  });
+
+  describe('RealESRGAN statistics', () => {
+    const lastCap = (renderer: FakeRenderer) =>
+      (renderer.updateConfiguration.mock.calls.at(-1)![0].effects?.[0]?.params as
+        { maxInferenceHeight?: number } | undefined)?.maxInferenceHeight;
+
+    it('steps the live cap on sustained overload without touching the stored settings', async () => {
+      const { enhancer, renderer } = await startWebGPU(REALESRGAN);
+      renderer.options.onStats?.(overloadStats());
+      await vi.waitFor(() => expect(renderer.updateConfiguration).toHaveBeenCalledOnce());
+
+      expect(lastCap(renderer)).toBe(432);
+      expect(enhancer.getDiagnostics().effectiveCap).toBe(432);
+
+      renderer.options.onStats?.(overloadStats());
+      await env.flush();
+      expect(renderer.updateConfiguration).toHaveBeenCalledOnce();
+    });
+
+    it('toggles statistics without reconfiguring the renderer or resetting the cap', async () => {
+      const { enhancer, renderer, overlay } = await startWebGPU(REALESRGAN);
+      renderer.options.onStats?.(overloadStats());
+      await vi.waitFor(() => expect(renderer.updateConfiguration).toHaveBeenCalledOnce());
+
+      await enhancer.updateSettings({ ...REALESRGAN, statsEnabled: true });
+      expect(overlay.setStats).toHaveBeenLastCalledWith(overloadStats());
+      await enhancer.updateSettings({ ...REALESRGAN, statsEnabled: false });
+      expect(overlay.setStats).toHaveBeenLastCalledWith(null);
+      expect(renderer.updateConfiguration).toHaveBeenCalledOnce();
+      expect(enhancer.getDiagnostics().effectiveCap).toBe(432);
+    });
+
+    it('reports the live Vulkan inference path with statistics hidden', async () => {
+      const { enhancer, renderer } = await startWebGPU(REALESRGAN);
+      renderer.options.onStats?.(overloadStats(100));
+      await vi.waitFor(() => expect(renderer.updateConfiguration).toHaveBeenCalledOnce());
+
+      expect(enhancer.getDiagnostics()).toEqual({
+        presentation: 'webgpu', inference: 'native-vulkan', mode: 'REALESRGAN', quality: 'M',
+        source: { width: 640, height: 360 }, output: { width: 640, height: 360 },
+        effectiveCap: 432, fps: 24, lastError: null,
+      });
+    });
+
+    it('drops a queued cap step after stop', async () => {
+      const { enhancer, renderer } = await startWebGPU(REALESRGAN);
+      renderer.options.onStats?.(overloadStats());
+      await enhancer.stopEnhancement();
+      await env.flush();
+      expect(renderer.updateConfiguration).not.toHaveBeenCalled();
+    });
+
+    it('feeds one synthetic overload sample only in E2E builds', async () => {
+      const { enhancer, renderer } = await startWebGPU(REALESRGAN);
+      if (!__ANIME4K_E2E__) {
+        expect(injectE2EOverloadStats(enhancer)).toBeNull();
+        expect(renderer.updateConfiguration).not.toHaveBeenCalled();
+        return;
+      }
+      expect(injectE2EOverloadStats(enhancer)).toBe(432);
+      await vi.waitFor(() => expect(renderer.updateConfiguration).toHaveBeenCalledOnce());
+    });
+  });
+
+  describe('first-frame watchdog', () => {
+    async function startWithoutFirstFrame() {
+      env.createRenderer.mockImplementationOnce(async options => {
+        const renderer = new FakeRenderer(options);
+        renderer.renderedCurrentSource = false;
+        env.renderers.push(renderer);
+        return renderer as unknown as Renderer;
+      });
+      return startWebGPU();
     }
-    expect(injectE2EOverloadStats(enhancer)).toBe(432);
-    await vi.waitFor(() => expect(updateConfiguration).toHaveBeenCalledOnce());
-    expect(enhancer.effectiveAutoCap).toBe(432);
-  });
 
-  it('drops a queued step after the renderer is released', async () => {
-    const { enhancer, updateConfiguration } = createRealesrganEnhancer(480);
-    enhancer.handleStats(overloadStats());
-    await enhancer.stopEnhancement();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(updateConfiguration).not.toHaveBeenCalled();
-  });
+    it('spares a paused video and restarts once it plays', async () => {
+      const { video } = await startWithoutFirstFrame();
+      video.paused = true;
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(env.renderers).toHaveLength(1);
 
-  it('first-frame watchdog spares paused videos and re-arms instead of restarting', async () => {
-    const { enhancer, video, overlay } = createBareEnhancer();
-    enhancer.transitions.markWebGPUActive();
-    enhancer.renderer = {};
-    Object.assign(video, { getAttribute: vi.fn(() => 'true') });
-    Object.assign(overlay, { isCanvasVisible: false });
-    video.paused = true;
-    const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
-    vi.spyOn(enhancer, 'startEnhancement').mockResolvedValue(undefined);
-    const callbacks: Array<() => void> = [];
-    (window.setTimeout as any).mockImplementation((cb: () => void) => {
-      callbacks.push(cb);
-      return callbacks.length;
+      video.paused = false;
+      await vi.advanceTimersByTimeAsync(8000);
+      await vi.waitFor(() => expect(env.renderers).toHaveLength(2));
+      expect(env.renderers[0]!.destroyed).toBe(true);
     });
 
-    enhancer.armFirstFrameWatchdog();
-    expect(callbacks).toHaveLength(1);
-    callbacks[0]!();
-    await Promise.resolve();
-    expect(stop).not.toHaveBeenCalled();
-    expect(callbacks).toHaveLength(2);
-    video.paused = false;
-    callbacks[1]!();
-    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
-  });
-
-  it('first-frame watchdog spares hidden tabs', async () => {
-    const { enhancer, video, overlay } = createBareEnhancer();
-    enhancer.transitions.markWebGPUActive();
-    enhancer.renderer = {};
-    Object.assign(video, { getAttribute: vi.fn(() => 'true') });
-    Object.assign(overlay, { isCanvasVisible: false });
-    const stop = vi.spyOn(enhancer, 'stopEnhancement').mockResolvedValue(undefined);
-    vi.spyOn(enhancer, 'startEnhancement').mockResolvedValue(undefined);
-    const callbacks: Array<() => void> = [];
-    (window.setTimeout as any).mockImplementation((cb: () => void) => {
-      callbacks.push(cb);
-      return callbacks.length;
+    it('spares hidden tabs', async () => {
+      await startWithoutFirstFrame();
+      Object.assign(document, { hidden: true });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(env.renderers).toHaveLength(1);
+      expect(env.renderers[0]!.destroyed).toBe(false);
     });
-    (document as any).hidden = true;
-    try {
-      enhancer.armFirstFrameWatchdog();
-      callbacks[0]!();
-      await Promise.resolve();
-      expect(stop).not.toHaveBeenCalled();
-    } finally {
-      delete (document as any).hidden;
-    }
   });
 });

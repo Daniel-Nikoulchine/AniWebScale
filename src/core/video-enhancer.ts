@@ -11,7 +11,6 @@ import type {
 import {
   calculateAutoTargetDimensions,
   isProcessingEnabled,
-  MODE_TO_ID,
 } from '../shared/presets';
 import {
   allowsNativeFallback,
@@ -24,11 +23,7 @@ import {
 import type { SelectedBackend } from '../shared/backend-selection';
 import { fullscreenContext } from './fullscreen-context';
 import type { NativeFallbackReason } from '../shared/native-fallback-request';
-import {
-  createNativeSessionClient,
-  type NativeFallbackOutcome,
-  type NativeSessionClient,
-} from './native-session-client';
+import { createNativeSessionClient, type NativeSessionClient } from './native-session-client';
 import { getEffectsForPreset, getSettings } from '../utils/settings';
 import { pipelineSettingsChanged } from '../utils/settings-change';
 import { OverlayManager, showEnhancementNotification } from './overlay-manager';
@@ -40,7 +35,6 @@ import { EnhancerFirstFrameWatchdog } from './enhancer-first-frame-watchdog';
 import { EventScope } from '../shared/event-scope';
 import type { Renderer } from './renderer';
 import type { RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
-import { OverloadTracker } from './render-stats';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import type { VideoDiagnostics } from '../shared/video-diagnostics';
 import { log } from '../utils/logger';
@@ -68,10 +62,8 @@ export class VideoEnhancer {
   private lastError: string | null = null;
   private static activeEnhancer: VideoEnhancer | null = null;
 
-  private renderer: Renderer | null = null;
-  private video!: HTMLVideoElement;
+  private video: HTMLVideoElement;
   private readonly transitions = new EnhancerTransition();
-  private currentModeId: string | null = null;
   private currentSettings: Anime4KWebExtSettings | null = null;
   private readonly overlay: OverlayManager;
   private readonly fullscreenLayout: FullscreenLayoutManager;
@@ -80,90 +72,33 @@ export class VideoEnhancer {
   private destroyed = false;
   private lastEncryptedHandlingAt = 0;
   private readonly targetResizeObserver: ResizeObserver;
-  private firstFrameWatchdogInstance: EnhancerFirstFrameWatchdog | null = null;
   private readonly events = new EventScope();
   private videoEvents = new EventScope();
   private reconcileDebounceTimer?: number | undefined;
   private automaticSession = false;
-  private nativeObserverInstance: EnhancerNativeObserver | null = null;
-  private enhancerStats: EnhancerStatsConsumer | null = null;
-
-  private get nativeObserver(): EnhancerNativeObserver {
-    return this.nativeObserverInstance ??= new EnhancerNativeObserver({
-      video: () => this.video,
-      videoId: () => this.videoId,
-      native: () => this.native,
-      transitions: () => this.transitions,
-      isDestroyed: () => this.destroyed,
-      handleStats: stats => this.handleStats(stats),
-      handleSessionEnded: ended => this.handleNativeSessionEnded(ended),
-      scheduleReconcile: delay => this.scheduleReconcile(delay),
-      overloadTracker: () => this.nativeOverloadTracker,
-      lastDroppedFrames: () => this.lastDroppedFrames,
-      setLastDroppedFrames: value => { this.lastDroppedFrames = value; },
-      playbackTimer: () => this.nativePlaybackTimer,
-      setPlaybackTimer: value => { this.nativePlaybackTimer = value; },
-    });
-  }
-
-  private get nativeSessionId(): string | null {
-    return this.nativeObserver.nativeSessionId;
-  }
-
-  private set nativeSessionId(value: string | null) {
-    this.nativeObserver.nativeSessionId = value;
-  }
-
-  private get nativeRetryBlocked(): boolean {
-    return this.nativeObserver.nativeRetryBlocked;
-  }
-
-  private set nativeRetryBlocked(value: boolean) {
-    this.nativeObserver.nativeRetryBlocked = value;
-  }
-
-  private nativePlaybackTimer: number | undefined = undefined;
-  private nativeOverloadTracker = new OverloadTracker();
-  private lastDroppedFrames = 0;
+  private readonly firstFrameWatchdog: EnhancerFirstFrameWatchdog;
+  private readonly nativeObserver: EnhancerNativeObserver;
+  private readonly statsConsumer: EnhancerStatsConsumer;
 
   private readonly targetChangeHandler = () => {
-    this.scheduleAutoTargetUpdate();
+    this.statsConsumer.scheduleAutoTargetUpdate();
     this.scheduleReconcile();
   };
-  private readonly videoFrameHandler = () => {
-    this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
-  };
-  private readonly fullscreenChangeHandler = () => {
-    this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
-  };
-  private readonly mediaActivityHandler = () => {
-    this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
-  };
-  private readonly windowScrollHandler = () => {
+  private readonly reconcileNow = () => {
     this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
   };
   private readonly unsubscribeFullscreenContext: () => void;
 
   private readonly bfcacheRestoreHandler = (event: Event) => {
     if (!(event as PageTransitionEvent).persisted || !this.transitions.isNativeActive) return;
-    void this.stopEnhancement().then(
-      () => this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS),
-      () => undefined,
-    );
-  };
-
-  private readonly nativeSessionHandler = (event: Event) => {
-    this.handleNativeSessionEvent(event);
+    void this.stopEnhancement().then(this.reconcileNow, () => undefined);
   };
 
   private handleNativeSessionEnded(ended: NativeSessionEnded): void {
     if (ended.message) this.lastError = ended.message;
-    void this.transition(revision => {
-      if (!this.isTransitionCurrent(revision)) return Promise.resolve();
-      this.resetEnhancementState();
-      this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
-      this.fullscreenLayout.exit();
-      this.releaseActiveEnhancer();
+    void this.transitions.supersede(() => {
+      this.releaseBackend();
+      this.presentIdle();
       void this.native.release(this.videoId);
       if (ended.message !== null) showEnhancementNotification(ended.message);
       return Promise.resolve();
@@ -191,14 +126,40 @@ export class VideoEnhancer {
       this.encryptedDetected = true;
     }
     this.overlay = OverlayManager.create(this.video);
+    this.statsConsumer = new EnhancerStatsConsumer({
+      transitions: this.transitions,
+      settings: () => this.currentSettings,
+      video: () => this.video,
+      isDestroyed: () => this.destroyed,
+      setOverlayStats: stats => this.overlay.setStats(stats),
+      sizeCanvas: (width, height) => this.overlay.sizeCanvas(width, height),
+      onRendererError: error => this.handleRendererError(error),
+    });
+    this.nativeObserver = new EnhancerNativeObserver({
+      videoId: this.videoId,
+      native: this.native,
+      transitions: this.transitions,
+      video: () => this.video,
+      handleStats: stats => this.handleStats(stats),
+      handleSessionEnded: ended => this.handleNativeSessionEnded(ended),
+      scheduleReconcile: delay => this.scheduleReconcile(delay),
+    });
+    this.firstFrameWatchdog = new EnhancerFirstFrameWatchdog({
+      isDestroyed: () => this.destroyed,
+      hasRenderer: () => this.transitions.isWebGPUActive,
+      video: () => this.video,
+      isCanvasVisible: () => this.overlay.isCanvasVisible,
+      stopEnhancement: () => this.stopEnhancement(),
+      startEnhancement: () => this.startEnhancement(),
+    });
     this.fullscreenLayout = new FullscreenLayoutManager(this.video);
     this.targetResizeObserver = new ResizeObserver(this.targetChangeHandler);
     this.targetResizeObserver.observe(this.video);
     this.events.on(window, 'resize', this.targetChangeHandler);
-    this.events.on(window, 'scroll', this.windowScrollHandler, true);
-    this.unsubscribeFullscreenContext = fullscreenContext.subscribe(this.fullscreenChangeHandler);
+    this.events.on(window, 'scroll', this.reconcileNow, true);
+    this.unsubscribeFullscreenContext = fullscreenContext.subscribe(this.reconcileNow);
     this.observeVideoEvents(this.video);
-    this.events.on(window, 'anime4k-native-session', this.nativeSessionHandler);
+    this.events.on(window, 'anime4k-native-session', this.nativeObserver.handleSessionEvent);
     this.events.on(window, 'pageshow', this.bfcacheRestoreHandler);
     void getSettings().then(settings => {
       if (this.destroyed) return;
@@ -214,20 +175,14 @@ export class VideoEnhancer {
     return new VideoEnhancer(video, nativeClient ?? createNativeSessionClient());
   }
 
-  private beginTransition(): number {
-    return this.transitions.begin();
-  }
-
-  private transition(work: (revision: number) => Promise<void>): Promise<void> {
-    return this.transitions.transition(work);
-  }
-
-  private async claimActiveSlot(revision: number): Promise<boolean> {
+  private async claimVideo(revision: number): Promise<boolean> {
+    const claim = await this.native.claim(this.videoId);
+    if (!this.transitions.isCurrent(revision)) return false;
+    if (!claim.ok) throw new Error(claim.message || 'Another Anime4K instance could not be stopped.');
     if (VideoEnhancer.activeEnhancer && VideoEnhancer.activeEnhancer !== this) {
       await VideoEnhancer.activeEnhancer.stopEnhancement({ releaseClaim: false });
-      if (!this.isTransitionCurrent(revision)) return false;
     }
-    return true;
+    return this.transitions.isCurrent(revision);
   }
 
   private commitActiveSlot(): void {
@@ -237,14 +192,10 @@ export class VideoEnhancer {
   }
 
   private observeVideoEvents(video: HTMLVideoElement): void {
-    this.videoEvents.on(video, 'loadedmetadata', this.mediaActivityHandler);
-    this.videoEvents.on(video, 'playing', this.mediaActivityHandler);
-    this.videoEvents.on(video, 'resize', this.mediaActivityHandler);
-    this.videoEvents.on(video, 'timeupdate', this.videoFrameHandler);
-  }
-
-  private isTransitionCurrent(revision: number): boolean {
-    return this.transitions.isCurrent(revision);
+    this.videoEvents.on(video, 'loadedmetadata', this.reconcileNow);
+    this.videoEvents.on(video, 'playing', this.reconcileNow);
+    this.videoEvents.on(video, 'resize', this.reconcileNow);
+    this.videoEvents.on(video, 'timeupdate', this.reconcileNow);
   }
 
   private isProtectedPlayback(): boolean {
@@ -273,115 +224,93 @@ export class VideoEnhancer {
   }
 
   private async startEnhancement(settings?: Anime4KWebExtSettings): Promise<void> {
-    if (this.renderer || this.transitions.isNativeActive || this.destroyed || this.transitions.isStarting) return;
-    const revision = this.beginTransition();
-    try {
-      settings ??= this.currentSettings ?? await getSettings();
-      if (!this.isTransitionCurrent(revision)) return;
-      if (!isProcessingEnabled(settings.mode)) {
-        this.currentSettings = settings;
-        this.currentModeId = null;
-        this.applyAutoFullscreenMarker(null);
-        this.transitions.markIdle();
-        return;
+    if (this.destroyed || this.transitions.isActive || this.transitions.isPending) return;
+    await this.transitions.supersede(async revision => {
+      try {
+        await this.startSelectedBackend(settings ?? this.currentSettings ?? await getSettings(), revision);
+      } catch (error) {
+        if (!this.transitions.isCurrent(revision)) return;
+        this.lastError = errorMessage(error);
+        log.info('[Anime4K] Enhancement could not be started:', this.lastError);
+        await this.stopAndNotify(error instanceof Error ? error.message : 'Anime4K could not be started.');
       }
-      const selectedBackend = this.selectBackend(settings);
-      assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
-      this.currentSettings = settings;
-      const claim = await this.native.claim(this.videoId);
-      if (!this.isTransitionCurrent(revision)) return;
-      if (!claim.ok) throw new Error(claim.message || 'Another Anime4K instance could not be stopped.');
-      if (!await this.claimActiveSlot(revision)) return;
-
-      if (selectedBackend === 'native') {
-        const reason: NativeFallbackReason = settings.backend === 'native'
-          ? 'native-selected'
-          : this.isProtectedPlayback() ? 'eme' : 'webgpu-unavailable';
-        try {
-          if (!await this.requestNativeFallback(reason, settings, revision)) return;
-        } catch (error) {
-          if (!this.isTransitionCurrent(revision)) return;
-          throw error;
-        }
-      } else if (selectedBackend === 'webgpu') {
-        if (!await this.initRenderer(settings, revision)) return;
-      }
-      if (!this.isTransitionCurrent(revision)) return;
-      this.commitActiveSlot();
-      this.armFirstFrameWatchdog();
-    } catch (error) {
-      if (!this.isTransitionCurrent(revision)) return;
-      this.lastError = errorMessage(error);
-      log.info('[Anime4K] Enhancement could not be started:', this.lastError);
-      await this.stopEnhancement({ stopNative: false });
-      if (!this.destroyed) {
-        showEnhancementNotification(error instanceof Error ? error.message : 'Anime4K could not be started.');
-      }
-    } finally {
-      if (this.transitions.isStarting && this.isTransitionCurrent(revision)) this.transitions.markIdle();
-    }
+    });
   }
 
-  private async initRenderer(settings: Anime4KWebExtSettings, revision: number): Promise<boolean> {
+  private async startSelectedBackend(settings: Anime4KWebExtSettings, revision: number): Promise<void> {
+    if (!this.transitions.isCurrent(revision)) return;
+    if (!isProcessingEnabled(settings.mode)) {
+      this.currentSettings = settings;
+      this.applyAutoFullscreenMarker(null);
+      return;
+    }
+    const selectedBackend = this.selectBackend(settings);
+    assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
+    this.currentSettings = settings;
+    if (!await this.claimVideo(revision)) return;
+    const started = selectedBackend === 'native'
+      ? await this.startNative(this.nativeStartReason(settings), settings, revision)
+      : await this.startRenderer(settings, revision);
+    if (!started) return;
+    this.commitActiveSlot();
+    this.firstFrameWatchdog.arm();
+  }
+
+  private nativeStartReason(settings: Anime4KWebExtSettings): NativeFallbackReason {
+    if (settings.backend === 'native') return 'native-selected';
+    return this.isProtectedPlayback() ? 'eme' : 'webgpu-unavailable';
+  }
+
+  private async startRenderer(settings: Anime4KWebExtSettings, revision: number): Promise<boolean> {
     if (!navigator.gpu) throw new Error('WebGPU is not available in this browser context.');
     await waitForVideoMetadata(this.video);
-    if (!this.isTransitionCurrent(revision)) return false;
+    if (!this.transitions.isCurrent(revision)) return false;
 
-    const rendererVideo = this.video;
-    const rendererTargetDimensions = calculateAutoTargetDimensions(rendererVideo);
-    this.overlay.sizeCanvas(rendererTargetDimensions.width, rendererTargetDimensions.height);
+    const video = this.video;
+    const targetDimensions = calculateAutoTargetDimensions(video);
+    this.overlay.sizeCanvas(targetDimensions.width, targetDimensions.height);
     const effects = getEffectsForPreset(settings.mode, settings.quality, settings.realesrganCapHeight);
-    this.currentModeId = MODE_TO_ID[settings.mode];
 
-    const createdRef: { renderer: Renderer | null } = { renderer: null };
+    let renderer: Renderer | null = null;
     try {
-      const renderer = await this.createEnhancerRenderer(
-        revision, effects, rendererTargetDimensions, rendererVideo,
-        candidate => { createdRef.renderer = candidate; },
-      );
+      renderer = await this.createRenderer(revision, effects, targetDimensions, video);
       if (!renderer) return false;
-      if (!await this.awaitRendererVideoSettled(renderer, effects, rendererVideo, rendererTargetDimensions, revision)) {
-        return false;
-      }
-      this.renderer = renderer;
-      this.transitions.markWebGPUActive();
-      if (renderer.hasRenderedCurrentSource()) this.overlay.showCanvas();
-      return true;
+      await this.followReplacedVideo(renderer, effects, video, targetDimensions, revision);
     } catch (error) {
-      if (createdRef.renderer && this.renderer !== createdRef.renderer) createdRef.renderer.destroy();
-      if (!this.isTransitionCurrent(revision)) return false;
+      renderer?.destroy();
+      if (!this.transitions.isCurrent(revision)) return false;
       if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) throw error;
-      const reason = classifyFallbackReason(error);
-      return this.requestNativeFallback(reason, settings, revision);
+      return this.startNative(classifyFallbackReason(error), settings, revision);
     }
+    if (!this.transitions.isCurrent(revision)) {
+      renderer.destroy();
+      return false;
+    }
+    this.transitions.activate({ kind: 'webgpu', renderer });
+    if (renderer.hasRenderedCurrentSource()) this.overlay.showCanvas();
+    return true;
   }
 
-  private async createEnhancerRenderer(
+  private async createRenderer(
     revision: number,
     effects: ReturnType<typeof getEffectsForPreset>,
     targetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
     video: HTMLVideoElement,
-    onCreated: (renderer: Renderer) => void,
   ): Promise<Renderer | null> {
     const { Renderer: WebGPURenderer } = await import('./renderer');
-    if (!this.isTransitionCurrent(revision)) return null;
+    if (!this.transitions.isCurrent(revision)) return null;
     let created: Renderer | null = null;
-    const ownsRenderer = (source?: HTMLVideoElement) => !this.destroyed && (
-      this.isTransitionCurrent(revision)
-        && (!source || source === this.video)
-        && created !== null
-        && this.renderer === created
-    );
-    const renderer = await WebGPURenderer.create({
+    const isActiveRenderer = () => created !== null && this.transitions.renderer === created;
+    created = await WebGPURenderer.create({
       video,
       canvas: this.overlay.getCanvas(),
       effects,
       targetDimensions,
       onFirstFrameRendered: source => {
-        if (ownsRenderer(source)) this.overlay.showCanvas();
+        if (isActiveRenderer() && source === this.video) this.overlay.showCanvas();
       },
       onStats: stats => {
-        if (ownsRenderer()) this.handleStats(stats);
+        if (isActiveRenderer()) this.handleStats(stats);
       },
       shouldSampleStats: () => {
         const settings = this.currentSettings;
@@ -389,144 +318,112 @@ export class VideoEnhancer {
           && (settings.statsEnabled || settings.mode === 'REALESRGAN');
       },
       onError: error => {
-        if (ownsRenderer()) void this.handleRendererError(error);
+        if (isActiveRenderer()) void this.handleRendererError(error);
       },
     });
-    created = renderer;
-    onCreated(renderer);
-    if (!this.isTransitionCurrent(revision)) {
-      renderer.destroy();
-      return null;
-    }
-    return renderer;
+    return created;
   }
 
-  private async awaitRendererVideoSettled(
+  private async followReplacedVideo(
     renderer: Renderer,
     effects: ReturnType<typeof getEffectsForPreset>,
     initialVideo: HTMLVideoElement,
     initialTargetDimensions: ReturnType<typeof calculateAutoTargetDimensions>,
     revision: number,
-  ): Promise<boolean> {
+  ): Promise<void> {
     let rendererVideo = initialVideo;
-    let rendererTargetDimensions = initialTargetDimensions;
-    while (rendererVideo !== this.video && this.isTransitionCurrent(revision)) {
+    let targetDimensions = initialTargetDimensions;
+    while (rendererVideo !== this.video && this.transitions.isCurrent(revision)) {
       const nextVideo = this.video;
       await renderer.updateVideoSource(nextVideo);
       rendererVideo = nextVideo;
       const nextTarget = calculateAutoTargetDimensions(nextVideo);
-      if (nextTarget.width !== rendererTargetDimensions.width
-          || nextTarget.height !== rendererTargetDimensions.height) {
-        await renderer.updateConfiguration({
-          effects,
-          targetDimensions: nextTarget,
-            });
-        rendererTargetDimensions = nextTarget;
-        this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
-      }
+      if (nextTarget.width === targetDimensions.width && nextTarget.height === targetDimensions.height) continue;
+      await renderer.updateConfiguration({ effects, targetDimensions: nextTarget });
+      targetDimensions = nextTarget;
+      this.overlay.sizeCanvas(nextTarget.width, nextTarget.height);
     }
-    if (!this.isTransitionCurrent(revision)) {
-      renderer.destroy();
-      return false;
-    }
-    return true;
   }
 
-  private async requestNativeFallback(
+  private async startNative(
     reason: NativeFallbackReason,
     settings: Anime4KWebExtSettings,
     revision: number,
   ): Promise<boolean> {
-    if (!this.isTransitionCurrent(revision)) return false;
-    if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) {
-      throw new Error('The native fallback is disabled while Backend is forced to WebGPU.');
-    }
-    this.releaseWebGPUResources();
-    this.overlay.hideCanvas();
     const rect = this.video.getBoundingClientRect();
-    let response: NativeFallbackOutcome;
-    try {
-      response = await this.native.requestFallback({
-        videoId: this.videoId,
-        reason,
-        configuration: {
-          mode: settings.mode,
-          quality: settings.quality,
-            },
-        rect: {
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-          devicePixelRatio: window.devicePixelRatio || 1,
-        },
-      });
-    } catch (error) {
-      if (!this.isTransitionCurrent(revision)) return false;
-      throw error;
-    }
-    if (!this.isTransitionCurrent(revision)) return false;
+    const response = await this.native.requestFallback({
+      videoId: this.videoId,
+      reason,
+      configuration: {
+        mode: settings.mode,
+        quality: settings.quality,
+      },
+      rect: {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        devicePixelRatio: window.devicePixelRatio || 1,
+      },
+    });
+    if (!this.transitions.isCurrent(revision)) return false;
     if (!response.ok || typeof response.sessionId !== 'string') {
       throw new Error(response.message || 'The native Anime4K renderer is unavailable.');
     }
-    this.transitions.markNativeActive();
-    this.beginNativeSession(response.sessionId);
-    this.currentModeId = MODE_TO_ID[settings.mode];
+    this.transitions.activate({ kind: 'native', sessionId: response.sessionId });
+    this.nativeObserver.start();
     return true;
   }
 
   private async switchToNative(
     reason: NativeFallbackReason,
     settings: Anime4KWebExtSettings,
-    options: {
-      blockedMessage?: string;
-      fallbackErrorMessage: string;
-      throwOnFailure?: boolean;
-    },
-    existingRevision?: number,
-  ): Promise<boolean> {
-    const revision = existingRevision ?? this.beginTransition();
+    revision: number,
+    messages: { blocked: string; failed: string },
+  ): Promise<void> {
     if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) {
-      await this.stopEnhancement({ stopNative: false });
-      const blockedMessage = options.blockedMessage
-        ?? 'The native fallback is disabled while Backend is forced to WebGPU.';
-      if (!this.destroyed) showEnhancementNotification(blockedMessage);
-      if (options.throwOnFailure) throw new Error(blockedMessage);
-      return false;
+      await this.stopAndNotify(messages.blocked);
+      throw new Error(messages.blocked);
     }
-    this.releaseWebGPUResources();
+    this.releaseBackend();
     this.overlay.hideCanvas();
     try {
-      if (!await this.requestNativeFallback(reason, settings, revision)) return false;
+      if (!await this.claimVideo(revision)) return;
+      if (await this.startNative(reason, settings, revision)) this.commitActiveSlot();
     } catch (error) {
-      if (!this.isTransitionCurrent(revision)) return false;
-      await this.stopEnhancement({ stopNative: false });
-      if (!this.destroyed) {
-        showEnhancementNotification(error instanceof Error ? error.message : options.fallbackErrorMessage);
-      }
-      if (options.throwOnFailure) throw error;
-      return false;
+      if (!this.transitions.isCurrent(revision)) return;
+      await this.stopAndNotify(error instanceof Error ? error.message : messages.failed);
+      throw error;
     }
-    if (!this.isTransitionCurrent(revision)) return false;
-    if (!await this.claimActiveSlot(revision)) return false;
-    this.commitActiveSlot();
-    return true;
+  }
+
+  private async handOverToNative(
+    reason: NativeFallbackReason,
+    messages: { blocked: string; failed: string },
+  ): Promise<void> {
+    await this.transitions.supersede(async revision => {
+      const settings = this.currentSettings ?? await getSettings();
+      if (!this.transitions.isCurrent(revision)) return;
+      await this.switchToNative(reason, settings, revision, messages);
+    }).catch((error: unknown) => {
+      log.info('[Anime4K] The native handover failed:', errorMessage(error));
+    });
+  }
+
+  private async stopAndNotify(message: string): Promise<void> {
+    await this.stopEnhancement();
+    if (!this.destroyed) showEnhancementNotification(message);
   }
 
   private async handleEncryptedPlayback(): Promise<void> {
-    if (this.destroyed) return;
-    if (!this.renderer && !this.transitions.isNativeActive && !this.transitions.isStarting) return;
-    if (this.transitions.isNativeActive) return;
+    if (this.destroyed || this.transitions.isNativeActive || this.native.hasActiveFallback(this.videoId)) return;
+    if (!this.transitions.isWebGPUActive && !this.transitions.isPending) return;
     const now = Date.now();
     if (now - this.lastEncryptedHandlingAt < 500) return;
     this.lastEncryptedHandlingAt = now;
-    await this.transition(async revision => {
-      const settings = this.currentSettings ?? await getSettings();
-      if (!this.isTransitionCurrent(revision)) return;
-      await this.switchToNative('eme', settings, {
-        blockedMessage: 'Protected playback cannot use the forced WebGPU backend. Select Auto or Native instead.',
-        fallbackErrorMessage: 'Protected playback cannot be captured.',
-      }, revision);
+    await this.handOverToNative('eme', {
+      blocked: 'Protected playback cannot use the forced WebGPU backend. Select Auto or Native instead.',
+      failed: 'Protected playback cannot be captured.',
     });
   }
 
@@ -534,46 +431,22 @@ export class VideoEnhancer {
     this.lastError = error.message;
     if (this.destroyed) return;
     log.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
-    await this.transition(async revision => {
-      const settings = this.currentSettings ?? await getSettings();
-      if (!this.isTransitionCurrent(revision)) return;
-      const reason = classifyFallbackReason(error);
-      await this.switchToNative(reason, settings, {
-        blockedMessage: error.message || 'The video frame cannot be processed with WebGPU.',
-        fallbackErrorMessage: 'Video frames cannot be processed on this site.',
-      }, revision);
+    await this.handOverToNative(classifyFallbackReason(error), {
+      blocked: error.message || 'The video frame cannot be processed with WebGPU.',
+      failed: 'Video frames cannot be processed on this site.',
     });
-  }
-
-  private statsConsumer(): EnhancerStatsConsumer {
-    this.enhancerStats ??= new EnhancerStatsConsumer({
-      settings: () => this.currentSettings,
-      renderer: () => this.renderer,
-      video: () => this.video,
-      isDestroyed: () => this.destroyed,
-      isWebGPUActive: () => this.transitions.isWebGPUActive,
-      setOverlayStats: stats => this.overlay.setStats(stats),
-      sizeCanvas: (width, height) => this.overlay.sizeCanvas(width, height),
-      enqueue: operation => this.transitions.enqueue(operation),
-      onRendererError: error => this.handleRendererError(error),
-    });
-    return this.enhancerStats;
   }
 
   private get lastStats(): RenderStats | null {
-    return this.statsConsumer().lastStats;
-  }
-
-  private set lastStats(value: RenderStats | null) {
-    this.statsConsumer().lastStats = value;
+    return this.statsConsumer.lastStats;
   }
 
   private handleStats(stats: RenderStats): void {
-    this.statsConsumer().handleStats(stats);
+    this.statsConsumer.handleStats(stats);
   }
 
   private get effectiveAutoCap(): RealEsrganCapHeight | null {
-    return this.statsConsumer().effectiveAutoCap;
+    return this.statsConsumer.effectiveAutoCap;
   }
 
   public updateSettings(newSettings: Anime4KWebExtSettings): Promise<void> {
@@ -589,10 +462,8 @@ export class VideoEnhancer {
     const selectedBackend = this.selectBackend(newSettings);
     if (processingEnabled) assertBackendCompatibility(selectedBackend, this.isNativeAvailable());
     const previousSettings = this.currentSettings;
-    const previousModeId = this.currentModeId;
     this.currentSettings = newSettings;
-    this.currentModeId = processingEnabled ? MODE_TO_ID[newSettings.mode] : null;
-    this.applyStatsSettings(newSettings, previousSettings);
+    this.statsConsumer.applyStatsSettings(newSettings, previousSettings);
     this.applyAutoFullscreenMarker(newSettings);
 
     if (previousSettings && !pipelineSettingsChanged(previousSettings, newSettings)
@@ -602,134 +473,108 @@ export class VideoEnhancer {
       await this.applyDisabledSettings();
       return;
     }
-    if (!this.renderer && !this.transitions.isNativeActive) {
+    if (!this.transitions.isActive) {
       await this.startWhenIdle();
       return;
     }
     if (this.transitions.isNativeActive) {
-      if (selectedBackend === 'native') {
-        await this.updateActiveNativeConfiguration(newSettings, previousSettings, previousModeId);
-        return;
-      }
-      await this.switchActiveNativeToWebGPU(newSettings, selectedBackend);
+      if (selectedBackend === 'native') await this.updateNativeConfiguration(newSettings, previousSettings);
+      else await this.switchNativeToWebGPU(newSettings);
       return;
     }
-    if (!this.renderer) return;
     if (selectedBackend === 'native') {
-      await this.switchActiveWebGPUToNative(newSettings);
+      await this.transitions.supersede(revision => this.switchToNative('native-selected', newSettings, revision, {
+        blocked: 'The native fallback is disabled while Backend is forced to WebGPU.',
+        failed: 'The native renderer could not be started.',
+      }));
       return;
     }
-    await this.reconfigureActiveRenderer(newSettings, previousSettings, previousModeId);
+    await this.reconfigureRenderer(newSettings, previousSettings);
+  }
+
+  private get hasLiveWork(): boolean {
+    return this.transitions.isActive || this.transitions.isPending || this.native.hasPendingFallback(this.videoId);
   }
 
   private async applyDisabledSettings(): Promise<void> {
-    this.automaticSession = false;
-    if (this.renderer || this.transitions.isNativeActive || this.transitions.isStarting
-        || this.native.hasPendingFallback(this.videoId)) await this.stopEnhancement();
-    else {
-      this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
-      this.fullscreenLayout.exit();
-    }
+    if (this.hasLiveWork) await this.stopEnhancement();
+    else this.presentIdle();
   }
 
   private async startWhenIdle(): Promise<void> {
-    if (this.transitions.isStarting || this.native.hasPendingFallback(this.videoId)) {
-      await this.stopEnhancement();
-      if (this.destroyed) return;
-    }
-    this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
+    if (this.hasLiveWork) await this.stopEnhancement();
+    this.reconcileNow();
   }
 
-  private async updateActiveNativeConfiguration(newSettings: Anime4KWebExtSettings, previousSettings: Anime4KWebExtSettings | null, previousModeId: string | null): Promise<void> {
-    const revision = this.beginTransition();
-    try {
-      const response = await this.native.updateConfiguration({
-        ...(this.nativeSessionId ? { sessionId: this.nativeSessionId } : {}),
-        videoId: this.videoId,
-        configuration: {
-          mode: newSettings.mode,
-          quality: newSettings.quality,
-        },
-      });
-      if (!this.isTransitionCurrent(revision)) return;
-      if (!response.ok) {
-        throw new Error(response.message || 'The native renderer could not apply the selected configuration.');
+  private async updateNativeConfiguration(
+    newSettings: Anime4KWebExtSettings,
+    previousSettings: Anime4KWebExtSettings | null,
+  ): Promise<void> {
+    await this.transitions.supersede(async revision => {
+      try {
+        const response = await this.native.updateConfiguration({
+          ...this.nativeSessionReference(),
+          configuration: {
+            mode: newSettings.mode,
+            quality: newSettings.quality,
+          },
+        });
+        if (!response.ok) {
+          throw new Error(response.message || 'The native renderer could not apply the selected configuration.');
+        }
+      } catch (error) {
+        if (!this.transitions.isCurrent(revision)) return;
+        this.restoreSettings(previousSettings);
+        throw error;
       }
-      if (this.nativeSessionId === null) {
-        throw new Error('The native renderer stopped during the configuration update.');
-      }
-      this.transitions.markNativeActive();
-    } catch (error) {
-      if (!this.isTransitionCurrent(revision)) return;
-      if (this.nativeSessionId !== null) this.transitions.markNativeActive();
-      this.restoreSettings(previousSettings, previousModeId);
-      throw error;
-    }
-  }
-
-  private async switchActiveNativeToWebGPU(newSettings: Anime4KWebExtSettings, selectedBackend: SelectedBackend): Promise<void> {
-    const revision = this.beginTransition();
-    const nativeSessionId = this.nativeSessionId;
-    this.transitions.armNativeSwitch(revision, nativeSessionId);
-    this.resetNativeObserver();
-    this.overlay.setStats(null);
-    try {
-      await this.native.stop(
-        nativeSessionId ? { sessionId: nativeSessionId, videoId: this.videoId } : { videoId: this.videoId },
-      );
-      if (!this.isTransitionCurrent(revision)) return;
-
-      if (selectedBackend !== 'webgpu') {
-        throw new Error('WebGPU is unavailable. Select Auto or Native instead.');
-      }
-
-      const claim = await this.native.claim(this.videoId);
-      if (!this.isTransitionCurrent(revision)) return;
-      if (!claim.ok) throw new Error(claim.message || 'Anime4K could not reclaim the active video.');
-      if (!await this.initRenderer(newSettings, revision)) return;
-      if (!this.isTransitionCurrent(revision)) return;
-      if (!await this.claimActiveSlot(revision)) return;
-      this.commitActiveSlot();
-      return;
-    } catch (error) {
-      if (!this.isTransitionCurrent(revision)) return;
-      await this.stopEnhancement({ stopNative: this.transitions.isNativeActive });
-      if (!this.destroyed) {
-        showEnhancementNotification(error instanceof Error ? error.message : 'The backend could not be changed.');
-      }
-      throw error;
-    } finally {
-      this.transitions.clearNativeSwitch(revision);
-    }
-  }
-
-  private async switchActiveWebGPUToNative(newSettings: Anime4KWebExtSettings): Promise<void> {
-    await this.switchToNative('native-selected', newSettings, {
-      fallbackErrorMessage: 'The native renderer could not be started.',
-      throwOnFailure: true,
     });
   }
 
-  private async reconfigureActiveRenderer(newSettings: Anime4KWebExtSettings, previousSettings: Anime4KWebExtSettings | null, previousModeId: string | null): Promise<void> {
-    const targetDimensions = calculateAutoTargetDimensions(this.video);
-    const renderer = this.renderer;
+  private async switchNativeToWebGPU(newSettings: Anime4KWebExtSettings): Promise<void> {
+    await this.transitions.supersede(async revision => {
+      const session = this.nativeSessionReference();
+      this.releaseBackend();
+      this.overlay.setStats(null);
+      try {
+        await this.native.stop(session);
+        if (!this.transitions.isCurrent(revision)) return;
+        if (!await this.claimVideo(revision)) return;
+        if (await this.startRenderer(newSettings, revision)) this.commitActiveSlot();
+      } catch (error) {
+        if (!this.transitions.isCurrent(revision)) return;
+        await this.stopAndNotify(error instanceof Error ? error.message : 'The backend could not be changed.');
+        throw error;
+      }
+    });
+  }
+
+  private nativeSessionReference(): { sessionId?: string; videoId: string } {
+    const sessionId = this.transitions.nativeSessionId;
+    return { ...(sessionId !== null ? { sessionId } : {}), videoId: this.videoId };
+  }
+
+  private async reconfigureRenderer(
+    newSettings: Anime4KWebExtSettings,
+    previousSettings: Anime4KWebExtSettings | null,
+  ): Promise<void> {
+    const renderer = this.transitions.renderer;
     if (!renderer) return;
     try {
       await renderer.updateConfiguration({
         effects: getEffectsForPreset(newSettings.mode, newSettings.quality,
           this.effectiveAutoCap ?? newSettings.realesrganCapHeight),
-        targetDimensions,
+        targetDimensions: calculateAutoTargetDimensions(this.video),
       });
     } catch (error) {
-      this.restoreSettings(previousSettings, previousModeId);
-      if (this.renderer === renderer && renderer.isDestroyed()) await this.stopEnhancement({ stopNative: false });
+      if (this.transitions.renderer !== renderer) return;
+      this.restoreSettings(previousSettings);
+      if (renderer.isDestroyed()) await this.stopEnhancement();
       throw error;
     }
   }
 
-  private restoreSettings(previousSettings: Anime4KWebExtSettings | null, previousModeId: string | null): void {
+  private restoreSettings(previousSettings: Anime4KWebExtSettings | null): void {
     this.currentSettings = previousSettings;
-    this.currentModeId = previousModeId;
     this.applyAutoFullscreenMarker(previousSettings);
   }
 
@@ -737,7 +582,7 @@ export class VideoEnhancer {
     const settings = this.currentSettings;
     const stats = this.lastStats;
     const canvasSize = this.overlay.canvasSize();
-    const presentation = this.transitions.isStarting ? 'starting'
+    const presentation = this.transitions.isPending ? 'starting'
       : this.transitions.isNativeActive ? 'native-windows'
         : this.transitions.isWebGPUActive ? 'webgpu' : 'idle';
     let inference: VideoDiagnostics['inference'] = 'none';
@@ -779,7 +624,7 @@ export class VideoEnhancer {
     this.overlay.detach();
     this.targetResizeObserver.disconnect();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
-    this.clearAutoTargetUpdate();
+    this.statsConsumer.clearAutoTargetUpdate();
     this.clearReconcileDebounce();
     this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
     this.video.removeAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR);
@@ -787,7 +632,7 @@ export class VideoEnhancer {
 
   public async reattach(newVideo: HTMLVideoElement): Promise<void> {
     if (this.destroyed) return;
-    this.clearAutoTargetUpdate();
+    this.statsConsumer.clearAutoTargetUpdate();
     this.clearReconcileDebounce();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
     this.videoEvents.dispose();
@@ -804,97 +649,76 @@ export class VideoEnhancer {
     window.dispatchEvent(new CustomEvent('anime4k-video-reattached', {
       detail: { videoId: this.videoId, video: newVideo },
     }));
-    const renderer = this.renderer;
+    const renderer = this.transitions.renderer;
     if (renderer) {
       try {
         await renderer.updateVideoSource(newVideo);
       } catch (error) {
-        if (this.destroyed || this.renderer !== renderer) return;
+        if (this.destroyed || this.transitions.renderer !== renderer) return;
         await this.handleRendererError(
           error instanceof Error ? error : new Error('The replacement video frame could not be processed.'),
         );
       }
     }
     if (this.destroyed) return;
-    if (this.renderer || this.transitions.isNativeActive) this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
+    if (this.transitions.isActive) this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
     this.scheduleReconcile(FULLSCREEN_RECONCILE_IMMEDIATE_MS);
   }
 
   public destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.transitions.invalidate();
     void this.stopEnhancement().catch(error => {
       log.warn('[Anime4K] Failed to finish enhancement cleanup:', error);
     });
-    this.transitions.destroy();
+    this.transitions.close();
     this.video.removeEventListener('encrypted', this.encryptedHandler);
     this.targetResizeObserver.disconnect();
-    this.events?.dispose();
+    this.events.dispose();
     this.videoEvents.dispose();
     this.unsubscribeFullscreenContext();
-    this.clearAutoTargetUpdate();
+    this.statsConsumer.clearAutoTargetUpdate();
     this.clearReconcileDebounce();
-    this.clearNativeSession();
     this.overlay.destroy();
     this.fullscreenLayout.exit();
     if (this.video.dataset.anime4kVideoId === this.videoId) delete this.video.dataset.anime4kVideoId;
     this.video.removeAttribute(ANIME4K_FULLSCREEN_AUTO_ATTR);
   }
 
-  private get firstFrameWatchdog(): EnhancerFirstFrameWatchdog {
-    return this.firstFrameWatchdogInstance ??= new EnhancerFirstFrameWatchdog({
-      isDestroyed: () => this.destroyed,
-      isNativeActive: () => this.transitions.isNativeActive,
-      hasRenderer: () => this.renderer !== null,
-      video: () => this.video,
-      isCanvasVisible: () => this.overlay.isCanvasVisible,
-      stopEnhancement: () => this.stopEnhancement(),
-      startEnhancement: () => this.startEnhancement(),
-    });
-  }
-
-  private armFirstFrameWatchdog(): void {
-    this.firstFrameWatchdog.arm();
-  }
-
-  private disarmFirstFrameWatchdog(): void {
-    this.firstFrameWatchdog.disarm();
-  }
-
-  public async stopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean } = {}): Promise<void> {
-    return this.transition(async () => {
-      await this.doStopEnhancement(options);
-    });
-  }
-
-  private async doStopEnhancement(options: { stopNative?: boolean; releaseClaim?: boolean }): Promise<void> {
-    const { stopNative = true, releaseClaim = true } = options;
-    this.disarmFirstFrameWatchdog();
-    const wasNativeActive = this.transitions.isNativeActive;
-    const nativeSessionId = this.nativeSessionId;
-    this.transitions.invalidateReconcile();
-    this.clearReconcileDebounce();
-    this.releaseWebGPUResources();
-    this.resetEnhancementState();
-    this.transitions.clearNativeSwitch();
-    this.overlay.hideCanvas();
-    this.fullscreenLayout.exit();
-    this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
-    this.releaseActiveEnhancer();
-    if (releaseClaim) {
-      void this.native.release(this.videoId);
-    }
-
-    if ((stopNative && wasNativeActive) || this.native.hasPendingFallback(this.videoId)) {
+  public async stopEnhancement(options: { releaseClaim?: boolean } = {}): Promise<void> {
+    await this.transitions.supersede(async () => {
+      this.firstFrameWatchdog.disarm();
+      this.transitions.invalidateReconcile();
+      this.clearReconcileDebounce();
+      const mustStopNative = this.transitions.isNativeActive || this.native.hasPendingFallback(this.videoId);
+      const session = this.nativeSessionReference();
+      this.releaseBackend();
+      this.presentIdle();
+      if (options.releaseClaim !== false) void this.native.release(this.videoId);
+      if (!mustStopNative) return;
       try {
-        await this.native.stop(
-          nativeSessionId ? { sessionId: nativeSessionId, videoId: this.videoId } : { videoId: this.videoId },
-        );
+        await this.native.stop(session);
       } catch (error) {
         log.warn('[Anime4K] Failed to stop native renderer:', error);
       }
-    }
+    });
+  }
+
+  private releaseBackend(): void {
+    const released = this.transitions.release();
+    this.statsConsumer.release();
+    this.nativeObserver.reset();
+    if (released?.kind === 'webgpu') released.renderer.destroy();
+  }
+
+  private presentIdle(): void {
+    this.transitions.settleIdle();
+    this.automaticSession = false;
+    this.overlay.setStats(null);
+    this.overlay.hideCanvas();
+    this.fullscreenLayout.exit();
+    this.video.removeAttribute(ANIME4K_APPLIED_ATTR);
+    if (VideoEnhancer.activeEnhancer === this) VideoEnhancer.activeEnhancer = null;
   }
 
   private applyAutoFullscreenMarker(settings: Anime4KWebExtSettings | null): void {
@@ -939,20 +763,19 @@ export class VideoEnhancer {
     const preferredFullscreenVideo = fullscreenContext.preferredVideo() === this.video;
     const explicitContext = fullscreenContext.hasContext(this.video);
     const playerFullscreenSignal = fullscreenContext.hasPlayerSignal(this.video);
-    if (!explicitContext && !playerFullscreenSignal) this.nativeRetryBlocked = false;
+    if (!explicitContext && !playerFullscreenSignal) this.nativeObserver.retryBlocked = false;
     const shouldRun = processingEnabled
       && preferredFullscreenVideo
       && (explicitContext || playerFullscreenSignal)
-      && !this.nativeRetryBlocked;
+      && !this.nativeObserver.retryBlocked;
 
     if (shouldRun) {
-      if (this.renderer || this.transitions.isNativeActive) this.fullscreenLayout.enter();
-      if (this.renderer === null && !this.transitions.isNativeActive && !this.transitions.isStarting
-          && !this.native.hasActiveFallback(this.videoId)) {
+      if (this.transitions.isActive) this.fullscreenLayout.enter();
+      else if (!this.transitions.isPending && !this.native.hasActiveFallback(this.videoId)) {
         this.fullscreenLayout.enter();
         this.automaticSession = true;
         await this.startEnhancement(settings);
-        if (this.renderer === null && !this.transitions.isNativeActive) {
+        if (!this.transitions.isActive) {
           this.automaticSession = false;
           this.fullscreenLayout.exit();
         }
@@ -960,58 +783,6 @@ export class VideoEnhancer {
       return;
     }
 
-    if (this.automaticSession || this.renderer || this.transitions.isNativeActive
-        || this.transitions.isStarting || this.native.hasPendingFallback(this.videoId)) {
-      this.automaticSession = false;
-      await this.stopEnhancement();
-    }
+    if (this.automaticSession || this.hasLiveWork) await this.stopEnhancement();
   }
-
-  private beginNativeSession(sessionId: string): void {
-    this.nativeObserver.beginSession(sessionId);
-  }
-
-  private clearNativeSession(): void {
-    this.nativeObserver.clearSession();
-  }
-
-  private resetNativeObserver(): void {
-    this.nativeObserver.reset();
-  }
-
-  private handleNativeSessionEvent(event: Event): void {
-    this.nativeObserver.handleSessionEvent(event);
-  }
-
-  private applyStatsSettings(settings: Anime4KWebExtSettings, previous: Anime4KWebExtSettings | null = null): void {
-    this.statsConsumer().applyStatsSettings(settings, previous);
-  }
-
-  private scheduleAutoTargetUpdate(): void {
-    this.statsConsumer().scheduleAutoTargetUpdate();
-  }
-
-  private clearAutoTargetUpdate(): void {
-    this.statsConsumer().clearAutoTargetUpdate();
-  }
-
-  private releaseWebGPUResources(): void {
-    const renderer = this.renderer;
-    this.renderer = null;
-    this.statsConsumer().release();
-    renderer?.destroy();
-  }
-
-  private resetEnhancementState(): void {
-    this.transitions.markIdle();
-    this.resetNativeObserver();
-    this.currentModeId = null;
-    this.overlay.setStats(null);
-    this.automaticSession = false;
-  }
-
-  private releaseActiveEnhancer(): void {
-    if (VideoEnhancer.activeEnhancer === this) VideoEnhancer.activeEnhancer = null;
-  }
-
 }

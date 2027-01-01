@@ -32,8 +32,17 @@ consume the decision; they do not derive it themselves from the DOM.
 
 **Transition** — every state change to an enhancer's backend
 (start, stop, backend switch, apply settings, fullscreen
-reconcile). Transitions run through **one** serialized chain per
-enhancer; revision checks are an internal safeguard, not a caller contract.
+reconcile). Settings, fullscreen reconciles, auto-cap steps, and target
+refreshes are queued and run one after the other per enhancer. Stops, renderer
+failures, protected playback, and ended native sessions supersede: they run
+immediately, and the work they overtake must check its revision after every
+wait and may not commit anything once it is stale. Queued work may supersede
+from inside itself; it must never enqueue and wait, which would deadlock.
+
+**Active Backend** — what currently renders a video: nothing, a WebGPU renderer,
+or a native session with its id. It is independent of whether a transition is
+pending, so a transition always knows what it has to release. Events from any
+native session other than the active one are ignored.
 
 **Native Session Client** — the module that encapsulates the message protocol to the
 background page for native sessions (claim, fallback request,

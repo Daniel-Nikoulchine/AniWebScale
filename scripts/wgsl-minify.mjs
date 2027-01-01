@@ -1,3 +1,5 @@
+const KERNEL_NAME_COMMENT = /\/\/ Name: [^\r\n]*/y;
+
 export function minifyWGSL(source) {
   let withoutComments = '';
   let index = 0;
@@ -5,6 +7,13 @@ export function minifyWGSL(source) {
     const current = source[index];
     const next = source[index + 1];
     if (current === '/' && next === '/') {
+      KERNEL_NAME_COMMENT.lastIndex = index;
+      const kernelName = KERNEL_NAME_COMMENT.exec(source)?.[0];
+      if (kernelName) {
+        withoutComments += kernelName;
+        index += kernelName.length;
+        continue;
+      }
       index += 2;
       while (index < source.length && source[index] !== '\n' && source[index] !== '\r') index += 1;
       continue;

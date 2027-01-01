@@ -445,21 +445,31 @@ output layers, unsupported layouts and other adapters retain direct convolution.
 Reordering fp16 arithmetic changes rounding. The golden test compares
 the result to the official GLSL reference.
 
-## Anime4K fast presets
+## Anime4K double-pass modes
 
-**Fast presets (AA_FAST, BB_FAST, CA_FAST)** use the same step lists as
-AA, BB and CA. Steps up to and including the first Upscale or
-DenoiseUpscale step run at the selected quality tier. All later steps
-run one tier lower: UL runs as VL, VL runs as M, and M stays M because
-the repository has no S tier. At M the tier rule changes nothing.
+**Selectable modes and preset graphs** — Users choose from six Anime4K
+modes: A, B, C, AA, BB and CA. `preset-graph.json` holds nine graphs.
+The modes AA, BB and CA run the graphs AA_FAST, BB_FAST and CA_FAST.
+The full-quality graphs AA, BB and CA stay as references for the golden
+tests and benchmarks. Stored settings that name a retired `_FAST` mode
+are read as the matching mode without the suffix.
+
+**Fast graphs** use the same step lists as the full-quality graphs.
+Steps up to and including the first Upscale or DenoiseUpscale step run
+at the selected quality tier. All later steps run one tier lower: UL
+runs as VL, VL runs as M, and M stays M because the repository has no S
+tier.
 ClampHighlights does not depend on the tier.
 
-Fast modes insert AutoDownscalePre directly after the first Upscale or
+Fast graphs insert AutoDownscalePre directly after the first Upscale or
 DenoiseUpscale step when a Restore or RestoreSoft step follows. The
 scheduler runs that step only when the current width and height both
 exceed the target width and height. It then resizes the texture to the
 target size and passes that size as params. The scheduler skips the
-step in all other cases. The base modes A, B, C, AA, BB and CA do not
-contain AutoDownscalePre and stay unchanged. The native Windows fast
-presets contain only the tier rule and do not contain the
-AutoDownscalePre step.
+step in all other cases. The full-quality graphs do not contain
+AutoDownscalePre.
+
+The extension requests the fast graph from the native Windows host and
+falls back to the full-quality graph when the host does not advertise
+it. The native fast graphs contain only the tier rule and do
+not contain the AutoDownscalePre step.

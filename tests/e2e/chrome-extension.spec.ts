@@ -225,17 +225,13 @@ test('presents enhancement modes with readable names and relevant controls', asy
       'Anime4K A+A · Strong',
       'Anime4K B+B · Double soft',
       'Anime4K C+A · Denoise+Restore',
-      'Anime4K A+A · Fast',
-      'Anime4K B+B · Fast',
-      'Anime4K C+A · Fast',
       'Real-ESRGAN · Max detail',
     ]);
     expect(await mode.locator('optgroup').evaluateAll((groups) =>
       groups.map((group) => (group as HTMLOptGroupElement).label),
     )).toEqual([
       'Anime4K single pass',
-      'Anime4K double pass, full quality',
-      'Anime4K double pass, faster second pass',
+      'Anime4K double pass',
       'AI upscaling | GPU intensive',
     ]);
     expect(await mode.locator('option').evaluateAll((options) =>
@@ -264,9 +260,9 @@ test('presents enhancement modes with readable names and relevant controls', asy
     await mode.selectOption('REALESRGAN');
     await expect(mode.locator('option:checked')).toHaveText('Real-ESRGAN · Max detail');
     await expect(popup.locator('#quality')).toBeDisabled();
-    await mode.selectOption('AA_FAST');
+    await mode.selectOption('BB');
     await expect(popup.locator('#mode-description')).toHaveText(
-      'Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates.',
+      'Runs the softer Anime4K B chain twice for blurry sources and up to 4x scaling.',
     );
     await expect(popup.locator('#mode-description')).not.toContainText('Pass 1');
     await expect(popup.locator('#mode-description')).not.toContainText('24 FPS is not guaranteed');
@@ -274,7 +270,7 @@ test('presents enhancement modes with readable names and relevant controls', asy
     expect(longDescriptionHeight.scroll).toBeLessThanOrEqual(longDescriptionHeight.client);
     await expect.poll(async () => popup.evaluate(async () =>
       (await chrome.storage.local.get('mode')).mode,
-    )).toBe('AA_FAST');
+    )).toBe('BB');
     const options = await extensionContext.newPage();
     await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`);
     await expect(options.locator('#mode-description')).toBeVisible();

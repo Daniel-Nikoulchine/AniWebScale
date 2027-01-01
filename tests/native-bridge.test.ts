@@ -59,24 +59,26 @@ describe('NativeBridge connection lifecycle', () => {
       requestId: capabilitiesRequest.requestId,
       windowsCapture: true,
       d3d11: true,
-      modes: ['A'],
+      modes: ['A', 'AA', 'CA', 'CA_FAST'],
       qualities: ['M'],
     }));
 
     await expect(Promise.all([first, second])).resolves.toSatisfy(([left, right]) => left === right);
     expect(bridge.currentClient).toBe(await first);
-    expect(() => bridge.assertSupportsConfiguration({
+    expect(() => bridge.resolveHostConfiguration({
       mode: 'A', quality: 'M',
     })).not.toThrow();
-    expect(() => bridge.assertSupportsConfiguration({
+    expect(bridge.resolveHostConfiguration({ mode: 'CA', quality: 'M' })).toEqual({ mode: 'CA_FAST', quality: 'M' });
+    expect(bridge.resolveHostConfiguration({ mode: 'AA', quality: 'M' })).toEqual({ mode: 'AA', quality: 'M' });
+    expect(() => bridge.resolveHostConfiguration({
       mode: 'B', quality: 'M',
     })).toThrow('The installed native renderer does not support B.');
-    expect(() => bridge.assertSupportsConfiguration({
+    expect(() => bridge.resolveHostConfiguration({
       mode: 'A', quality: 'UL',
     })).toThrow('The installed native renderer does not support quality UL.');
     bridge.disconnect();
     expect(bridge.currentClient).toBeNull();
-    expect(() => bridge.assertSupportsConfiguration({
+    expect(() => bridge.resolveHostConfiguration({
       mode: 'A', quality: 'M',
     })).toThrow('The installed native renderer does not support A.');
   });

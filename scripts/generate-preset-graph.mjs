@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const graphPath = path.join(repositoryRoot, 'preset-graph.json');
 const outputPath = path.join(repositoryRoot, 'src', 'shared', 'generated-preset-graph.ts');
-const expectedModes = ['A', 'B', 'C', 'AA', 'BB', 'CA', 'AA_FAST', 'BB_FAST', 'CA_FAST'];
+const selectableModes = ['A', 'B', 'C', 'AA', 'BB', 'CA'];
+const expectedModes = [...selectableModes, 'AA_FAST', 'BB_FAST', 'CA_FAST'];
 const expectedQualities = ['M', 'VL', 'UL'];
 const allowedSteps = ['ClampHighlights', 'Restore', 'RestoreSoft', 'Upscale', 'DenoiseUpscale'];
 
@@ -45,13 +46,15 @@ function validateGraph(graph) {
 const graph = JSON.parse(await readFile(graphPath, 'utf8'));
 validateGraph(graph);
 
-const source = `export const ANIME4K_MODES = ${JSON.stringify(expectedModes)} as const;\n`
+const source = `export const ANIME4K_MODES = ${JSON.stringify(selectableModes)} as const;\n`
   + `export type Anime4KMode = (typeof ANIME4K_MODES)[number];\n\n`
+  + `export const PRESET_GRAPH_IDS = ${JSON.stringify(expectedModes)} as const;\n`
+  + `export type PresetGraphId = (typeof PRESET_GRAPH_IDS)[number];\n\n`
   + `export const QUALITY_TIERS = ${JSON.stringify(expectedQualities)} as const;\n`
   + `export type QualityTier = (typeof QUALITY_TIERS)[number];\n\n`
   + `export type PresetStep = ${allowedSteps.map(step => `'${step}'`).join(' | ')};\n\n`
   + `export const OFFICIAL_PRESET_GRAPHS = ${JSON.stringify(graph.modes, null, 2)} as const satisfies `
-  + `Record<Anime4KMode, readonly PresetStep[]>;\n`;
+  + `Record<PresetGraphId, readonly PresetStep[]>;\n`;
 
 const checkOnly = process.argv.includes('--check');
 let current = null;

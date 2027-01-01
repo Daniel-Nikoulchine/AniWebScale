@@ -1,5 +1,8 @@
-export const ANIME4K_MODES = ["A","B","C","AA","BB","CA","AA_FAST","BB_FAST","CA_FAST"] as const;
+export const ANIME4K_MODES = ["A","B","C","AA","BB","CA"] as const;
 export type Anime4KMode = (typeof ANIME4K_MODES)[number];
+
+export const PRESET_GRAPH_IDS = ["A","B","C","AA","BB","CA","AA_FAST","BB_FAST","CA_FAST"] as const;
+export type PresetGraphId = (typeof PRESET_GRAPH_IDS)[number];
 
 export const QUALITY_TIERS = ["M","VL","UL"] as const;
 export type QualityTier = (typeof QUALITY_TIERS)[number];
@@ -61,4 +64,4 @@ export const OFFICIAL_PRESET_GRAPHS = {
     "Restore",
     "Upscale"
   ]
-} as const satisfies Record<Anime4KMode, readonly PresetStep[]>;
+} as const satisfies Record<PresetGraphId, readonly PresetStep[]>;

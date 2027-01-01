@@ -12,6 +12,7 @@ import {
   scheduleEffectsForTarget,
   scheduledEffectPipelineKey,
 } from '../src/shared/effect-scheduling';
+import { PRESET_GRAPH_IDS } from '../src/shared/generated-preset-graph';
 import {
   OFFICIAL_PRESET_GRAPHS,
   resolveEnhancementGraph,
@@ -19,6 +20,18 @@ import {
 } from '../src/utils/effect-chain-templates';
 
 describe('official Anime4K presets', () => {
+  it('offers six modes and runs the double-pass modes on their economical graphs', () => {
+    expect(ANIME4K_MODES).toEqual(['A', 'B', 'C', 'AA', 'BB', 'CA']);
+    for (const quality of QUALITY_TIERS) {
+      for (const mode of ['A', 'B', 'C'] as const) {
+        expect(resolveEnhancementGraph(mode, quality)).toEqual(resolvePresetGraph(mode, quality));
+      }
+      for (const mode of ['AA', 'BB', 'CA'] as const) {
+        expect(resolveEnhancementGraph(mode, quality)).toEqual(resolvePresetGraph(`${mode}_FAST`, quality));
+      }
+    }
+  });
+
   it('uses the official nine processing graphs', () => {
     expect(OFFICIAL_PRESET_GRAPHS).toEqual({
       A: ['ClampHighlights', 'Restore', 'Upscale'],
@@ -35,7 +48,7 @@ describe('official Anime4K presets', () => {
 
   it('resolves every graph at the explicitly selected quality', () => {
     const lowerTier = { UL: 'VL', VL: 'M', M: 'M' } as const;
-    for (const mode of ANIME4K_MODES) {
+    for (const mode of PRESET_GRAPH_IDS) {
       const steps = OFFICIAL_PRESET_GRAPHS[mode];
       const firstUpscaleIndex = steps.findIndex(step => step === 'Upscale' || step === 'DenoiseUpscale');
       for (const quality of QUALITY_TIERS) {

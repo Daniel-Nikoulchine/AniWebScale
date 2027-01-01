@@ -5,6 +5,13 @@ import {
   type NativeEvent,
 } from '../native/protocol';
 import { nativeRequestBase } from '../background-helpers';
+import { presetGraphForMode } from '../shared/presets';
+import type { PresetGraphId } from '../shared/generated-preset-graph';
+
+export interface NativeHostConfiguration {
+  mode: NativeConfiguration['mode'] | PresetGraphId;
+  quality: NativeConfiguration['quality'];
+}
 
 export class NativeBridge {
   private client: NativeMessagingClient | null = null;
@@ -80,13 +87,16 @@ export class NativeBridge {
     return this.client;
   }
 
-  assertSupportsConfiguration(configuration: NativeConfiguration): void {
+  resolveHostConfiguration(configuration: NativeConfiguration): NativeHostConfiguration {
     const capabilities = this.capabilities;
-    if (!capabilities?.modes.includes(configuration.mode)) {
+    const graph = presetGraphForMode(configuration.mode);
+    const mode = capabilities?.modes.includes(graph) ? graph : configuration.mode;
+    if (!capabilities?.modes.includes(mode)) {
       throw new Error(`The installed native renderer does not support ${configuration.mode}.`);
     }
     if (!capabilities.qualities.includes(configuration.quality)) {
       throw new Error(`The installed native renderer does not support quality ${configuration.quality}.`);
     }
+    return { mode, quality: configuration.quality };
   }
 }

@@ -1,5 +1,4 @@
 import type {
-  Anime4KMode,
   EnhancementEffect,
   EnhancementMode,
   QualityTier,
@@ -7,9 +6,15 @@ import type {
 } from '../types';
 import {
   OFFICIAL_PRESET_GRAPHS,
+  type PresetGraphId,
   type PresetStep,
 } from '../shared/generated-preset-graph';
-import { DEFAULT_REALESRGAN_CAP_HEIGHT, isAnime4KMode, lowerQualityTier } from '../shared/presets';
+import {
+  DEFAULT_REALESRGAN_CAP_HEIGHT,
+  isAnime4KMode,
+  lowerQualityTier,
+  presetGraphForMode,
+} from '../shared/presets';
 import { findEffect, resolveAiUpscaleEffect } from './effects-map';
 
 export { OFFICIAL_PRESET_GRAPHS };
@@ -24,9 +29,9 @@ function classNameForStep(step: PresetStep, quality: QualityTier): string {
   }
 }
 
-export function resolvePresetGraph(mode: Anime4KMode, quality: QualityTier): EnhancementEffect[] {
-  const isFast = mode.endsWith('_FAST');
-  const steps = OFFICIAL_PRESET_GRAPHS[mode];
+export function resolvePresetGraph(graph: PresetGraphId, quality: QualityTier): EnhancementEffect[] {
+  const isFast = graph.endsWith('_FAST');
+  const steps = OFFICIAL_PRESET_GRAPHS[graph];
   const firstUpscaleIndex = steps.findIndex(step => step === 'Upscale' || step === 'DenoiseUpscale');
   const insertAutoDownscalePre = isFast && firstUpscaleIndex >= 0
     && steps.slice(firstUpscaleIndex + 1).some(step => step === 'Restore' || step === 'RestoreSoft');
@@ -50,6 +55,6 @@ export function resolveEnhancementGraph(
 ): EnhancementEffect[] {
   if (mode === 'OFF') return [];
   return isAnime4KMode(mode)
-    ? resolvePresetGraph(mode, quality)
+    ? resolvePresetGraph(presetGraphForMode(mode), quality)
     : [resolveAiUpscaleEffect(mode, realesrganCapHeight)];
 }

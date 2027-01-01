@@ -25,11 +25,10 @@ describe('enhancement selects', () => {
 
   it('groups modes by pass and renders the description with renderer controls below it', () => {
     const root = document.createElement('div');
-    const controls = renderEnhancementSelects(root, 'AA_FAST');
+    const controls = renderEnhancementSelects(root, 'AA');
     expect(Array.from(controls.mode.querySelectorAll('optgroup')).map(group => group.label)).toEqual([
       'Anime4K single pass',
-      'Anime4K double pass, full quality',
-      'Anime4K double pass, faster second pass',
+      'Anime4K double pass',
       'AI upscaling | GPU intensive',
     ]);
     expect(controls.description.id).toBe('mode-description');

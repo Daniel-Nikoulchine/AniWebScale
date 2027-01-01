@@ -1,5 +1,5 @@
 import { createRequestId } from './native/client';
-import { NATIVE_PROTOCOL_VERSION, type NativeConfiguration } from './native/protocol';
+import { NATIVE_PROTOCOL_VERSION } from './native/protocol';
 import {
   parseHttpOrigin,
   resolveNativeMessageOrigin,
@@ -28,14 +28,4 @@ export function nativeRequestBase(): {
   requestId: string;
 } {
   return { protocolVersion: NATIVE_PROTOCOL_VERSION, requestId: createRequestId() };
-}
-
-export function nativeConfigurationBody(configuration: NativeConfiguration): {
-  mode: NativeConfiguration['mode'];
-  quality: NativeConfiguration['quality'];
-} {
-  return {
-    mode: configuration.mode,
-    quality: configuration.quality,
-  };
 }

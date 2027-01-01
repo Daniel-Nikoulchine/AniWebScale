@@ -347,7 +347,7 @@ describe('NativeSession state machine', () => {
       const bridge = {
         connectAndHandshake: connect,
         disconnect: () => undefined,
-        assertSupportsConfiguration: vi.fn(() => undefined),
+        resolveHostConfiguration: vi.fn(configuration => configuration),
         get currentClient() {
           return null;
         },
@@ -378,7 +378,7 @@ describe('NativeSession state machine', () => {
           return undefined as never;
         },
       });
-      vi.spyOn(machine.bridge, 'assertSupportsConfiguration').mockImplementation(() => {});
+      vi.spyOn(machine.bridge, 'resolveHostConfiguration').mockImplementation(configuration => configuration);
       chrome.tabs.get = async () => ({ windowId: 10, url: 'https://example.com/watch/1' } as chrome.tabs.Tab);
       await machine.store.persistActiveEnhancement({ tabId: 1, frameId: 0, videoId: 'video-1' });
 
@@ -409,7 +409,7 @@ describe('NativeSession state machine', () => {
       const bridge = {
         connectAndHandshake: async () => ({ request }),
         disconnect: () => undefined,
-        assertSupportsConfiguration: () => undefined,
+        resolveHostConfiguration: (configuration: unknown) => configuration,
         currentClient: null,
       } as unknown as NativeBridge;
       const layout = (width: number, height: number) => ({

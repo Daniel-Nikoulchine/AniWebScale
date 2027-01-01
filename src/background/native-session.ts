@@ -45,13 +45,12 @@ import {
 import type { NativeFallbackRequest } from '../shared/native-fallback-request';
 import {
   generateNonce,
-  nativeConfigurationBody,
   nativeRequestBase,
   sourceOrigin,
   topLevelOrigin,
 } from '../background-helpers';
 import { NativeSessionStore } from './session-store';
-import { NativeBridge } from './native-bridge';
+import { NativeBridge, type NativeHostConfiguration } from './native-bridge';
 import type {
   NativeSessionRecord,
   PopupMeasurement,
@@ -254,9 +253,9 @@ export class NativeSession {
       await this.store.persistSession(session);
 
       const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
-      this.bridge.assertSupportsConfiguration(session.configuration);
+      const hostConfiguration = this.bridge.resolveHostConfiguration(session.configuration);
       const started = await client.request<NativeStatusEvent>(
-        this.buildNativeStartRequest(session, prepared, captureRegion), 15_000);
+        this.buildNativeStartRequest(session, hostConfiguration, prepared, captureRegion), 15_000);
       if (started.type !== 'status' || started.sessionId !== session.sessionId
           || (started.state !== 'starting' && started.state !== 'capturing')) {
         throw new Error(started.type === 'status' && started.message
@@ -365,6 +364,7 @@ export class NativeSession {
 
   private buildNativeStartRequest(
     session: NativeSessionRecord,
+    hostConfiguration: NativeHostConfiguration,
     prepared: PreparedVideo,
     captureRegion: ReturnType<typeof calculateVideoCaptureRegion> | undefined,
   ): NativeRequest {
@@ -373,7 +373,7 @@ export class NativeSession {
       type: 'start',
       sessionId: session.sessionId,
       windowNonce: session.nonce,
-      ...nativeConfigurationBody(session.configuration),
+      ...hostConfiguration,
       ...(prepared.targetWidth && prepared.targetHeight ? {
         targetWidth: prepared.targetWidth,
         targetHeight: prepared.targetHeight,
@@ -394,12 +394,12 @@ export class NativeSession {
         && session.configuration.quality === configuration.quality
         ) return;
     const client = await this.bridge.connectAndHandshake(this.onNativeEvent);
-    this.bridge.assertSupportsConfiguration(configuration);
+    const hostConfiguration = this.bridge.resolveHostConfiguration(configuration);
     const status = await client.request<NativeStatusEvent>({
       ...nativeRequestBase(),
       type: 'updateConfiguration',
       sessionId: session.sessionId,
-      ...nativeConfigurationBody(configuration),
+      ...hostConfiguration,
     });
     session.configuration = configuration;
     await this.store.persistSession(session);

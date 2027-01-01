@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Anime4K offers six modes instead of nine. A+A, B+B and C+A now run the
+  former Fast variants, and saved Fast selections are migrated.
 - Frame generation removed end to end: the WebGPU and native renderer
   interpolation paths, the popup/options/onboarding toggle, the
   `frameGenerationEnabled` setting, and the native protocol field are gone.

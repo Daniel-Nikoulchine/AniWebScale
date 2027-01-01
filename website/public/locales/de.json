@@ -836,29 +836,8 @@
   "diagnosticsNoTabs": {
     "message": "Kein erreichbarer Video-Tab"
   },
-  "modeAaFastDescription": {
-    "message": "Führt die Anime4K-A-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten."
-  },
-  "modeAaFastOption": {
-    "message": "Anime4K A+A · Schnell"
-  },
-  "modeBbFastDescription": {
-    "message": "Führt die sanftere Anime4K-B-Kette zweimal aus; die zweite Wiederherstellung und Skalierung laufen eine Qualitätsstufe tiefer für höhere Bildraten."
-  },
-  "modeBbFastOption": {
-    "message": "Anime4K B+B · Schnell"
-  },
-  "modeCaFastDescription": {
-    "message": "Entrauscht und skaliert zuerst, stellt dann wieder her und skaliert erneut, wobei die zweite Stufe eine Qualitätsstufe tiefer für höhere Bildraten läuft."
-  },
-  "modeCaFastOption": {
-    "message": "Anime4K C+A · Schnell"
-  },
-  "anime4kDoubleFastGroup": {
-    "message": "Anime4K doppelt, schnellere zweite Stufe"
-  },
-  "anime4kDoubleFullGroup": {
-    "message": "Anime4K doppelt, volle Qualität"
+  "anime4kDoubleGroup": {
+    "message": "Anime4K doppelt"
   },
   "anime4kSingleGroup": {
     "message": "Anime4K einfach"

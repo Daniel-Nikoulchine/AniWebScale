@@ -16,13 +16,14 @@ import { createGeneratedPipelineClass } from '../../src/shared/anime4k-pipelines
 import { createAnime4kWebgpuPipelineClass } from './anime4k-webgpu-pipeline';
 import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
-import type { Anime4KMode, QualityTier } from '../../src/types';
+import type { PresetGraphId } from '../../src/shared/generated-preset-graph';
+import type { QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
 
 type BenchVariant = 'vendor' | 'generated' | 'production';
 
 interface BenchSpec {
-  mode: Anime4KMode;
+  mode: PresetGraphId;
   quality: QualityTier;
   sourceWidth: number;
   sourceHeight: number;

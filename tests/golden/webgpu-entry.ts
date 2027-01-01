@@ -13,7 +13,8 @@ import { CNN_SOFT_UL_OUTPUT } from '../../src/shared/generated-soft-output';
 import { createGeneratedPipelineClass } from '../../src/shared/anime4k-pipelines';
 import { createAnime4KShaderDevice, encodeAnime4KPass, prepareAnime4KConvs } from '../../src/shared/wgsl-rewrite';
 import { resolvePresetGraph } from '../../src/utils/effect-chain-templates';
-import type { Anime4KMode, QualityTier } from '../../src/types';
+import type { PresetGraphId } from '../../src/shared/generated-preset-graph';
+import type { QualityTier } from '../../src/types';
 import type { Anime4KPipeline, PipelineConstructor } from '../../src/core/pipeline-types';
 
 const SOURCE_WIDTH = 96;
@@ -77,7 +78,7 @@ async function initialize(fixtureBase64: string): Promise<void> {
 }
 
 async function runGolden(
-  mode: Anime4KMode,
+  mode: PresetGraphId,
   quality: QualityTier,
   fixtureBase64: string,
   targetScale: number,
@@ -98,7 +99,7 @@ async function runGolden(
 
 async function readGolden(
   gpu: GPUDevice,
-  mode: Anime4KMode,
+  mode: PresetGraphId,
   quality: QualityTier,
   targetScale: number,
 ): Promise<{

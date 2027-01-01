@@ -6,6 +6,7 @@ import type {
 } from '../types';
 import {
   ANIME4K_MODES as GENERATED_ANIME4K_MODES,
+  type PresetGraphId,
   QUALITY_TIERS as GENERATED_QUALITY_TIERS,
 } from './generated-preset-graph';
 import type { RealEsrganCapHeight } from './realesrgan-auto-cap';
@@ -29,6 +30,26 @@ export function isAnime4KMode(value: unknown): value is Anime4KMode {
 
 export function isEnhancementMode(value: unknown): value is EnhancementMode {
   return typeof value === 'string' && ENHANCEMENT_MODES.includes(value as EnhancementMode);
+}
+
+const DOUBLE_PASS_GRAPHS: Partial<Record<EnhancementMode, PresetGraphId>> = {
+  AA: 'AA_FAST',
+  BB: 'BB_FAST',
+  CA: 'CA_FAST',
+};
+
+const RETIRED_MODES: ReadonlyMap<unknown, EnhancementMode> = new Map<unknown, EnhancementMode>([
+  ['AA_FAST', 'AA'],
+  ['BB_FAST', 'BB'],
+  ['CA_FAST', 'CA'],
+]);
+
+export function presetGraphForMode<Mode extends EnhancementMode>(mode: Mode): Mode | PresetGraphId {
+  return DOUBLE_PASS_GRAPHS[mode] ?? mode;
+}
+
+export function migrateRetiredMode(value: unknown): unknown {
+  return RETIRED_MODES.get(value) ?? value;
 }
 
 export function isProcessingEnabled(mode: EnhancementMode): boolean {

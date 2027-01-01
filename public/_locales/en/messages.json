@@ -14,11 +14,8 @@
   "allowed": {
     "message": "Allowed"
   },
-  "anime4kDoubleFastGroup": {
-    "message": "Anime4K double pass, faster second pass"
-  },
-  "anime4kDoubleFullGroup": {
-    "message": "Anime4K double pass, full quality"
+  "anime4kDoubleGroup": {
+    "message": "Anime4K double pass"
   },
   "anime4kSingleGroup": {
     "message": "Anime4K single pass"
@@ -143,12 +140,6 @@
   "modeAaOption": {
     "message": "Anime4K A+A · Strong"
   },
-  "modeAaFastDescription": {
-    "message": "Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates."
-  },
-  "modeAaFastOption": {
-    "message": "Anime4K A+A · Fast"
-  },
   "modeBDescription": {
     "message": "Uses softer restoration before Anime4K CNN upscaling to reduce ringing on blurry or compressed video."
   },
@@ -161,12 +152,6 @@
   "modeBbOption": {
     "message": "Anime4K B+B · Double soft"
   },
-  "modeBbFastDescription": {
-    "message": "Runs the softer Anime4K B restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates."
-  },
-  "modeBbFastOption": {
-    "message": "Anime4K B+B · Fast"
-  },
   "modeCDescription": {
     "message": "Denoises and upscales in one Anime4K CNN pass. Best suited to visibly noisy animation."
   },
@@ -178,12 +163,6 @@
   },
   "modeCaOption": {
     "message": "Anime4K C+A · Denoise+Restore"
-  },
-  "modeCaFastDescription": {
-    "message": "Denoises and upscales first, then restores and upscales again one quality tier lower for higher frame rates."
-  },
-  "modeCaFastOption": {
-    "message": "Anime4K C+A · Fast"
   },
   "modeOffDescription": {
     "message": "Disables image enhancement."

@@ -20,15 +20,11 @@ export const MODE_PRESENTATIONS: Record<EnhancementMode, ModePresentation> = {
   AA: { optionKey: 'modeAaOption', optionLabel: 'Anime4K A+A · Strong', descriptionKey: 'modeAaDescription', description: 'Most detail. Two passes, up to 4x. Heavy on the GPU.' },
   BB: { optionKey: 'modeBbOption', optionLabel: 'Anime4K B+B · Double soft', descriptionKey: 'modeBbDescription', description: 'Runs the softer Anime4K B chain twice for blurry sources and up to 4x scaling.' },
   CA: { optionKey: 'modeCaOption', optionLabel: 'Anime4K C+A · Denoise+Restore', descriptionKey: 'modeCaDescription', description: 'Denoises and upscales first, then restores and can upscale again, up to 4x.' },
-  AA_FAST: { optionKey: 'modeAaFastOption', optionLabel: 'Anime4K A+A · Fast', descriptionKey: 'modeAaFastDescription', description: 'Runs the Anime4K A restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates.' },
-  BB_FAST: { optionKey: 'modeBbFastOption', optionLabel: 'Anime4K B+B · Fast', descriptionKey: 'modeBbFastDescription', description: 'Runs the softer Anime4K B restoration chain twice; the second restoration and upscale run one quality tier lower for higher frame rates.' },
-  CA_FAST: { optionKey: 'modeCaFastOption', optionLabel: 'Anime4K C+A · Fast', descriptionKey: 'modeCaFastDescription', description: 'Denoises and upscales first, then restores and upscales again one quality tier lower for higher frame rates.' },
   REALESRGAN: { optionKey: 'modeRealEsrganOption', optionLabel: 'Real-ESRGAN · Max detail', descriptionKey: 'modeRealEsrganDescription', description: 'AI upscaler, fixed 4x. Rebuilds detail from low-resolution sources. Very heavy on the GPU.' },
 };
 
 const SINGLE_PASS_MODES: readonly Anime4KMode[] = ['A', 'B', 'C'];
-const DOUBLE_FULL_MODES: readonly Anime4KMode[] = ['AA', 'BB', 'CA'];
-const DOUBLE_FAST_MODES: readonly Anime4KMode[] = ['AA_FAST', 'BB_FAST', 'CA_FAST'];
+const DOUBLE_PASS_MODES: readonly Anime4KMode[] = ['AA', 'BB', 'CA'];
 
 function optionFor(mode: EnhancementMode): HTMLOptionElement {
   const option = document.createElement('option');
@@ -61,8 +57,7 @@ export function populateModeSelect(
   select.replaceChildren(
     optionFor('OFF'),
     group('anime4kSingleGroup', 'Anime4K single pass', SINGLE_PASS_MODES),
-    group('anime4kDoubleFullGroup', 'Anime4K double pass, full quality', DOUBLE_FULL_MODES),
-    group('anime4kDoubleFastGroup', 'Anime4K double pass, faster second pass', DOUBLE_FAST_MODES),
+    group('anime4kDoubleGroup', 'Anime4K double pass', DOUBLE_PASS_MODES),
     group('aiModeGroup', 'AI upscaling | GPU intensive', AI_UPSCALE_MODES),
   );
   select.value = mode;

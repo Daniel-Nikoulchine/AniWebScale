@@ -5,6 +5,7 @@ import {
   isEnhancementMode,
   isQualityTier,
 } from '../shared/presets';
+import type { PresetGraphId } from '../shared/generated-preset-graph';
 import {
   NATIVE_POINTER_EVENT_TYPES,
   isNativePointerEventPayload,
@@ -25,6 +26,7 @@ export const NATIVE_HOST_NAME = 'io.github.anime4k_browser.native';
 export const NATIVE_PROTOCOL_VERSION = 4 as const;
 
 type NativeEnhancementMode = EnhancementMode;
+type NativeHostMode = NativeEnhancementMode | PresetGraphId;
 type NativeQuality = QualityTier;
 const NATIVE_SESSION_STATES = ['starting', 'capturing', 'stopping', 'stopped', 'failed'] as const;
 type NativeSessionState = (typeof NATIVE_SESSION_STATES)[number];
@@ -51,7 +53,7 @@ interface NativeCapabilitiesRequest extends NativeRequestBase {
 interface NativeStartRequest extends NativeSessionRequestBase {
   type: 'start';
   windowNonce: string;
-  mode: NativeEnhancementMode;
+  mode: NativeHostMode;
   quality: NativeQuality;
   targetWidth?: number;
   targetHeight?: number;
@@ -63,7 +65,7 @@ interface NativeStartRequest extends NativeSessionRequestBase {
 
 interface NativeUpdateConfigurationRequest extends NativeSessionRequestBase {
   type: 'updateConfiguration';
-  mode: NativeEnhancementMode;
+  mode: NativeHostMode;
   quality: NativeQuality;
 }
 

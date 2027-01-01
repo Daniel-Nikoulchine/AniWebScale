@@ -10,6 +10,7 @@ import {
   DEFAULT_REALESRGAN_CAP_HEIGHT,
   isEnhancementMode,
   isQualityTier,
+  migrateRetiredMode,
 } from '../shared/presets';
 import { isRealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { resolveEnhancementGraph } from './effect-chain-templates';
@@ -65,8 +66,9 @@ export function defaultForSettingKey(key: string): string | number | boolean | u
 }
 
 export function normalizeSettings(data: Record<string, unknown>): Anime4KWebExtSettings {
-  const mode: EnhancementMode = isEnhancementMode(data.mode)
-    ? data.mode
+  const storedMode = migrateRetiredMode(data.mode);
+  const mode: EnhancementMode = isEnhancementMode(storedMode)
+    ? storedMode
     : SETTINGS_SCHEMA.mode.default;
   return {
     extensionEnabled: readSetting(data, 'extensionEnabled'),
@@ -85,7 +87,8 @@ export function normalizeSettingChange(
   if (raw === undefined) return defaultForSettingKey(key);
   if (key in SETTINGS_SCHEMA) {
     const field = SETTINGS_SCHEMA[key as keyof Anime4KWebExtSettings];
-    return field.is(raw) ? (raw as string | number | boolean) : undefined;
+    const value = key === 'mode' ? migrateRetiredMode(raw) : raw;
+    return field.is(value) ? (value as string | number | boolean) : undefined;
   }
   if (key === 'verboseLogging') return typeof raw === 'boolean' ? raw : undefined;
   return undefined;

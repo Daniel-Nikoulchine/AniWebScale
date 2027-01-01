@@ -16,6 +16,11 @@ describe('settings normalization', () => {
     });
   });
 
+  it.each([['AA_FAST', 'AA'], ['BB_FAST', 'BB'], ['CA_FAST', 'CA']])('migrates the retired mode %s to %s', (stored, mode) => {
+    expect(normalizeSettings({ mode: stored }).mode).toBe(mode);
+    expect(normalizeSettingChange('mode', stored)).toBe(mode);
+  });
+
   it('normalizeSettingChange defaults removals and rejects invalid present values', () => {
     expect(normalizeSettingChange('mode', undefined)).toBe('A');
     expect(normalizeSettingChange('statsEnabled', undefined)).toBe(false);

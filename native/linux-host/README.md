@@ -119,7 +119,28 @@ On Navi 22 a fused fp16 Winograd 2×2 shader replaces these passes for
 frames of at least 24 pixels per side. The log then reports
 `fused AnimeVideo hidden convolutions ready`.
 
+## Source layout
+
+| File | Responsibility |
+| --- | --- |
+| `main.cpp` | Startup order, idle exit and the request loop. |
+| `host-options` | Environment variables and command-line arguments. |
+| `native-messaging` | Length-prefixed messages on stdin/stdout. |
+| `request-handler` | The JSON protocol: `hello`, `capabilities`, `realesrganUpscale`. |
+| `frame-payload` | Base64 and `/dev/shm` pixel payloads of JSON requests. |
+| `http-transport` | The loopback HTTP transport the extension uses for frames. |
+| `upscale-core` and the GPU files | Inference; nothing above depends on Vulkan except `main.cpp` and `traffic-test`. |
+
 ## Verification
+
+The protocol and transport tests need no GPU:
+
+```bash
+cmake --build native/linux-host/build --target aniwebscale-http-transport-tests aniwebscale-host-protocol-tests
+ctest --test-dir native/linux-host/build --output-on-failure -R 'aniwebscale_(http_transport|host_protocol)'
+```
+
+The remaining tests run real frames:
 
 ```bash
 python3 tests/host-target-downscale.py                       # fp16: identity + box + tiled + per-tile GPU

@@ -243,10 +243,10 @@ jobs:
         run: cmake -S native/linux-host -B native/linux-host/build -G Ninja
 
       - name: Build Linux host
-        run: cmake --build native/linux-host/build --target aniwebscale-ncnn-host aniwebscale-http-transport-tests -j"$(nproc)"
+        run: cmake --build native/linux-host/build --target aniwebscale-ncnn-host aniwebscale-http-transport-tests aniwebscale-host-protocol-tests -j"$(nproc)"
 
-      - name: HTTP transport connection tests
-        run: ctest --test-dir native/linux-host/build --output-on-failure -R aniwebscale_http_transport
+      - name: HTTP transport and host protocol tests
+        run: ctest --test-dir native/linux-host/build --output-on-failure -R 'aniwebscale_(http_transport|host_protocol)'
 
       - name: HTTP transport smoke test
         run: python3 tests/host-http-transport.py

@@ -88,6 +88,12 @@ set(JSON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 
 add_executable(aniwebscale-ncnn-host
     main.cpp
+    host-options.cpp
+    native-messaging.cpp
+    request-handler.cpp
+    frame-payload.cpp
+    process-tuning.cpp
+    traffic-test.cpp
     http-transport.cpp
     gpu-runtime.cpp
     animevideo-output.cpp
@@ -162,4 +168,23 @@ if(BUILD_TESTING)
     target_compile_options(aniwebscale-http-transport-tests PRIVATE -Wall -Wextra -Werror)
     add_test(NAME aniwebscale_http_transport COMMAND aniwebscale-http-transport-tests)
     set_tests_properties(aniwebscale_http_transport PROPERTIES TIMEOUT 20)
+
+    add_executable(aniwebscale-host-protocol-tests
+        tests/host-protocol-tests.cpp
+        host-options.cpp
+        native-messaging.cpp
+        request-handler.cpp
+        frame-payload.cpp
+        http-transport.cpp
+        ${JSON_SRC}
+    )
+    target_include_directories(aniwebscale-host-protocol-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${JSON_INCLUDE_DIR}")
+    target_compile_definitions(aniwebscale-host-protocol-tests PRIVATE
+        "DEFAULT_PARAM_PATH=\"${DEFAULT_PARAM}\""
+        "DEFAULT_BIN_PATH=\"${DEFAULT_BIN}\""
+    )
+    target_link_libraries(aniwebscale-host-protocol-tests PRIVATE Threads::Threads)
+    target_compile_options(aniwebscale-host-protocol-tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME aniwebscale_host_protocol COMMAND aniwebscale-host-protocol-tests)
+    set_tests_properties(aniwebscale_host_protocol PROPERTIES TIMEOUT 20)
 endif()

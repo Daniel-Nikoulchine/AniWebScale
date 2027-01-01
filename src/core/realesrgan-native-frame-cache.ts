@@ -68,7 +68,7 @@ export class NativeFrameCache {
       if (position >= 0) this.entries.splice(position, 1);
     };
     void entry.result.then(result => {
-      if (result.tiles || result.width !== outWidth || result.height !== outHeight
+      if (result.width !== outWidth || result.height !== outHeight
         || result.data.byteLength !== outputBytes) discard();
     }, discard);
     return entry.result;

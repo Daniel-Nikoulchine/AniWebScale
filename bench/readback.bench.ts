@@ -1,56 +1,8 @@
 import './setup-worker-stub';
 import { describe } from 'vitest';
 import { bench } from './bench-profile';
-import {
-  type InferredTile,
-  type TiledInferenceResult,
-} from '../src/shared/realesrgan-tensor';
-import { buildComposeBuffers } from '../src/core/realesrgan-compose';
 import { planReadback, unpackReadback, unpackReadbackToPlanarRgb } from '../src/shared/realesrgan-readback';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
-
-function makeTileRgb(tileW: number, tileH: number, seed: number): Float32Array {
-  const upW = tileW * 4;
-  const upH = tileH * 4;
-  const a = new Float32Array(3 * upW * upH);
-  for (let i = 0; i < a.length; i++) a[i] = ((i * 17 + seed) % 256) / 255;
-  return a;
-}
-
-function buildTiledResult(tileCount: number, tileW: number, tileH: number): TiledInferenceResult {
-  const cols = Math.ceil(Math.sqrt(tileCount));
-  const rows = Math.ceil(tileCount / cols);
-  const srcW = cols * tileW;
-  const srcH = rows * tileH;
-  const tiles: InferredTile[] = [];
-  let idx = 0;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      if (idx >= tileCount) break;
-      tiles.push({
-        x: c * tileW,
-        y: r * tileH,
-        width: tileW,
-        height: tileH,
-        rgb: makeTileRgb(tileW, tileH, idx * 101),
-      });
-      idx++;
-    }
-  }
-  const featherWindow = 48;
-  return { tiles, featherWindow, outWidth: srcW * 4, outHeight: srcH * 4 };
-}
-
-function buildWorkerTiles(tileCount: number, tileW: number, tileH: number) {
-  const r = buildTiledResult(tileCount, tileW, tileH);
-  return r.tiles.map(t => ({ x: t.x, y: t.y, width: t.width, height: t.height, rgb: t.rgb }));
-}
-
-const workerTiles1 = buildWorkerTiles(1, 64, 64);
-const workerTiles4 = buildWorkerTiles(4, 64, 64);
-const workerTiles9 = buildWorkerTiles(9, 64, 64);
-const workerTiles4x128 = buildWorkerTiles(4, 128, 128);
-const workerTiles4x256 = buildWorkerTiles(4, 256, 256);
 
 const readback640Plan = planReadback(640, 360, 'rgba8unorm');
 const padded640 = new Uint8Array(readback640Plan.byteLength);
@@ -62,24 +14,6 @@ const pooledOut640 = new Uint8Array(640 * 360 * 4);
 const pooledOut720 = new Uint8Array(1280 * 720 * 4);
 
 const pool = new RealEsrganBufferPool(2);
-
-describe('buildComposeBuffers (GPU compose prep)', () => {
-  bench('1 tile 64x64 -> 256x256', () => {
-    buildComposeBuffers(workerTiles1, 48);
-  });
-  bench('4 tiles 64x64', () => {
-    buildComposeBuffers(workerTiles4, 48);
-  });
-  bench('9 tiles 64x64', () => {
-    buildComposeBuffers(workerTiles9, 48);
-  });
-  bench('4 tiles 128x128 -> 1024x1024', () => {
-    buildComposeBuffers(workerTiles4x128, 48);
-  });
-  bench('4 tiles 256x256 -> 1024x1024', () => {
-    buildComposeBuffers(workerTiles4x256, 48);
-  });
-});
 
 describe('readback — plan / unpack', () => {
   bench('planReadback 640x360 rgba8', () => {

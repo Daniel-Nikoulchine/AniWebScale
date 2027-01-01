@@ -4,7 +4,6 @@ import path from 'node:path';
 import { REQUIRED_LAZY_CHUNKS } from './chunk-names.mjs';
 
 const MAX_LAZY_CHUNK_BYTES = 750 * 1024;
-const MAX_WASM_BYTES = 30 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 40 * 1024 * 1024;
 
 async function collectFiles(directory) {
@@ -107,22 +106,13 @@ for (const buildDirectory of directories) {
   }
 
   let totalBytes = 0;
-  let largestWasm = { name: '', size: 0 };
   const contentByHash = new Map();
   for (const fullPath of await collectFiles(rootDirectory)) {
     const { size } = await stat(fullPath);
     totalBytes += size;
     const relativePath = path.relative(rootDirectory, fullPath).split(path.sep).join('/');
     currentSizes[path.relative(process.cwd(), fullPath).split(path.sep).join('/')] = size;
-    if (fullPath.endsWith('.wasm')) {
-      if (size > largestWasm.size) largestWasm = { name: relativePath, size };
-      if (size > MAX_WASM_BYTES) {
-        throw new Error(
-          `${buildDirectory}: ${relativePath} is ${size} bytes; wasm files are limited to ${MAX_WASM_BYTES}.`,
-        );
-      }
-    }
-    if (fullPath.endsWith('.wasm') || fullPath.endsWith('.mjs') || fullPath.endsWith('.js')) {
+    if (fullPath.endsWith('.mjs') || fullPath.endsWith('.js')) {
       const hash = createHash('sha256').update(await readFile(fullPath)).digest('hex');
       const existing = contentByHash.get(hash);
       if (existing) {
@@ -138,7 +128,6 @@ for (const buildDirectory of directories) {
       `${buildDirectory}: total size is ${totalBytes} bytes; bundles are limited to ${MAX_TOTAL_BYTES}.`,
     );
   }
-  console.log(`${buildDirectory}: largest wasm ${largestWasm.name} is ${largestWasm.size} bytes (budget passed).`);
   console.log(`${buildDirectory}: total size is ${totalBytes} bytes (budget passed).`);
 }
 

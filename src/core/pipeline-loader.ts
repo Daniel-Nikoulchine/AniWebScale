@@ -1,6 +1,5 @@
 import { createGeneratedPipelineClass } from '../shared/anime4k-pipelines';
 import { REALESRGAN_CLASS_TO_MODEL_FILE } from '../shared/realesrgan-models';
-import { startPixelsWasmLoad } from '../shared/pixels-wasm';
 import type { RealEsrganInferenceRunner } from './realesrgan-runner-broker';
 import type { RealEsrganModelAssets } from './realesrgan-model-assets';
 import type { RealEsrganRunnerBinding } from './realesrgan-pipeline';
@@ -78,7 +77,6 @@ function createPipelineLoader(): PipelineLoader {
 
   function realEsrganLoader(className: string): ConstructorLoader {
     return async device => {
-      void startPixelsWasmLoad();
       const modules = await loadRealEsrganModules();
       let assets: RealEsrganModelAssets | null = null;
       try {

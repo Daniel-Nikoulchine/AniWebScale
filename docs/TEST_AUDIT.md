@@ -28,7 +28,6 @@ retained because they compare separate consumers of the same contract.
 | Location | Finding | Change |
 |---|---|---|
 | `aniworld-webgpu.test.ts` | Compared only the geometry of the self-created mock with the self-set window. | Calls the real fullscreen detection and tests large as well as small videos. |
-| `pixels-wasm.test.ts` | Four tests returned without an assertion when the WASM file was missing and were counted as passed. | A missing artifact reports four skipped tests. The memory growth test compares complete pixel buffers. |
 | `renderer-idle-wait.test.ts` | The wait and timeout tests also accepted immediate resolution. | Checks with controlled time that the Promise initially remains pending and is resolved only after release or deadline expiry, respectively. |
 | `realesrgan-runner-broker.test.ts` | Several fallback tests accepted any arbitrary object. The runner mock did not fulfill the result contract. | Checks the selected instance, restart, and a valid RGBA result. All client factories are controlled in the test. |
 | `native-session.test.ts` | The supposed successful start actually ended with `unavailable`. Only connection calls were checked. | The mock responds with the requested session ID. Checks `started`, active stored session, and host start message. The separately tested capability check is isolated here. |

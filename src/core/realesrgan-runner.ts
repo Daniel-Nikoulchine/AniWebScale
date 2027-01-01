@@ -1,14 +1,12 @@
 import type { TextureUpdate } from '../shared/realesrgan-regions';
 import type { ContentRect } from '../shared/realesrgan-letterbox';
 import type { RealEsrganPrecision } from '../types';
-import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
 
 export interface RealEsrganFrameResult {
   data: Uint8Array<ArrayBuffer>;
   width: number;
   height: number;
   precision?: RealEsrganPrecision;
-  tiles?: TiledInferenceResult;
 }
 
 type RealEsrganRunnerKind = 'worker' | 'native' | 'wgpu';

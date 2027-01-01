@@ -10,7 +10,6 @@ import {
   viewMappedRange,
   type ReadbackFormat,
 } from '../shared/realesrgan-readback';
-import type { TiledInferenceResult } from '../shared/realesrgan-tensor';
 import {
   cropPlanarRect,
   fullContentRect,
@@ -94,7 +93,6 @@ export function createRealEsrganPipelineClass(
     t1: number;
     tKernel: number;
     tCompose: number;
-    composeUsedGpu: boolean;
     inferUsedRunner: boolean;
     servedNative: boolean;
     heldPresented: boolean;
@@ -510,7 +508,6 @@ export function createRealEsrganPipelineClass(
         t1,
         tKernel: 0,
         tCompose: 0,
-        composeUsedGpu: false,
         inferUsedRunner: false,
         servedNative: false,
         heldPresented: false,
@@ -603,7 +600,7 @@ export function createRealEsrganPipelineClass(
         if (cropPlanarBuffer) this.pool.release(cropPlanarBuffer);
         if (cropRgbaBuffer) this.pool.release(cropRgbaBuffer);
         if (!outcome.heldPresented && !staleSkipped) {
-          this.recordPhaseSample(tCopy, tUnpack, outcome.tKernel, outcome.tCompose, outcome.composeUsedGpu, outcome.inferUsedRunner, outcome.servedNative);
+          this.recordPhaseSample(tCopy, tUnpack, outcome.tKernel, outcome.tCompose, false, outcome.inferUsedRunner, outcome.servedNative);
         }
       }
     }
@@ -705,12 +702,7 @@ export function createRealEsrganPipelineClass(
       const targeted = targetW > 0 && targetH > 0;
       const expW = targeted ? targetW : inferW * 4;
       const expH = targeted ? targetH : inferH * 4;
-      if (result.tiles) {
-        if (result.tiles.outWidth !== inferW * 4 || result.tiles.outHeight !== inferH * 4) {
-          throw new Error(`RealESRGAN runner returned tiles for ${result.tiles.outWidth}x${result.tiles.outHeight}; `
-            + `expected ${inferW * 4}x${inferH * 4}.`);
-        }
-      } else if (result.data.length !== expW * expH * 4
+      if (result.data.length !== expW * expH * 4
           || result.width !== expW || result.height !== expH) {
         throw new Error(`RealESRGAN runner returned ${result.width}x${result.height} `
           + `(${result.data.length} bytes); expected ${expW}x${expH} (${expW * expH * 4}).`);
@@ -725,20 +717,13 @@ export function createRealEsrganPipelineClass(
           return;
         }
         this.presentedNative = null;
-        if (result.tiles) {
-          outcome.composeUsedGpu = cropActive
-            ? this.writeCroppedComposedResult(result.tiles, crop)
-            : this.writeComposedResult(result.tiles);
-          outcome.servedNative = false;
+        if (cropActive) {
+          this.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
         } else {
-          if (cropActive) {
-            this.presentCroppedResult(result.data, expW, expH, crop, targetW, targetH);
-          } else {
-            this.writeRgbaResult(result.data, result.width, result.height);
-          }
-          outcome.servedNative = runnerPath.kind === 'runner-rgba';
-          if (outcome.servedNative) this.presentedNative = { result: new WeakRef(result), crop };
+          this.writeRgbaResult(result.data, result.width, result.height);
         }
+        outcome.servedNative = runnerPath.kind === 'runner-rgba';
+        if (outcome.servedNative) this.presentedNative = { result: new WeakRef(result), crop };
         this.firstResultLanded = true;
       } else {
         this.frameJobs.notePresentedDropped();
@@ -801,10 +786,6 @@ export function createRealEsrganPipelineClass(
       }
     }
 
-    private writeComposedResult(tiled: TiledInferenceResult): boolean {
-      return this.output.writeComposedResult(tiled);
-    }
-
     private writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
       this.output.writeRgbaResult(rgba, width, height);
     }
@@ -818,10 +799,6 @@ export function createRealEsrganPipelineClass(
       targetHeight: number,
     ): void {
       this.output.presentCroppedResult(rgba, width, height, crop, targetWidth, targetHeight);
-    }
-
-    private writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
-      return this.output.writeCroppedComposedResult(tiled, crop);
     }
 
     private stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
@@ -949,7 +926,6 @@ export function createRealEsrganPipelineClass(
       this.destroyed = true;
       this.frameJobs.reset();
       const releases: Array<() => void> = [
-        () => this.output.destroy(),
         () => this.textureFrame?.destroy(),
         () => this.downscaleTexture?.destroy(),
         () => this.stagingSlots.destroy(),

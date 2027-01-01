@@ -30,6 +30,6 @@ Origins are optional host permissions: users grant one origin at a time from the
 
 - `npm run build:all` - reject `localhost` in output.
 - `node scripts/check-release-manifest.mjs dist-chrome dist-firefox` - release manifest shape gate (no E2E `host_permissions`/`content_scripts` leak, Firefox declares no data-collection categories).
-- `npm run check:bundle-sizes` - lazy chunk, wasm, and total size budgets.
+- `npm run check:bundle-sizes` - lazy chunk and total size budgets.
 - Run unit/type tests, inspect both manifests, scan bundles for secrets.
 - Provide privacy URL, permission explanations, screenshots, support e-mail.

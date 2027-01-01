@@ -26,7 +26,7 @@ for (const file of sourceFiles) {
 
 const manifest = JSON.parse(readFileSync(join(repoRoot, 'manifest.json'), 'utf8'));
 const warResources = (manifest.web_accessible_resources ?? []).flatMap(entry => entry.resources ?? []);
-for (const pattern of ['models/realesrgan/*', 'chunks/*.js', 'chunks/*.wasm']) {
+for (const pattern of ['models/realesrgan/*', 'chunks/*.js']) {
   if (!warResources.includes(pattern)) fail(`manifest web_accessible_resources misses "${pattern}"`);
 }
 
@@ -45,7 +45,6 @@ try {
   copyPatterns = found;
 }
 const expectedCopyFroms = [
-  'wasm/pixels.wasm',
   'models/realesrgan/SOURCE_REVISION.json',
   'models/realesrgan/realesrgan-wgsl-weights.bin',
 ];

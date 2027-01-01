@@ -590,12 +590,6 @@ npm run bench:ncnn                                           # isolated GPU benc
 Details, flags and environment variables are in
 [`native/linux-host/README.md`](../native/linux-host/README.md).
 
-The `generate:pixels-wasm` build step needs the `wasm32-unknown-unknown` Rust
-target. System toolchains without rustup keep a previously built
-`wasm/pixels.wasm` with a warning; CI (`--check`) still requires a real rebuild,
-so install the target (`rustup target add wasm32-unknown-unknown`) before
-releasing.
-
 ## Hardware performance (native Windows only)
 
 Run the bounded native acceptance benchmark on an RX 6750 XT:

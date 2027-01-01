@@ -1,17 +1,8 @@
 import { decideCropPaste } from '../shared/realesrgan-frame-decision';
 import { contentRectKey, type ContentRect } from '../shared/realesrgan-letterbox';
-import {
-  composeTileResults,
-  isSingleFullCoverTile,
-  rgbPlanarToPaddedRgba,
-  type TiledInferenceResult,
-} from '../shared/realesrgan-tensor';
-import { RealEsrganGpuComposer } from './realesrgan-compose';
-import { composeRgbaTilesWasm, readyPixelsModule } from '../shared/pixels-wasm';
 import type { PipelineGpuDevice } from './pipeline-types';
 import { FATAL_INFERENCE_FAILURES } from './realesrgan-pipeline-helpers';
 import type { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
-import { log } from '../utils/logger';
 
 export class RealEsrganPipelineOutput {
   private readonly device: PipelineGpuDevice;
@@ -22,8 +13,6 @@ export class RealEsrganPipelineOutput {
   private readonly inferenceHeight: number;
   private readonly pool: RealEsrganBufferPool;
   private readonly notePresentedDropped: () => void;
-  private composer: RealEsrganGpuComposer | null;
-  private gpuComposeFailures = 0;
   private cropBarsKey: string | null = null;
   private consecutiveCropSkips = 0;
 
@@ -45,70 +34,6 @@ export class RealEsrganPipelineOutput {
     this.inferenceHeight = inferenceHeight;
     this.pool = pool;
     this.notePresentedDropped = notePresentedDropped;
-    this.composer = RealEsrganGpuComposer.tryCreate(device as unknown as GPUDevice, outputTexture);
-  }
-
-  private withCpuComposedTiles(
-    tiled: TiledInferenceResult,
-    present: (composed: ReturnType<typeof composeTileResults>) => boolean,
-  ): boolean {
-    if (isSingleFullCoverTile(tiled)) {
-      return present(composeTileResults(tiled));
-    }
-    const outPixels = tiled.outWidth * tiled.outHeight;
-    const accumulatorBuffer = this.pool.acquire(3 * outPixels * 4);
-    try {
-      let composed: ReturnType<typeof composeTileResults>;
-      try {
-        composed = composeTileResults(tiled, new Float32Array(accumulatorBuffer));
-      } catch (error) {
-        log.warn('[RealESRGAN] CPU compose unavailable; dropping frame', error);
-        this.notePresentedDropped();
-        return false;
-      }
-      return present(composed);
-    } finally {
-      this.pool.release(accumulatorBuffer);
-    }
-  }
-
-  public writeComposedResult(tiled: TiledInferenceResult): boolean {
-    if (this.composer) {
-      try {
-        if (this.composer.compose(tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow)) {
-          this.gpuComposeFailures = 0;
-          return true;
-        }
-      } catch (error) {
-        this.gpuComposeFailures += 1;
-        if (this.gpuComposeFailures >= 3) {
-          log.warn('[RealESRGAN] GPU compose failed repeatedly; retiring the composer', error);
-          try {
-            this.composer.destroy();
-          } catch { void 0; }
-          this.composer = null;
-        } else {
-          log.warn('[RealESRGAN] GPU compose failed for this frame; using CPU composer', error);
-        }
-      }
-    }
-    if (!isSingleFullCoverTile(tiled)
-        && tiled.outWidth === this.outputWidth && tiled.outHeight === this.outputHeight) {
-      const module = readyPixelsModule();
-      if (module) {
-        const rgba = composeRgbaTilesWasm(
-          module, tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow,
-        );
-        if (rgba) {
-          this.writeRgbaResult(rgba, tiled.outWidth, tiled.outHeight);
-          return false;
-        }
-      }
-    }
-    return this.withCpuComposedTiles(tiled, composed => {
-      this.writeResult(composed.rgb, composed.width, composed.height);
-      return false;
-    });
   }
 
   public writeRgbaResult(rgba: Uint8Array<ArrayBuffer>, width: number, height: number): void {
@@ -194,55 +119,6 @@ export class RealEsrganPipelineOutput {
     );
   }
 
-  public writeCroppedComposedResult(tiled: TiledInferenceResult, crop: ContentRect): boolean {
-    if (!isSingleFullCoverTile(tiled)) {
-      const module = readyPixelsModule();
-      if (module) {
-        const rgba = composeRgbaTilesWasm(
-          module, tiled.tiles, tiled.outWidth, tiled.outHeight, tiled.featherWindow,
-        );
-        if (rgba) {
-          this.presentCroppedResult(rgba, tiled.outWidth, tiled.outHeight, crop, 0, 0);
-          return false;
-        }
-      }
-    }
-    return this.withCpuComposedTiles(tiled, composed => {
-      const tightRowBytes = composed.width * 4;
-      const rgbaBuffer = this.pool.acquire(tightRowBytes * composed.height);
-      try {
-        const rgba = rgbPlanarToPaddedRgba(
-          composed.rgb, composed.width, composed.height, tightRowBytes, new Uint8Array(rgbaBuffer),
-        );
-        this.presentCroppedResult(rgba, composed.width, composed.height, crop, 0, 0);
-      } finally {
-        this.pool.release(rgbaBuffer);
-      }
-      return false;
-    });
-  }
-
-  private writeResult(planarRgb: Float32Array, width: number, height: number): void {
-    this.cropBarsKey = null;
-    if (width !== this.outputWidth || height !== this.outputHeight) {
-      this.stretchNearestNeighbor(planarRgb, width, height);
-      return;
-    }
-    const bytesPerRow = width * 4;
-    const uploadBuffer = this.pool.acquire(bytesPerRow * height);
-    try {
-      const rgba = rgbPlanarToPaddedRgba(planarRgb, width, height, bytesPerRow, new Uint8Array(uploadBuffer));
-      this.device.queue.writeTexture(
-        { texture: this.outputTexture },
-        rgba,
-        { bytesPerRow, rowsPerImage: height },
-        [width, height, 1],
-      );
-    } finally {
-      this.pool.release(uploadBuffer);
-    }
-  }
-
   public stretchNearestNeighbor(planarRgb: Float32Array, width: number, height: number): void {
     const outW = this.outputWidth;
     const outH = this.outputHeight;
@@ -276,12 +152,5 @@ export class RealEsrganPipelineOutput {
     } finally {
       this.pool.release(uploadBuffer);
     }
-  }
-
-  public destroy(): void {
-    try {
-      this.composer?.destroy();
-    } catch { void 0; }
-    this.composer = null;
   }
 }

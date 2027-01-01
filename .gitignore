@@ -102,5 +102,3 @@ web-ext-artifacts/
 /artifacts/ncnn-vulkan-quality-report.json
 /website/artifacts/
 models/realesrgan/RealESR-AnimeVideo-v3_x4.static-[0-9]*x[0-9]*.onnx
-native/wasm-pixels/target/
-wasm/pixels.wasm

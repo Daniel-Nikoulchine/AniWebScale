@@ -4,9 +4,7 @@ import { NativeInputBridge, NativeIsolationSession, showNotice } from '../src/co
 import { OverlayManager, runnerLabelForStats, showEnhancementNotification } from '../src/core/overlay-manager';
 import { RealEsrganPipelineOutput } from '../src/core/realesrgan-pipeline-output';
 import { RealEsrganBufferPool } from '../src/shared/realesrgan-buffer-pool';
-import { __setPixelsModuleForTests } from '../src/shared/pixels-wasm';
 import type { ContentRect } from '../src/shared/realesrgan-letterbox';
-import type { TiledInferenceResult } from '../src/shared/realesrgan-tensor';
 
 interface RectSpec {
   x?: number;
@@ -886,67 +884,16 @@ describe('showEnhancementNotification', () => {
   });
 });
 
-function singleTile(width: number, height: number, fill: (rgb: Float32Array) => void = () => undefined): TiledInferenceResult {
-  const outWidth = width * 4;
-  const outHeight = height * 4;
-  const rgb = new Float32Array(3 * outWidth * outHeight);
-  fill(rgb);
-  return {
-    tiles: [{ x: 0, y: 0, width, height, rgb }],
-    featherWindow: 8,
-    outWidth,
-    outHeight,
-  };
-}
-
 function makePipelineOutput(options: {
   outputWidth?: number;
   outputHeight?: number;
   inferenceWidth?: number;
   inferenceHeight?: number;
-  gpu?: boolean;
-  failBindGroup?: boolean;
 } = {}) {
   const outputWidth = options.outputWidth ?? 64;
   const outputHeight = options.outputHeight ?? 64;
   const writeTexture = vi.fn();
-  const buffers: Array<{ label?: string; destroy: ReturnType<typeof vi.fn> }> = [];
-  const createBuffer = vi.fn((descriptor: GPUBufferDescriptor) => {
-    const buffer = { label: descriptor.label, destroy: vi.fn() };
-    buffers.push(buffer);
-    return buffer;
-  });
-  const pass = {
-    setPipeline: vi.fn(),
-    setBindGroup: vi.fn(),
-    dispatchWorkgroups: vi.fn(),
-    end: vi.fn(),
-  };
-  const encoder = {
-    beginComputePass: vi.fn(() => pass),
-    finish: vi.fn(() => ({})),
-  };
-  const createBindGroup = options.failBindGroup
-    ? vi.fn(() => { throw new Error('bind group unavailable'); })
-    : vi.fn(() => ({}));
-  const queue = {
-    writeTexture,
-    writeBuffer: vi.fn(),
-    submit: vi.fn(),
-    onSubmittedWorkDone: vi.fn(() => Promise.resolve()),
-  };
-  const device = {
-    createShaderModule: vi.fn(() => ({})),
-    createBindGroupLayout: vi.fn(() => ({})),
-    createPipelineLayout: vi.fn(() => ({})),
-    createComputePipeline: options.gpu
-      ? vi.fn(() => ({}))
-      : vi.fn(() => { throw new Error('no compute pipeline'); }),
-    createBuffer,
-    createBindGroup,
-    createCommandEncoder: vi.fn(() => encoder),
-    queue,
-  };
+  const device = { queue: { writeTexture } };
   const texture = {
     width: outputWidth,
     height: outputHeight,
@@ -965,16 +912,10 @@ function makePipelineOutput(options: {
     new RealEsrganBufferPool(),
     notePresentedDropped,
   );
-  return { output, writeTexture, notePresentedDropped, createBindGroup, buffers, pass, queue, texture };
+  return { output, writeTexture, notePresentedDropped, texture };
 }
 
 describe('RealEsrganPipelineOutput', () => {
-  beforeEach(() => {
-    vi.stubGlobal('GPUBufferUsage', { COPY_DST: 1, MAP_READ: 2, STORAGE: 4, UNIFORM: 8 });
-    vi.stubGlobal('GPUShaderStage', { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 });
-    __setPixelsModuleForTests(null);
-  });
-
   it('writes a tight RGBA result directly at the origin', () => {
     const { output, writeTexture, texture } = makePipelineOutput({ outputWidth: 64, outputHeight: 64 });
     const rgba = new Uint8Array(64 * 3 * 4).fill(7) as Uint8Array<ArrayBuffer>;
@@ -1088,38 +1029,6 @@ describe('RealEsrganPipelineOutput', () => {
     expect(notePresentedDropped).toHaveBeenCalledTimes(6);
   });
 
-  it('composes a single full cover tile on the CPU and writes packed RGBA', () => {
-    const { output, writeTexture, texture } = makePipelineOutput({ outputWidth: 64, outputHeight: 64 });
-    const tiled = singleTile(16, 16, rgb => {
-      rgb[0] = 1;
-      rgb[4096] = 0.5;
-      rgb[8192] = 0;
-      rgb[1] = 2;
-      rgb[4097] = -1;
-      rgb[8193] = 0;
-    });
-
-    expect(output.writeComposedResult(tiled)).toBe(false);
-
-    expect(writeTexture).toHaveBeenCalledOnce();
-    expect(writeTexture.mock.calls[0]?.[0]).toEqual({ texture });
-    const source = writeTexture.mock.calls[0]?.[1] as Uint8Array;
-    expect(Array.from(source.subarray(0, 8))).toEqual([255, 128, 0, 255, 255, 0, 0, 255]);
-    expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 256, rowsPerImage: 64 });
-    expect(writeTexture.mock.calls[0]?.[3]).toEqual([64, 64, 1]);
-  });
-
-  it('stretches a mismatched composed size with nearest neighbor sampling', () => {
-    const { output, writeTexture } = makePipelineOutput({ outputWidth: 64, outputHeight: 64 });
-    const rgb = new Float32Array(3 * 32 * 32);
-
-    expect(output.writeComposedResult(singleTile(8, 8))).toBe(false);
-
-    expect(writeTexture).toHaveBeenCalledOnce();
-    expect(writeTexture.mock.calls[0]?.[3]).toEqual([64, 64, 1]);
-    expect(rgb).toHaveLength(3072);
-  });
-
   it('stretches planar RGB with nearest neighbor sampling and clamping', () => {
     const { output, writeTexture, texture } = makePipelineOutput({ outputWidth: 4, outputHeight: 2 });
     const planar = new Float32Array([
@@ -1141,98 +1050,5 @@ describe('RealEsrganPipelineOutput', () => {
     ]);
     expect(writeTexture.mock.calls[0]?.[2]).toEqual({ bytesPerRow: 16, rowsPerImage: 2 });
     expect(writeTexture.mock.calls[0]?.[3]).toEqual([4, 2, 1]);
-  });
-
-  it('presents a cropped composed single tile with side bars', () => {
-    const { output, writeTexture } = makePipelineOutput({
-      outputWidth: 256, outputHeight: 256, inferenceWidth: 64, inferenceHeight: 64,
-    });
-    const tiled = singleTile(32, 64, rgb => {
-      rgb[0] = 1;
-    });
-
-    expect(output.writeCroppedComposedResult(tiled, { x: 16, y: 0, width: 32, height: 64 })).toBe(false);
-
-    expect(writeTexture).toHaveBeenCalledTimes(3);
-    expect(writeTexture.mock.calls.map(call => (call[0] as { origin: { x: number; y: number } }).origin))
-      .toEqual([{ x: 64, y: 0 }, { x: 0, y: 0 }, { x: 192, y: 0 }]);
-    const source = writeTexture.mock.calls[0]?.[1] as Uint8Array;
-    expect(Array.from(source.subarray(0, 4))).toEqual([255, 0, 0, 255]);
-  });
-
-  it('drops a multi tile CPU compose when the pixels module is unavailable', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const { output, writeTexture, notePresentedDropped } = makePipelineOutput({ outputWidth: 64, outputHeight: 32 });
-      const tileRgb = () => new Float32Array(3 * 32 * 32);
-      const tiled: TiledInferenceResult = {
-        tiles: [
-          { x: 0, y: 0, width: 8, height: 8, rgb: tileRgb() },
-          { x: 8, y: 0, width: 8, height: 8, rgb: tileRgb() },
-        ],
-        featherWindow: 4,
-        outWidth: 64,
-        outHeight: 32,
-      };
-
-      expect(output.writeComposedResult(tiled)).toBe(false);
-      expect(notePresentedDropped).toHaveBeenCalledOnce();
-      expect(writeTexture).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('uses the GPU composer when it composes successfully', () => {
-    const { output, writeTexture, pass, queue } = makePipelineOutput({ outputWidth: 64, outputHeight: 64, gpu: true });
-
-    expect(output.writeComposedResult(singleTile(16, 16))).toBe(true);
-
-    expect(writeTexture).not.toHaveBeenCalled();
-    expect(queue.submit).toHaveBeenCalledOnce();
-    expect(pass.dispatchWorkgroups).toHaveBeenCalledWith(8, 8);
-  });
-
-  it('falls back to the CPU stretch when the GPU composer declines an oversized result', () => {
-    const { output, writeTexture, queue } = makePipelineOutput({ outputWidth: 64, outputHeight: 64, gpu: true });
-
-    expect(output.writeComposedResult(singleTile(32, 32))).toBe(false);
-    expect(writeTexture).toHaveBeenCalledOnce();
-    expect(writeTexture.mock.calls[0]?.[3]).toEqual([64, 64, 1]);
-
-    expect(output.writeComposedResult(singleTile(16, 16))).toBe(true);
-    expect(queue.submit).toHaveBeenCalledOnce();
-  });
-
-  it('retires the GPU composer after three failures and then uses the CPU path', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const { output, writeTexture, createBindGroup, buffers } =
-        makePipelineOutput({ outputWidth: 64, outputHeight: 64, gpu: true, failBindGroup: true });
-      const tiled = singleTile(16, 16);
-
-      expect(output.writeComposedResult(tiled)).toBe(false);
-      expect(output.writeComposedResult(tiled)).toBe(false);
-      expect(output.writeComposedResult(tiled)).toBe(false);
-      expect(buffers[0]?.destroy).toHaveBeenCalledOnce();
-
-      expect(output.writeComposedResult(tiled)).toBe(false);
-      expect(createBindGroup).toHaveBeenCalledTimes(3);
-      expect(writeTexture).toHaveBeenCalledTimes(4);
-
-      output.destroy();
-      expect(buffers[0]?.destroy).toHaveBeenCalledOnce();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('destroys the GPU composer buffers once', () => {
-    const { output, buffers } = makePipelineOutput({ outputWidth: 64, outputHeight: 64, gpu: true });
-
-    output.destroy();
-    output.destroy();
-
-    expect(buffers[0]?.destroy).toHaveBeenCalledOnce();
   });
 });

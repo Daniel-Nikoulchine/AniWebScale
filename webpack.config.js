@@ -213,7 +213,6 @@ module.exports = (env, argv) => {
           { from: '*.png', context: 'public/icons', to: 'icons', globOptions: { ignore: ['**/icon400.png'] } },
           { from: '*.webp', context: 'public/preview', to: 'preview' },
           { from: 'public/_locales', to: '_locales' },
-          { from: 'wasm/pixels.wasm', to: 'chunks/pixels.wasm', noErrorOnMissing: true },
           ...modelCopyPatterns,
           { from: 'src/ui/*/*.html', to: '[name][ext]' },
         ],

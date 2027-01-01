@@ -58,10 +58,7 @@ function; no page composes it itself anymore.
 
 **Pipeline** — the GPU pipeline class (`createRealEsrganPipelineClass` in
 `src/core/realesrgan-pipeline.ts`), which serializes per frame readback, path selection,
-inference dispatch, and composition via staging slots. The GPU composer's
-tile upload writes tile buffers in place at their byte offsets (one
-`writeBuffer` for the contiguous batched case, one per tile otherwise)
-instead of concatenating a fresh copy first.
+inference dispatch, and presentation via staging slots.
 
 **Runner** — an inference backend behind `RealEsrganInferenceRunner`
 (own WGSL SR engine or native Vulkan host via
@@ -320,23 +317,6 @@ does only GPU work.
 inference (`tight-rgba | planar`) and which runner serves it
 (`runner-rgba | runner-planar`). The drain consumes the tag
 and receives narrowed buffers back.
-
-**Pixels Wasm (Main Thread)** — the content-thread instance of
-`wasm/pixels.wasm` (`src/shared/pixels-wasm.ts`), started fire-and-forget
-by the pipeline loader. Its only main-thread consumer is
-the CPU compose: `composeTileResults` runs `compose_planar_exec` for
-uniform tiles when the module is ready; there is no JS fallback — when
-the module is unavailable the frame is dropped by pipeline-output. The
-single-tile shortcut is unchanged (returns the tile rgb directly, no
-module needed). A wasm trap disables the module. Input/readback/pack
-conversions stay in JS: measured end-to-end (incl. staging copies) they
-are tie-or-slower than the JS loops, while compose is 2-4x faster in wasm.
-The wasm pack steps (weighted normalize, RGBA byte pack) run as explicit
-f32x4 SIMD loops in the crate, about 3-5x faster than the previous scalar
-loops on the same data. The single-tile pack (`compose_single_exec`)
-computes in f32 where it used to compute in f64, so individual bytes can
-differ by 1 LSB from the JS f64 pack on values whose scaled result lands
-exactly on a rounding boundary (about 0.02% of bytes on random data).
 
 **Precision (Auto)** — the compute precision chosen per device at
 runner creation; no user setting (`realesrganPrecision` removed). Native

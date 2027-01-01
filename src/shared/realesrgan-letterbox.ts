@@ -158,13 +158,19 @@ export function cropRgbaRect(
   srcWidth: number,
   srcHeight: number,
   rect: ContentRect,
-  out: Uint8Array,
+  acquire: (bytes: number) => Uint8Array,
 ): Uint8Array {
-  if (out.length !== rect.width * rect.height * 4) {
-    throw new Error(`cropRgbaRect: out must hold ${rect.width * rect.height * 4} bytes, got ${out.length}.`);
-  }
   if (src.length < srcWidth * srcHeight * 4) {
     throw new Error(`cropRgbaRect: src must hold ${srcWidth * srcHeight * 4} bytes, got ${src.length}.`);
+  }
+  const bytes = rect.width * rect.height * 4;
+  if (rect.x === 0 && rect.width === srcWidth) {
+    const start = rect.y * srcWidth * 4;
+    return src.subarray(start, start + bytes);
+  }
+  const out = acquire(bytes);
+  if (out.length !== bytes) {
+    throw new Error(`cropRgbaRect: out must hold ${bytes} bytes, got ${out.length}.`);
   }
   for (let row = 0; row < rect.height; row += 1) {
     const srcOffset = ((rect.y + row) * srcWidth + rect.x) * 4;

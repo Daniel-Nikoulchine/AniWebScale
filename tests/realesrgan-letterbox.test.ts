@@ -159,11 +159,19 @@ describe('rect helpers', () => {
 });
 
 describe('cropRgbaRect / cropPlanarRect', () => {
+  it('shares only the active rows of a full-width RGBA crop with the source', () => {
+    const src = Uint8Array.from({ length: 64 }, (_, i) => i).subarray(8, 56);
+    const crop = { x: 0, y: 1, width: 3, height: 2 };
+    const out = cropRgbaRect(src, 3, 4, crop, () => { throw new Error('Unexpected allocation'); });
+    expect(out).toEqual(src.slice(12, 36));
+    expect(out.buffer).toBe(src.buffer);
+  });
+
   it('slices the exact rect rows (RGBA)', () => {
     const src = new Uint8Array(W * H * 4);
     for (let i = 0; i < src.length; i += 1) src[i] = i % 251;
     const rect = { x: 5, y: 7, width: 20, height: 9 };
-    const out = cropRgbaRect(src, W, H, rect, new Uint8Array(20 * 9 * 4));
+    const out = cropRgbaRect(src, W, H, rect, () => new Uint8Array(20 * 9 * 4));
     for (let row = 0; row < 9; row += 1) {
       const expected = src.subarray(((7 + row) * W + 5) * 4, ((7 + row) * W + 25) * 4);
       expect(out.subarray(row * 80, row * 80 + 80)).toEqual(expected);
@@ -185,8 +193,8 @@ describe('cropRgbaRect / cropPlanarRect', () => {
 
   it('rejects wrong-size buffers', () => {
     const rect = { x: 0, y: 0, width: 8, height: 8 };
-    expect(() => cropRgbaRect(new Uint8Array(W * H * 4), W, H, rect, new Uint8Array(7))).toThrow();
-    expect(() => cropRgbaRect(new Uint8Array(7), W, H, rect, new Uint8Array(8 * 8 * 4))).toThrow();
+    expect(() => cropRgbaRect(new Uint8Array(W * H * 4), W, H, rect, () => new Uint8Array(7))).toThrow();
+    expect(() => cropRgbaRect(new Uint8Array(7), W, H, rect, () => new Uint8Array(8 * 8 * 4))).toThrow();
     expect(() => cropPlanarRect(new Float32Array(3 * W * H), W, H, rect, new Float32Array(7))).toThrow();
   });
 });

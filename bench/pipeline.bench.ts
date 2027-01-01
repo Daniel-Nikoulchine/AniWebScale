@@ -85,7 +85,7 @@ describe('letterbox verify (every processed frame, bar area only)', () => {
 
 describe('crop slice (only when a crop is active)', () => {
   bench('cropRgbaRect 640x360 -> 640x240', () => {
-    cropRgbaRect(rgba, W, H, contentRect, cropRgbaOut);
+    cropRgbaRect(rgba, W, H, contentRect, () => cropRgbaOut);
   });
   bench('cropPlanarRect 640x360 -> 640x240', () => {
     cropPlanarRect(planar, W, H, contentRect, cropPlanarOut);

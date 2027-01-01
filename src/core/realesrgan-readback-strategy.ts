@@ -267,9 +267,10 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     const height = geometry.inferHeight;
     let content = input;
     if (cropActive && input.kind === 'rgba') {
-      const target = new Uint8Array(drain.buffers.acquire(width * height * 4));
       content = {
-        kind: 'rgba', data: cropRgbaRect(input.data, inferenceWidth, inferenceHeight, crop, target),
+        kind: 'rgba',
+        data: cropRgbaRect(input.data, inferenceWidth, inferenceHeight, crop,
+          bytes => new Uint8Array(drain.buffers.acquire(bytes))),
       };
     } else if (cropActive && input.kind === 'planar') {
       const target = new Float32Array(drain.buffers.acquire(width * height * 12));

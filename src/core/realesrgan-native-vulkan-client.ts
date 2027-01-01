@@ -63,7 +63,10 @@ function decodeFrame(
   for (let row = 0; row < h; ++row) {
     data.set(bytes.subarray(row * stride, (row + 1) * stride), ((y + row) * width + x) * 4);
   }
-  return { data, width, height };
+  return {
+    data, width, height,
+    patch: { base: new WeakRef(base), data: bytes, x, y, width: w, height: h },
+  };
 }
 
 interface HttpEndpointFailure {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRealEsrganPipelineClass } from '../src/core/realesrgan-pipeline';
+import { RealEsrganNativeVulkanClient } from '../src/core/realesrgan-native-vulkan-client';
 import { RealEsrganPipelineSession } from '../src/core/realesrgan-pipeline-session';
 import { RealEsrganReadbackStrategy } from '../src/core/realesrgan-readback-strategy';
 import { RealEsrganTextureStrategy } from '../src/core/realesrgan-texture-strategy';
@@ -381,6 +382,111 @@ describe('pipeline frame drain', () => {
     pipeline.afterSubmit();
     expect(encoder.beginRenderPass).toHaveBeenCalledOnce();
     expect(encoder.copyTextureToBuffer).not.toHaveBeenCalled();
+    pipeline.destroy();
+  });
+
+  it('uploads packed native changes only against the displayed base, including after a cache hit', async () => {
+    let request = 0;
+    const client = await RealEsrganNativeVulkanClient.create({
+      resolveEndpoint: async () => ({ ok: true, port: 1, token: 'test' }),
+      fetchImpl: async (_, init) => {
+        const base = new Headers(init?.headers).get('X-Frame-Base');
+        const headers = new Headers({ 'X-Frame-Id': String(++request) });
+        if (base) headers.set('X-Frame-Patch', `${base},3,4,5,2`);
+        return new Response(new Uint8Array(base ? 40 : 128 * 128 * 4).fill(request), { headers });
+      },
+    });
+    const pipeline = buildPipeline({ runner: client });
+    const write = pipeline.device.queue.writeTexture;
+    const claim = makeClaim(pipeline.setup.readbackByteLength);
+    const send = async (frame: number, value: number) => {
+      new Uint8Array(claim.buffer.getMappedRange())[0] = value;
+      await pipeline.strategy.process(claim, frame, null);
+    };
+    await send(1, 1);
+    await send(2, 2);
+    expect(write).toHaveBeenLastCalledWith(
+      expect.objectContaining({ origin: { x: 3, y: 4 } }), new Uint8Array(40).fill(2),
+      { bytesPerRow: 20, rowsPerImage: 2 }, [5, 2, 1],
+    );
+    await send(3, 3);
+    await send(4, 2);
+    expect(request).toBe(3);
+    expect(write.mock.calls[3][3]).toEqual([128, 128, 1]);
+    expect(write.mock.calls[3][1][(4 * 128 + 3) * 4]).toBe(2);
+    await send(5, 4);
+    expect(request).toBe(4);
+    expect(write.mock.calls[4][3]).toEqual([128, 128, 1]);
+    expect(write.mock.calls[4][1][(4 * 128 + 3) * 4]).toBe(4);
+    await send(6, 5);
+    expect(write.mock.calls[5][3]).toEqual([5, 2, 1]);
+    pipeline.destroy();
+  });
+
+  it('drops a late native patch and fully uploads the next result based on that hidden frame', async () => {
+    let finish!: (response: Response) => void;
+    const patch = (base: number, id: number, x: number) => new Response(new Uint8Array(4).fill(id), {
+      headers: { 'X-Frame-Id': String(id), 'X-Frame-Patch': `${base},${x},0,1,1` },
+    });
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response(new Uint8Array(128 * 128 * 4), { headers: { 'X-Frame-Id': '1' } }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(patch(1, 3, 3))
+      .mockResolvedValueOnce(patch(2, 4, 4));
+    const runner = await RealEsrganNativeVulkanClient.create({
+      resolveEndpoint: async () => ({ ok: true, port: 1, token: 'test' }), fetchImpl,
+    });
+    const pipeline = buildPipeline({ runner });
+    const write = pipeline.device.queue.writeTexture;
+    const send = (frame: number) => {
+      const claim = makeClaim(pipeline.setup.readbackByteLength);
+      new Uint8Array(claim.buffer.getMappedRange())[0] = frame;
+      return pipeline.strategy.process(claim, frame, null);
+    };
+    await send(1);
+    const late = send(2);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    await send(3);
+    finish(patch(1, 2, 2));
+    await late;
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1][0].origin).toEqual({ x: 3, y: 0 });
+    await send(4);
+    expect(write.mock.calls[2][3]).toEqual([128, 128, 1]);
+    expect(write.mock.calls[2][1].slice(8, 20)).toEqual(new Uint8Array([2, 2, 2, 2, 0, 0, 0, 0, 4, 4, 4, 4]));
+    pipeline.destroy();
+  });
+
+  it('offsets a native patch inside the crop and replaces the full image when bars disappear', async () => {
+    const full = frameResult(256, 384);
+    const cropped = frameResult(256, 256);
+    const update = {
+      ...frameResult(256, 256),
+      patch: { base: new WeakRef(cropped), x: 5, y: 3, width: 2, height: 1, data: new Uint8Array(8).fill(10) },
+    };
+    const runner = {
+      kind: 'native' as const,
+      runFrame: vi.fn(async () => full),
+      runFrameRgba: vi.fn().mockResolvedValueOnce(full).mockResolvedValueOnce(cropped)
+        .mockResolvedValueOnce(update).mockResolvedValueOnce(full),
+    };
+    const pipeline = buildPipeline({ width: 64, height: 96, runner });
+    const claim = makeClaim(64 * 96 * 4);
+    const input = new Uint8Array(claim.buffer.getMappedRange());
+    input.fill(0).fill(42, 16 * 256, 80 * 256);
+    for (let frame = 1; frame <= 31; frame++) await pipeline.strategy.process(claim, frame, null);
+    const write = pipeline.device.queue.writeTexture;
+    write.mockClear();
+    input[16 * 256]++;
+    await pipeline.strategy.process(claim, 32, null);
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ origin: { x: 5, y: 67 } }), new Uint8Array(8).fill(10),
+      { bytesPerRow: 8, rowsPerImage: 1 }, [2, 1, 1],
+    );
+    input.fill(42);
+    await pipeline.strategy.process(claim, 33, null);
+    expect(write.mock.calls[1][0].origin).toEqual({ x: 0, y: 0 });
+    expect(write.mock.calls[1][3]).toEqual([256, 384, 1]);
     pipeline.destroy();
   });
 

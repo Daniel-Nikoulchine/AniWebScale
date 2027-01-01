@@ -2,7 +2,13 @@ import type { TextureUpdate } from '../shared/realesrgan-regions';
 import type { ContentRect } from '../shared/realesrgan-letterbox';
 import type { RealEsrganPrecision } from '../types';
 
+export interface RealEsrganFramePatch extends ContentRect {
+  base: WeakRef<RealEsrganFrameResult>;
+  data: Uint8Array<ArrayBuffer>;
+}
+
 export interface RealEsrganFrameResult {
+  patch?: RealEsrganFramePatch;
   data: Uint8Array<ArrayBuffer>;
   width: number;
   height: number;

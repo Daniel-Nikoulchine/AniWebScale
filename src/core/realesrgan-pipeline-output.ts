@@ -1,5 +1,6 @@
 import { decideCropPaste } from '../shared/realesrgan-frame-decision';
 import { contentRectKey, type ContentRect } from '../shared/realesrgan-letterbox';
+import type { RealEsrganFramePatch } from './realesrgan-runner';
 import type { PipelineGpuDevice } from './pipeline-types';
 import { FATAL_INFERENCE_FAILURES } from './realesrgan-pipeline-helpers';
 import type { RealEsrganBufferPool } from '../shared/realesrgan-buffer-pool';
@@ -42,6 +43,10 @@ export class RealEsrganPipelineOutput {
     this.writeRgbaSubview(rgba, width, height, 0, 0);
   }
 
+  public writeRgbaPatch(patch: RealEsrganFramePatch, ox = 0, oy = 0): void {
+    this.writeRgbaSubview(patch.data, patch.width, patch.height, ox + patch.x, oy + patch.y);
+  }
+
   private writeRgbaSubview(rgba: Uint8Array<ArrayBuffer>, width: number, height: number, ox: number, oy: number): void {
     this.device.queue.writeTexture(
       { texture: this.outputTexture, origin: { x: ox, y: oy } },
@@ -58,7 +63,8 @@ export class RealEsrganPipelineOutput {
     crop: ContentRect,
     targetWidth: number,
     targetHeight: number,
-  ): void {
+    patch?: RealEsrganFramePatch,
+  ): boolean {
     const outW = this.outputWidth;
     const outH = this.outputHeight;
     const targeted = targetWidth > 0 && targetHeight > 0;
@@ -78,12 +84,14 @@ export class RealEsrganPipelineOutput {
         throw new Error(`RealESRGAN crop result ${rw}x${rh} cannot be presented `
           + `in ${outW}x${outH} (${this.consecutiveCropSkips} consecutive skips).`);
       }
-      return;
+      return false;
     }
     this.consecutiveCropSkips = 0;
     const { ox, oy } = decision.paste;
-    this.writeRgbaSubview(rgba, width, height, ox, oy);
+    if (patch) this.writeRgbaPatch(patch, ox, oy);
+    else this.writeRgbaSubview(rgba, width, height, ox, oy);
     this.ensureCropBarsFilled(crop, ox, oy, rw, rh);
+    return true;
   }
 
   private ensureCropBarsFilled(crop: ContentRect, ox: number, oy: number, rw: number, rh: number): void {

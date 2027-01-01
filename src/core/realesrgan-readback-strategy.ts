@@ -333,19 +333,31 @@ export class RealEsrganReadbackStrategy implements RealEsrganFrameStrategy {
     const { session, output } = this.options;
     const { crop, cropActive, targetWidth, targetHeight } = cropped;
     const start = performance.now();
+    const patch = result.patch;
+    if (patch) delete result.patch;
     if (session.frameJobs.claimPresentation(drain.frame)) {
-      if (this.presentedNative?.result.deref() === result && rectEquals(this.presentedNative.crop, crop)) {
+      const previous = this.presentedNative && rectEquals(this.presentedNative.crop, crop)
+        ? this.presentedNative.result.deref() : undefined;
+      if (previous === result) {
         drain.recorded = false;
         return;
       }
+      const update = previous && patch?.base.deref() === previous ? patch : undefined;
       this.presentedNative = null;
       if (cropActive) {
-        output.presentCroppedResult(result.data, result.width, result.height, crop, targetWidth, targetHeight);
+        const written = output.presentCroppedResult(
+          result.data, result.width, result.height, crop, targetWidth, targetHeight, update,
+        );
+        if (!written) return;
+      } else if (update) {
+        output.writeRgbaPatch(update);
       } else {
         output.writeRgbaResult(result.data, result.width, result.height);
       }
       drain.servedNative = cropped.input.kind === 'rgba';
-      if (drain.servedNative) this.presentedNative = { result: new WeakRef(result), crop };
+      if (drain.servedNative || session.runner?.kind === 'native') {
+        this.presentedNative = { result: new WeakRef(result), crop };
+      }
       session.firstResultLanded = true;
     } else {
       session.frameJobs.notePresentedDropped();

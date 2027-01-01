@@ -313,8 +313,13 @@ only when it can cover every change since that base. It retains eight
 damage rectangles under the inference lock and sends their bounding
 rectangle. Missing history or a full-frame union requires a full image.
 The client checks the
-base, bounds and exact byte count before applying it to a fresh copy. Older
-hosts and clients continue to exchange full images.
+base, bounds and exact byte count before applying it to a fresh copy.
+The first presentation attempt consumes the packed rectangle. It uploads
+just those rows when the exact base result is still displayed at the same
+crop position. Cropped uploads include the crop's output offset. A different
+base or crop requires the complete result. Cached frames keep their full
+pixels without retaining a chain of earlier results or patch buffers.
+Older hosts and clients continue to exchange full images.
 
 **Runner Guard** — the failover policy (`src/core/realesrgan-runner-guard.ts`):
 transient timeouts get a budget, permanent errors and

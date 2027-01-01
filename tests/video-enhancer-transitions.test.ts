@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANIME4K_APPLIED_ATTR } from '../src/constants';
+import { RendererGpuFaultError } from '../src/core/errors';
 import type { Renderer } from '../src/core/renderer';
 import type { VideoEnhancer } from '../src/core/video-enhancer';
 import type { Anime4KWebExtSettings } from '../src/types';
@@ -240,6 +241,28 @@ describe('VideoEnhancer transitions', () => {
       expect(env.sent('NATIVE_FALLBACK_REQUEST')).toHaveLength(0);
       expect(enhancer.getDiagnostics().lastError).toBe('device lost');
       expect(video.hasAttribute(ANIME4K_APPLIED_ATTR)).toBe(false);
+    });
+
+    it.each(['while running', 'while starting'])('stays off after a GPU fault %s until fullscreen ends', async phase => {
+      const fault = new RendererGpuFaultError('WebGPU device was lost repeatedly');
+      const forced = settings({ backend: 'webgpu' });
+      if (phase === 'while starting') env.createRenderer.mockRejectedValueOnce(fault);
+      env.store(forced);
+      const { enhancer, video } = env.create();
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(env.createRenderer).toHaveBeenCalledOnce());
+      await env.flush();
+      if (phase === 'while running') env.renderers[0]!.fail(fault);
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('idle'));
+
+      video.dispatchEvent(new Event('playing'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(env.createRenderer).toHaveBeenCalledOnce();
+
+      env.leaveFullscreen(video);
+      await vi.advanceTimersByTimeAsync(1000);
+      env.enterFullscreen(video);
+      await vi.waitFor(() => expect(presentation(enhancer)).toBe('webgpu'));
     });
 
     it('ignores errors reported by a renderer that was already replaced', async () => {

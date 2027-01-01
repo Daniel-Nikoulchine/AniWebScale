@@ -405,6 +405,15 @@ post-submit work (RealESRGAN readback) register their
 completion tracking only there; the ordering is an interface contract, not a
 timing accident.
 
+**GPU Fault** — a failure that retrying will not fix: a validation or
+out-of-memory error in the first frame submitted after a pipeline build, or
+more than three device recoveries within a minute. WebGPU reports such
+errors asynchronously and still completes the submission, so the renderer
+wraps that frame in error scopes and waits for them before it counts as
+rendered. Errors in later frames are only logged. A fault uses the native
+fallback where available. Otherwise the enhancer stops and does not restart
+until fullscreen ends or the pipeline settings change.
+
 **Presentation filtering** — the renderer checks the final texture against
 the current canvas texture on every draw. At exactly twice the canvas size
 on both axes, the area filter has weights [1, 7, 7, 1] / 16 per axis.

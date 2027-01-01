@@ -198,7 +198,7 @@ export function initializePageSession(): void {
   void initDebugLogging();
   if (__ANIME4K_E2E__) installLogForwarder();
   if (__ANIME4K_E2E__) installLocalE2ETestBridge();
-  log.info('[AniWebScale] content build 1.0.15 (realesrgan freeDimensionOverrides, shader-f16 conv accumulation when available)');
+  log.info(`[AniWebScale] content script ${chrome.runtime.getManifest().version}`);
   void initializeOnPage();
   void getSettings().then(settings => {
     if (settings.extensionEnabled !== false) installIframeSiteAccessProbe();

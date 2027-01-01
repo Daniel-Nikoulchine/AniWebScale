@@ -42,6 +42,14 @@
 
 ### Fixed
 
+- A GPU memory or validation error in the first frame after a pipeline build
+  now triggers the fallback or restores the original video instead of
+  covering it with a black picture.
+- WebGPU device recovery gives up after three attempts within a minute. After
+  such a GPU failure, enhancement stays off until fullscreen ends or the
+  settings change.
+- Diagnostics report Real-ESRGAN inference in the browser as `webgpu` and no
+  longer name the removed worker and WASM paths.
 - Leaving fullscreen while an enhancement is still starting now cancels the
   start and restores the page layout at once.
 - A paused video is redrawn after a lost WebGPU device is recovered and

@@ -10,7 +10,7 @@ import {
   flushAnime4KPasses,
   prepareAnime4KConvs,
 } from '../shared/wgsl-rewrite';
-import { RendererInitializationError, RendererRuntimeError } from './errors';
+import { RendererGpuFaultError, RendererInitializationError, RendererRuntimeError } from './errors';
 import { loadPipelineConstructor } from './pipeline-loader';
 import type { Anime4KPipeline } from './pipeline-types';
 import {
@@ -20,6 +20,7 @@ import {
 } from './pipeline-types';
 import { FrameStatsRecorder } from './frame-stats';
 import { RendererPresenter } from './renderer-presenter';
+import { DeviceRecoveryBudget } from '../shared/device-recovery-budget';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
 import { log } from '../utils/logger';
 
@@ -91,6 +92,8 @@ export class Renderer {
   private rebuilding = false;
   private deviceGeneration = 0;
   private lastRecoveredGeneration = -1;
+  private readonly recoveryBudget = new DeviceRecoveryBudget();
+  private pipelinesUnverified = false;
   private stateUpdateChain: Promise<void> = Promise.resolve();
   private cleanupScheduled = false;
 
@@ -151,7 +154,7 @@ export class Renderer {
       return renderer;
     } catch (error) {
       renderer.destroy();
-      if (error instanceof RendererInitializationError) throw error;
+      if (error instanceof RendererInitializationError || error instanceof RendererGpuFaultError) throw error;
       throw new RendererInitializationError(
         error instanceof Error ? error.message : 'WebGPU renderer initialization failed.',
         { cause: error as Error },
@@ -421,6 +424,22 @@ export class Renderer {
     const pendingCopy = this.copyCurrentVideoFrame();
     if (pendingCopy) await pendingCopy;
     if (this.destroyed) return false;
+    const verification = this.pipelinesUnverified ? this.submitVerifiedFrame() : null;
+    const submitted = verification ? verification.submitted : this.submitFrame();
+    if (!submitted) this.droppedFrames += 1;
+    this.runAfterSubmit();
+    if (!submitted) return false;
+    this.statsRecorder.recordSubmission(performance.now() - started);
+    if (verification) {
+      const fault = await verification.fault;
+      if (this.destroyed) return false;
+      if (fault) throw new RendererGpuFaultError(`WebGPU could not render the enhanced frame: ${fault.message}`);
+    }
+    this.sampleFrameCompletion(started);
+    return true;
+  }
+
+  private submitFrame(): boolean {
     let encoder: GPUCommandEncoder;
     try {
       encoder = this.device.createCommandEncoder({ label: 'Anime4K frame' });
@@ -430,25 +449,40 @@ export class Renderer {
     } catch (error) {
       try { flushAnime4KPasses(encoder!); } catch { void 0; }
       if (this.isSecurityError(error)) throw error;
-      this.droppedFrames += 1;
-      this.runAfterSubmit();
       return false;
     }
     try {
       this.device.queue.submit([encoder.finish()]);
     } catch (error) {
       if (this.isSecurityError(error)) throw error;
-      this.droppedFrames += 1;
-      this.runAfterSubmit();
       return false;
     }
-    this.runAfterSubmit();
-    this.statsRecorder.recordSubmission(performance.now() - started);
+    return true;
+  }
+
+  private submitVerifiedFrame(): { submitted: boolean; fault: Promise<GPUError | null> } {
+    const device = this.device;
+    device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('validation');
+    const closeScopes = (): Promise<GPUError | null> =>
+      Promise.all([device.popErrorScope(), device.popErrorScope()])
+        .then(([validation, outOfMemory]) => outOfMemory ?? validation, () => null);
+    try {
+      const submitted = this.submitFrame();
+      if (submitted) this.pipelinesUnverified = false;
+      return { submitted, fault: closeScopes() };
+    } catch (error) {
+      void closeScopes();
+      throw error;
+    }
+  }
+
+  private sampleFrameCompletion(started: number): void {
     const needsFirstFrame = !this.firstFrameRendered;
     const sampleDue = needsFirstFrame || (this.shouldSampleStats()
       && !this.gpuSampleInFlight
       && performance.now() - this.lastGpuSampleAt >= GPU_STATS_SAMPLE_INTERVAL_MS);
-    if (!sampleDue) return true;
+    if (!sampleDue) return;
     this.gpuSampleInFlight = true;
     this.lastGpuSampleAt = performance.now();
     this.frameCompletion = this.device.queue.onSubmittedWorkDone().then(() => {
@@ -467,7 +501,6 @@ export class Renderer {
     }, () => {
       this.gpuSampleInFlight = false;
     });
-    return true;
   }
 
   private recordStats(renderMs: number): void {
@@ -621,6 +654,7 @@ export class Renderer {
 
   private async commitPipelineGeneration(onGenerationBuilt?: () => void): Promise<void> {
     await this.buildPipelines();
+    this.pipelinesUnverified = true;
     onGenerationBuilt?.();
     this.attachPresentationTexture(this.finalTexture);
   }
@@ -786,6 +820,11 @@ export class Renderer {
     if (generation <= this.lastRecoveredGeneration) return;
     await this.waitForIdle();
     if (this.destroyed) return;
+    if (!this.recoveryBudget.tryConsume(performance.now())) {
+      this.stopFrameCallbacks();
+      this.onError?.(new RendererGpuFaultError(`WebGPU device was lost repeatedly: ${message}`));
+      return;
+    }
     this.rebuilding = true;
     try {
       if (!await this.pauseFrameWork()) return;

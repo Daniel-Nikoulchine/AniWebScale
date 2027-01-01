@@ -17,6 +17,7 @@ describe('page session force stop', () => {
   beforeEach(() => {
     vi.stubGlobal('chrome', {
       runtime: {
+        getManifest: () => ({ version: '1.0.0' }),
         id: 'extension',
         onMessage: { addListener: (added: MessageListener) => { listener = added; } },
         sendMessage: vi.fn(async () => ({ ok: true })),

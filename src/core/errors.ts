@@ -23,3 +23,19 @@ export class RendererRuntimeError extends RendererError {
     this.name = 'RendererRuntimeError';
   }
 }
+
+export class RendererGpuFaultError extends RendererError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'RendererGpuFaultError';
+  }
+}
+
+export function isGpuFault(error: unknown): boolean {
+  let current: unknown = error;
+  while (current instanceof Error) {
+    if (current instanceof RendererGpuFaultError) return true;
+    current = current.cause;
+  }
+  return false;
+}

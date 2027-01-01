@@ -33,6 +33,7 @@ import { EnhancerStatsConsumer } from './enhancer-stats-consumer';
 import { EnhancerNativeObserver } from './enhancer-native-observer';
 import { EnhancerFirstFrameWatchdog } from './enhancer-first-frame-watchdog';
 import { EventScope } from '../shared/event-scope';
+import { isGpuFault } from './errors';
 import type { Renderer } from './renderer';
 import type { RealEsrganCapHeight } from '../shared/realesrgan-auto-cap';
 import { waitForVideoMetadata } from '../shared/wait-for-video-metadata';
@@ -76,6 +77,7 @@ export class VideoEnhancer {
   private videoEvents = new EventScope();
   private reconcileDebounceTimer?: number | undefined;
   private automaticSession = false;
+  private gpuFaulted = false;
   private readonly firstFrameWatchdog: EnhancerFirstFrameWatchdog;
   private readonly nativeObserver: EnhancerNativeObserver;
   private readonly statsConsumer: EnhancerStatsConsumer;
@@ -188,6 +190,7 @@ export class VideoEnhancer {
     VideoEnhancer.activeEnhancer = this;
     this.video.setAttribute(ANIME4K_APPLIED_ATTR, 'true');
     this.lastError = null;
+    this.gpuFaulted = false;
   }
 
   private observeVideoEvents(video: HTMLVideoElement): void {
@@ -289,6 +292,7 @@ export class VideoEnhancer {
     } catch (error) {
       renderer?.destroy();
       if (!this.transitions.isCurrent(revision)) return false;
+      this.gpuFaulted = isGpuFault(error);
       if (!allowsNativeFallback(settings.backend, this.isNativeAvailable())) throw error;
       return this.startNative(classifyFallbackReason(error), settings, revision);
     }
@@ -442,6 +446,7 @@ export class VideoEnhancer {
   private async handleRendererError(error: Error): Promise<void> {
     this.lastError = error.message;
     if (this.destroyed) return;
+    this.gpuFaulted = isGpuFault(error);
     log.info('[Anime4K] WebGPU stopped; attempting the configured fallback:', error.message);
     await this.handOverToNative(classifyFallbackReason(error), {
       blocked: error.message || 'The video frame cannot be processed with WebGPU.',
@@ -480,6 +485,7 @@ export class VideoEnhancer {
 
     if (previousSettings && !pipelineSettingsChanged(previousSettings, newSettings)
         && previousSettings.extensionEnabled === newSettings.extensionEnabled) return;
+    this.gpuFaulted = false;
 
     if (!processingEnabled) {
       await this.applyDisabledSettings();
@@ -602,8 +608,8 @@ export class VideoEnhancer {
       else if (this.transitions.isNativeActive) inference = 'native-windows';
       else if (!stats?.realesrgan) inference = 'pending';
       else if (stats.realesrgan.nativePct > 0) inference = 'native-vulkan';
-      else if (stats.realesrgan.runnerPct > 0) inference = 'webgpu-worker';
-      else inference = 'wasm';
+      else if (stats.realesrgan.runnerPct > 0) inference = 'webgpu';
+      else inference = 'pending';
     }
     return {
       presentation, inference,
@@ -789,10 +795,14 @@ export class VideoEnhancer {
     this.applyAutoFullscreenMarker(settings);
     const explicitContext = fullscreenContext.hasContext(this.video);
     const playerFullscreenSignal = fullscreenContext.hasPlayerSignal(this.video);
-    if (!explicitContext && !playerFullscreenSignal) this.nativeObserver.retryBlocked = false;
+    if (!explicitContext && !playerFullscreenSignal) {
+      this.nativeObserver.retryBlocked = false;
+      this.gpuFaulted = false;
+    }
     const shouldRun = processingEnabled
       && (explicitContext || playerFullscreenSignal)
       && !this.nativeObserver.retryBlocked
+      && (!this.gpuFaulted || this.hasLiveWork)
       && fullscreenContext.preferredVideo() === this.video;
 
     if (shouldRun) {

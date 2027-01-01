@@ -3,7 +3,7 @@ import { isEnhancementMode, isQualityTier } from './presets';
 import { isRealEsrganCapHeight, type RealEsrganCapHeight } from './realesrgan-auto-cap';
 
 const PRESENTATION_PATHS = ['idle', 'starting', 'webgpu', 'native-windows'] as const;
-const INFERENCE_PATHS = ['none', 'pending', 'anime4k', 'webgpu-worker', 'wasm', 'native-vulkan', 'native-windows'] as const;
+const INFERENCE_PATHS = ['none', 'pending', 'anime4k', 'webgpu', 'native-vulkan', 'native-windows'] as const;
 
 export interface VideoDiagnostics {
   presentation: (typeof PRESENTATION_PATHS)[number];

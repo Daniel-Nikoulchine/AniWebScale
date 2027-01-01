@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Renderer } from '../src/core/renderer';
+import { RendererGpuFaultError } from '../src/core/errors';
+import { DeviceRecoveryBudget, MAX_DEVICE_RECOVERIES } from '../src/shared/device-recovery-budget';
 
 function pausedRenderer(): { renderer: any; submit: ReturnType<typeof vi.fn> } {
   const renderer = Object.create(Renderer.prototype) as any;
@@ -12,6 +14,7 @@ function pausedRenderer(): { renderer: any; submit: ReturnType<typeof vi.fn> } {
     latestMetadata: null,
     frameCallbackId: null,
     lastRecoveredGeneration: -1,
+    recoveryBudget: new DeviceRecoveryBudget(),
     sourceFormatStale: false,
     firstFrameRendered: true,
     shouldSampleStats: () => false,
@@ -61,6 +64,17 @@ describe('renderer with a paused video', () => {
     expect(renderer.rebuilding).toBe(false);
     expect(renderer.frameProcessing).toBe(false);
     expect(renderer.video.requestVideoFrameCallback).toHaveBeenCalledOnce();
+  });
+
+  it('reports a GPU fault instead of recovering from repeated device losses forever', async () => {
+    const { renderer } = pausedRenderer();
+
+    for (let generation = 1; generation <= MAX_DEVICE_RECOVERIES + 1; generation += 1) {
+      await renderer.recoverDevice('driver reset', generation);
+    }
+
+    expect(renderer.createDevice).toHaveBeenCalledTimes(MAX_DEVICE_RECOVERIES);
+    expect(renderer.onError).toHaveBeenCalledExactlyOnceWith(expect.any(RendererGpuFaultError));
   });
 
   it('draws the frame that announced a new source size', async () => {

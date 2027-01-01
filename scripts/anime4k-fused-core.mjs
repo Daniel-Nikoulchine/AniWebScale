@@ -101,7 +101,7 @@ class Conv2d{
       }
     }
 
-    if(!group&&!depthOriginTexture&&policy)shader=policy.optimizeConvShader(shader)||shader;
+    if(!group&&!depthOriginTexture&&policy)shader=policy.optimizeConvShader(shader,{halfMat:deviceHalfMat(this.device)&&this.device.adapterInfo?.architecture==="rdna-2",architecture:this.device.adapterInfo?.architecture})||shader;
     if(this._fold){
       const existingIndex=sampledTextures.indexOf(this._fold.originTexture);
       const origin=existingIndex>=0?shader.match(new RegExp("@group\\(0\\)\\s+@binding\\("+existingIndex+"\\)\\s+var\\s+(\\w+):\\s*texture_2d<f32>;"))?.[1]:undefined;

@@ -398,22 +398,24 @@ background (`NativeSession` machine) via the native messaging host.
 their fused depth expansion accumulate in f16 (`mat4x4<f16>`,
 `vec4<f16>` accumulators, f32 texture loads and stores) when the device
 advertises `shader-f16`, and in f32 otherwise. The renderer requests
-the feature when the adapter offers it. Single-kernel conv shaders
-stay in f32: their loads dominate and f16 accumulation does not pay
-off there (the M tiers stay bit-identical to the f32 build). Measured
-on RX 6750 XT (720p source, GPU timestamps): VL 3.07→1.82 ms, UL
-6.93→3.34 ms, M 1.27→1.25 ms. Pixel difference against the f32 build
+the feature when the adapter offers it. Single-kernel conv shaders use
+f16 only on RDNA 2. On other adapters they stay in f32, so the M tiers
+there stay bit-identical to the f32 build. Single-kernel depth expansion
+always stays in f32. The vendor bundles group kernels for fusion by their
+`// Name:` comments, so the WGSL minifier must keep them. Measured before
+the RDNA 2 single-kernel path on RX 6750 XT (720p source, GPU
+timestamps): VL 3.07→1.82 ms, UL 6.93→3.34 ms, M 1.27→1.25 ms. Pixel difference against the f32 build
 on the golden fixture: RMSE ≈ 0.0004, p99 ≈ 0.0016 (VL/UL); M exact.
 
 **Anime4K horizontal Winograd** — RDNA 2 WebGPU devices with shader-f16
-use F(2,3) on each row of eligible VL and UL hidden convolutions. Each
+use F(2,3) on each row of eligible M, VL and UL hidden convolutions. Each
 input texture supplies both the positive and negative rectified taps
 of a complete 3×3 kernel. The shader generator transforms the weights
 once. Each invocation loads four adjacent values per row and computes
 two adjacent output pixels with four matrix products per row and sign
 instead of six. A 4×8 workgroup still covers 8×8 pixels. Texture loads
-use the usual edge clamping. The first layer, depth expansion, single
-kernels, unsupported layouts and other adapters retain direct convolution.
+use the usual edge clamping. The first layer, depth expansion, other 1×1
+output layers, unsupported layouts and other adapters retain direct convolution.
 Reordering fp16 arithmetic changes rounding. The golden test compares
 the result to the official GLSL reference.
 

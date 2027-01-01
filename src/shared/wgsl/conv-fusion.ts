@@ -134,7 +134,7 @@ function emitConvShaders(parsed: ParsedConvShader[], options?: FuseConvOptions):
       declarations.push(`@group(0) @binding(${inputCount + o}) var out_${o}: texture_storage_2d<rgba16float, write>;`);
     });
   }
-  if (options?.halfMat && options.architecture === 'rdna-2' && !options.expandDepth && parsed.length >= 2) {
+  if (options?.halfMat && options.architecture === 'rdna-2' && !options.expandDepth) {
     const winograd = emitWinograd(parsed, declarations);
     if (winograd) return winograd;
   }
